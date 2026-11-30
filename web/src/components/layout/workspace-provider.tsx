@@ -5,19 +5,17 @@ import { App } from "antd";
 
 import type { CanvasProject } from "@/app/(user)/canvas/stores/use-canvas-store";
 import { useCanvasStore } from "@/app/(user)/canvas/stores/use-canvas-store";
-import { getMediaBlob, resolveMediaUrl } from "@/services/file-storage";
+import { resolveMediaUrl } from "@/services/file-storage";
 import { applyGenerationRecordSnapshot, clearGenerationRecordMemory } from "@/services/generation-history";
 import { acknowledgeGenerationTaskRecoveries } from "@/services/api/generation-task";
-import { getImageBlob, resolveImageUrl } from "@/services/image-storage";
-import { syncWorkspace, fetchWorkspaceStorageStatus, saveWorkspaceChanges, uploadWorkspaceFile, workspaceFileExists, WorkspaceVersionConflictError, type WorkspaceDomain, type WorkspaceRecord } from "@/services/api/workspace";
+import { resolveImageUrl } from "@/services/image-storage";
+import { syncWorkspace, fetchWorkspaceStorageStatus, saveWorkspaceChanges, WorkspaceVersionConflictError, type WorkspaceDomain, type WorkspaceRecord } from "@/services/api/workspace";
 import { commitWorkspaceChanges, hasPendingWorkspaceChanges, readPendingWorkspaceChanges, rebasePendingWorkspaceChanges, workspaceOwnerId, WORKSPACE_CHANGES_UPDATED_EVENT, type PendingWorkspaceChange } from "@/services/workspace-changes";
 import type { Asset } from "@/stores/use-asset-store";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useWorkspaceStatusStore } from "@/stores/use-workspace-status-store";
 import { useUserStore } from "@/stores/use-user-store";
 
-const storageKeyPattern = /^(image|video|audio|file|video-reference|audio-reference):/;
-const fileConcurrency = 3;
 const flushTimeoutMs = 15_000;
 export type WorkspaceFlushOptions = { domains?: WorkspaceDomain[] };
 let activeWorkspaceFlush: ((options?: WorkspaceFlushOptions) => Promise<void>) | null = null;
@@ -43,10 +41,10 @@ export function WorkspaceProvider() {
         let saveWaiters: Array<() => void> = [];
         let timer: ReturnType<typeof setTimeout> | null = null;
         let lastSaveError: Error | null = null;
+        let consecutiveFailures = 0;
         let initialized = false;
         let lastUsageCheck = 0;
         const recordsById = new Map<string, WorkspaceRecord>();
-        const confirmedFiles = new Set<string>();
         const conflictNotices = new Map<string, string>();
         if (!token || !userId || !organizationId) {
             useCanvasStore.getState().switchOwner("guest");
@@ -57,7 +55,6 @@ export function WorkspaceProvider() {
 
         const mergeRecords = (records: WorkspaceRecord[]) => {
             records.forEach((record) => recordsById.set(`${record.domain}:${record.objectId}`, record));
-            collectStorageKeys(records.filter((record) => !record.deleted).map((record) => record.data)).forEach((key) => confirmedFiles.add(key));
         };
         const applySnapshot = async (force = false) => {
             const records = [...recordsById.values()];
@@ -95,7 +92,7 @@ export function WorkspaceProvider() {
                     bootstrap = true;
                 }
                 if (cancelled) return;
-                const saved = await flushPendingChanges(token, ownerId, organizationId, confirmedFiles, () => cancelled);
+                const saved = await flushPendingChanges(token, ownerId, organizationId, () => cancelled);
                 if (cancelled) return;
                 mergeRecords(saved);
                 for (const record of saved) {
@@ -116,6 +113,7 @@ export function WorkspaceProvider() {
                 }
                 statusStore.markSaved();
                 lastSaveError = null;
+                consecutiveFailures = 0;
             } catch (error) {
                 if (cancelled) return;
                 if (error instanceof WorkspaceVersionConflictError) {
@@ -130,6 +128,7 @@ export function WorkspaceProvider() {
                         await applySnapshot();
                         if (cancelled) return;
                         lastSaveError = null;
+                        consecutiveFailures = 0;
                         if (pending.length) statusStore.setStatus("syncing");
                         else statusStore.markSaved();
                         return;
@@ -137,7 +136,7 @@ export function WorkspaceProvider() {
                         error = recoveryError;
                     }
                 }
-                confirmedFiles.clear();
+                consecutiveFailures += 1;
                 lastSaveError = error instanceof Error ? error : new Error("账号数据保存失败");
                 statusStore.setStatus(navigator.onLine ? "error" : "offline", lastSaveError.message);
             } finally {
@@ -172,20 +171,29 @@ export function WorkspaceProvider() {
         activeWorkspaceFlush = flush;
 
         // 节流而非防抖：持续变更（如长时间拖动画布）时也至少每 1.2s 同步一次；保存结束仍有待同步变更时会再次排期
-        const schedule = () => {
+        const schedule = (resetBackoff = false) => {
+            if (resetBackoff && consecutiveFailures) {
+                consecutiveFailures = 0;
+                if (timer) {
+                    clearTimeout(timer);
+                    timer = null;
+                }
+            }
             if (timer) return;
+            const delay = consecutiveFailures ? Math.min(30_000, 1200 * 2 ** Math.min(consecutiveFailures, 5)) : 1200;
             timer = setTimeout(() => {
                 timer = null;
                 void save(false);
-            }, 1200);
+            }, delay);
         };
+        const scheduleReset = () => schedule(true);
         const saveWhenVisible = () => {
             if (document.visibilityState === "visible") void save(false);
         };
 
         void save(true);
-        window.addEventListener(WORKSPACE_CHANGES_UPDATED_EVENT, schedule);
-        window.addEventListener("online", schedule);
+        window.addEventListener(WORKSPACE_CHANGES_UPDATED_EVENT, scheduleReset);
+        window.addEventListener("online", scheduleReset);
         window.addEventListener("focus", saveWhenVisible);
         document.addEventListener("visibilitychange", saveWhenVisible);
         const polling = window.setInterval(saveWhenVisible, 30000);
@@ -193,8 +201,8 @@ export function WorkspaceProvider() {
             cancelled = true;
             if (timer) clearTimeout(timer);
             window.clearInterval(polling);
-            window.removeEventListener(WORKSPACE_CHANGES_UPDATED_EVENT, schedule);
-            window.removeEventListener("online", schedule);
+            window.removeEventListener(WORKSPACE_CHANGES_UPDATED_EVENT, scheduleReset);
+            window.removeEventListener("online", scheduleReset);
             window.removeEventListener("focus", saveWhenVisible);
             document.removeEventListener("visibilitychange", saveWhenVisible);
             if (activeWorkspaceFlush === flush) activeWorkspaceFlush = null;
@@ -209,11 +217,9 @@ export function WorkspaceProvider() {
     return null;
 }
 
-async function flushPendingChanges(token: string, userId: string, organizationId: string, confirmedFiles: Set<string>, cancelled: () => boolean) {
+async function flushPendingChanges(token: string, userId: string, organizationId: string, cancelled: () => boolean) {
     const pending = readPendingWorkspaceChanges(userId);
     if (!pending.length) return [];
-    await uploadReferencedFiles(token, pending, organizationId, confirmedFiles, cancelled);
-    if (cancelled()) return [];
     const result = await saveWorkspaceChanges(
         token,
         pending.map(({ domain, objectId, data, deleted, version }) => ({ domain, objectId, data, deleted, version })),
@@ -292,21 +298,6 @@ function applyWorkspaceVersions(userId: string, records: WorkspaceRecord[]) {
     }
 }
 
-async function uploadReferencedFiles(token: string, changes: PendingWorkspaceChange[], organizationId: string, confirmedFiles: Set<string>, cancelled: () => boolean) {
-    const keys = collectStorageKeys(changes.map((item) => item.data));
-    await runWithConcurrency(keys, fileConcurrency, async (storageKey) => {
-        if (cancelled() || confirmedFiles.has(storageKey)) return;
-        if (!(await workspaceFileExists(token, storageKey, organizationId))) {
-            if (cancelled()) return;
-            const blob = storageKey.startsWith("image:") ? await getImageBlob(storageKey) : await getMediaBlob(storageKey);
-            if (cancelled()) return;
-            if (!blob) throw new Error("媒体文件缺失，账号数据尚未保存");
-            await uploadWorkspaceFile(token, storageKey, blob, undefined, organizationId);
-        }
-        confirmedFiles.add(storageKey);
-    });
-}
-
 async function hydrateOwnerAssets(userId: string) {
     const assets = useAssetStore.getState().assetsByOwner[userId] || [];
     const hydrated = await Promise.all(assets.map(hydrateAsset));
@@ -345,27 +336,4 @@ function recordAssetData(data: Record<string, unknown>) {
 
 function sortUpdated<T extends { updatedAt: string }>(items: T[]) {
     return items.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-}
-
-function collectStorageKeys(value: unknown) {
-    const keys = new Set<string>();
-    const visit = (item: unknown) => {
-        if (typeof item === "string") {
-            if (storageKeyPattern.test(item)) keys.add(item);
-        } else if (item && typeof item === "object") Object.values(item).forEach(visit);
-    };
-    visit(value);
-    return [...keys];
-}
-
-async function runWithConcurrency<T>(items: T[], limit: number, worker: (item: T) => Promise<void>) {
-    let index = 0;
-    await Promise.all(
-        Array.from({ length: Math.min(limit, items.length) }, async () => {
-            while (index < items.length) {
-                const current = index++;
-                await worker(items[current]);
-            }
-        }),
-    );
 }

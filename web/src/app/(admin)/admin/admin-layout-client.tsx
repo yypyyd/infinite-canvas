@@ -1,8 +1,8 @@
 "use client";
 
-import { ApiOutlined, BarChartOutlined, CloudServerOutlined, FileTextOutlined, HomeOutlined, KeyOutlined, LogoutOutlined, PictureOutlined, SettingOutlined, UserOutlined } from "@ant-design/icons";
 import { ProConfigProvider } from "@ant-design/pro-components";
 import { App, Button, Flex, Layout, Menu, Spin, Typography, theme } from "antd";
+import { BarChart3, Cpu, ExternalLink, FileText, Images, KeyRound, Layers, LogOut, SlidersHorizontal, Users } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useEffect } from "react";
@@ -21,14 +21,14 @@ type AdminMenuItem = {
 };
 
 const adminMenus: AdminMenuItem[] = [
-    { key: "/admin", icon: <BarChartOutlined />, label: "运营看板", exact: true },
-    { key: "/admin/generation-tasks", icon: <CloudServerOutlined />, label: "生成任务" },
-    { key: "/admin/users", icon: <UserOutlined />, label: "用户管理" },
-    { key: "/admin/redeem-codes", icon: <KeyOutlined />, label: "兑换码" },
-    { key: "/admin/prompts", icon: <FileTextOutlined />, label: "提示词管理" },
-    { key: "/admin/assets", icon: <PictureOutlined />, label: "素材库" },
-    { key: "/admin/models", icon: <ApiOutlined />, label: "供应源" },
-    { key: "/admin/settings", icon: <SettingOutlined />, label: "系统设置" },
+    { key: "/admin", icon: <BarChart3 className="size-4" />, label: "运营看板", exact: true },
+    { key: "/admin/generation-tasks", icon: <Cpu className="size-4" />, label: "生成任务" },
+    { key: "/admin/users", icon: <Users className="size-4" />, label: "用户管理" },
+    { key: "/admin/redeem-codes", icon: <KeyRound className="size-4" />, label: "兑换码" },
+    { key: "/admin/prompts", icon: <FileText className="size-4" />, label: "提示词管理" },
+    { key: "/admin/assets", icon: <Images className="size-4" />, label: "素材库" },
+    { key: "/admin/models", icon: <Layers className="size-4" />, label: "供应源" },
+    { key: "/admin/settings", icon: <SlidersHorizontal className="size-4" />, label: "系统设置" },
 ];
 
 const pageTitles: Record<string, string> = {
@@ -46,7 +46,6 @@ const pageTitles: Record<string, string> = {
 };
 
 function currentAdminKey(pathname: string) {
-    // Legacy deep-links map into the new IA menus.
     if (pathname.startsWith("/admin/account-pool/banned-words")) return "/admin/settings";
     if (pathname.startsWith("/admin/account-pool")) return "/admin/models";
     if (pathname.startsWith("/admin/channels")) return "/admin/models";
@@ -73,7 +72,6 @@ export function AdminLayoutClient({ children }: { children: ReactNode }) {
     const dark = useThemeStore((state) => state.theme === "dark");
     const activeKey = currentAdminKey(pathname);
     const pageTitle = pageTitles[activeKey] || pageTitles[pathname] || "用户管理";
-    const isDashboard = pathname === "/admin";
     const submitLogout = async () => {
         try {
             await flushActiveWorkspaceChanges();
@@ -103,10 +101,10 @@ export function AdminLayoutClient({ children }: { children: ReactNode }) {
             <div style={{ display: "flex", minHeight: "100vh", alignItems: "center", justifyContent: "center", background: antToken.colorBgLayout, color: antToken.colorText }}>
                 <Flex vertical align="center" gap={16}>
                     <Spin />
-                    <Typography.Text type="secondary">{isReady ? "Redirecting to login..." : "Loading admin..."}</Typography.Text>
+                    <Typography.Text type="secondary">{isReady ? "正在跳转登录…" : "正在加载管理后台…"}</Typography.Text>
                     {isReady && !token ? (
                         <Button type="primary" href={loginHref}>
-                            Open login
+                            前往登录
                         </Button>
                     ) : null}
                 </Flex>
@@ -117,56 +115,70 @@ export function AdminLayoutClient({ children }: { children: ReactNode }) {
     return (
         <ProConfigProvider dark={dark}>
             <Layout hasSider style={{ height: "100vh", overflow: "hidden", background: antToken.colorBgLayout }}>
-                <Layout.Sider width={adminLayoutStyle.siderWidth} style={{ height: "100vh", overflow: "hidden", background: antToken.colorBgContainer, borderRight: `1px solid ${antToken.colorBorder}` }}>
-                    <Flex align="center" gap={12} style={{ height: adminLayoutStyle.brandHeight, padding: "0 20px", borderBottom: `1px solid ${antToken.colorBorderSecondary}` }}>
-                        <img src="/brand-mark.png" alt="" style={{ width: 32, height: 32, borderRadius: "50%", objectFit: "cover" }} />
-                        <Typography.Text strong style={{ fontSize: 18, letterSpacing: 0 }}>
-                            幻图
-                        </Typography.Text>
-                    </Flex>
-                    <Menu
-                        mode="inline"
-                        selectedKeys={[activeKey]}
-                        style={adminLayoutStyle.menu}
-                        onClick={({ key }) => router.push(String(key))}
-                        items={adminMenus.map((menu) => ({
-                            key: menu.key,
-                            icon: menu.icon,
-                            label: menu.label,
-                            style: adminLayoutStyle.menuItem,
-                        }))}
-                    />
-                    <Flex vertical gap={8} style={{ position: "absolute", bottom: 0, insetInline: 0, padding: 12, borderTop: `1px solid ${antToken.colorBorder}`, background: antToken.colorBgContainer }}>
-                        <Button block icon={<HomeOutlined />} href="/canvas" target="_blank" rel="noreferrer">
-                            前往画布
-                        </Button>
-                        <Button block icon={<LogoutOutlined />} onClick={() => void submitLogout()}>
-                            退出登录
-                        </Button>
-                    </Flex>
+                <Layout.Sider
+                    width={adminLayoutStyle.siderWidth}
+                    style={{
+                        height: "100vh",
+                        overflow: "hidden",
+                        background: antToken.colorBgContainer,
+                        borderRight: `1px solid ${antToken.colorBorderSecondary}`,
+                    }}
+                >
+                    <div className="flex h-full flex-col">
+                        <div className="flex shrink-0 items-center justify-between px-5" style={{ height: adminLayoutStyle.brandHeight, borderBottom: `1px solid ${antToken.colorBorderSecondary}` }}>
+                            <div className="flex items-center gap-2.5">
+                                <img src="/brand-mark.png" alt="" className="size-7 rounded-full object-cover ring-1 ring-border" />
+                                <span className="font-serif text-[18px] font-semibold tracking-[-0.02em] text-foreground">幻图</span>
+                            </div>
+                            <span className="rounded-full border border-border bg-surface-2 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">ADMIN</span>
+                        </div>
+                        <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto">
+                            <Menu
+                                mode="inline"
+                                selectedKeys={[activeKey]}
+                                style={adminLayoutStyle.menu}
+                                onClick={({ key }) => router.push(String(key))}
+                                items={adminMenus.map((menu) => ({
+                                    key: menu.key,
+                                    icon: menu.icon,
+                                    label: menu.label,
+                                    style: adminLayoutStyle.menuItem,
+                                }))}
+                            />
+                        </div>
+                        <Flex vertical gap={8} style={{ padding: 12, borderTop: `1px solid ${antToken.colorBorderSecondary}` }}>
+                            <Button block icon={<ExternalLink className="size-3.5" />} href="/canvas" target="_blank" rel="noreferrer">
+                                前往画布
+                            </Button>
+                            <Button block type="text" icon={<LogOut className="size-3.5" />} onClick={() => void submitLogout()}>
+                                退出登录
+                            </Button>
+                        </Flex>
+                    </div>
                 </Layout.Sider>
-                <Layout style={{ background: antToken.colorBgLayout }}>
-                    {isDashboard ? null : (
-                        <Layout.Header
-                            style={{
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "space-between",
-                                height: adminLayoutStyle.headerHeight,
-                                padding: "0 24px",
-                                background: antToken.colorBgContainer,
-                                borderBottom: `1px solid ${antToken.colorBorder}`,
-                            }}
-                        >
-                            <Typography.Title level={5} style={{ margin: 0 }}>
-                                {pageTitle}
-                            </Typography.Title>
-                            <Flex align="center" gap={4}>
-                                <UserStatusActions showConfig={false} />
-                            </Flex>
-                        </Layout.Header>
-                    )}
-                    <Layout.Content style={{ display: isDashboard ? "flex" : undefined, flexDirection: isDashboard ? "column" : undefined, minHeight: 0, overflow: isDashboard ? "hidden" : "auto" }}>{children}</Layout.Content>
+                <Layout style={{ background: antToken.colorBgLayout, minWidth: 0 }}>
+                    <Layout.Header
+                        style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            height: adminLayoutStyle.headerHeight,
+                            padding: "0 28px",
+                            background: antToken.colorBgContainer,
+                            borderBottom: `1px solid ${antToken.colorBorderSecondary}`,
+                        }}
+                    >
+                        <div className="flex items-baseline gap-3">
+                            <h1 className="m-0 font-serif text-[18px] font-medium leading-none tracking-[-0.015em] text-foreground">{pageTitle}</h1>
+                            <span className="hidden font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground sm:inline">CONSOLE</span>
+                        </div>
+                        <Flex align="center" gap={4}>
+                            <UserStatusActions showConfig={false} />
+                        </Flex>
+                    </Layout.Header>
+                    <Layout.Content className="thin-scrollbar" style={{ minHeight: 0, overflow: "auto" }}>
+                        {children}
+                    </Layout.Content>
                 </Layout>
             </Layout>
         </ProConfigProvider>

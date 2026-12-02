@@ -274,7 +274,7 @@ function MentionInlineChip({ reference, label, onPreview }: { reference?: Canvas
     const Icon = reference?.kind === "image" ? ImageIcon : reference?.kind === "video" ? Video : reference?.kind === "audio" ? Music2 : FileText;
     return (
         <span
-            className="pointer-events-auto mx-0.5 inline-flex size-6 translate-y-[-1px] items-center justify-center overflow-hidden rounded-none bg-[#2f80ff]/16 align-middle text-[#2f80ff] ring-1 ring-[#2f80ff]/24"
+            className="pointer-events-auto mx-0.5 inline-flex size-6 translate-y-[-1px] items-center justify-center overflow-hidden rounded-[4px] bg-accent-soft align-middle text-primary ring-1 ring-primary/25"
             title={reference?.kind === "image" ? "双击查看大图" : label}
             aria-label={label}
             onPointerDown={(event) => {

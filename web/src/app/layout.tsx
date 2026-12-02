@@ -38,12 +38,7 @@ export default async function RootLayout({
     const initialTheme = await loadInitialTheme();
     return (
         <html lang="zh-CN" suppressHydrationWarning className={`font-sans ${initialTheme === "dark" ? "dark" : ""}`} style={{ colorScheme: initialTheme }}>
-            <body
-                className="bg-background text-foreground antialiased"
-                style={{
-                    fontFamily: '"SF Pro Display","SF Pro Text","PingFang SC","Microsoft YaHei","Helvetica Neue",sans-serif',
-                }}
-            >
+            <body className="bg-background font-sans text-foreground antialiased">
                 <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
                 <AntdRegistry>
                     <AppProviders initialTheme={initialTheme}>{children}</AppProviders>

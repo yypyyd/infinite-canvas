@@ -43,8 +43,8 @@ export default function VideoProjectsPage() {
     }
 
     return (
-        <div className="space-y-4">
-            <Alert type="info" showIcon message="Release 2 视频工程" description="可编辑时间线、冻结版本，并由独立 video-worker（FFmpeg）渲染 MP4。渲染任务需审核后下载成片。" />
+        <div className="flex flex-col gap-4">
+            <Alert type="info" showIcon message="视频工程" description="可编辑时间线、冻结版本，并由独立渲染节点输出 MP4；渲染任务审核通过后即可下载成片。" />
             <Card
                 title="视频工程"
                 extra={
@@ -59,7 +59,15 @@ export default function VideoProjectsPage() {
                     loading={query.isLoading}
                     columns={[
                         { title: "工程", dataIndex: "name", render: (value, record) => <Link href={`/commerce/video-projects/${record.id}`}>{value}</Link> },
-                        { title: "状态", dataIndex: "status", render: (value) => <Tag>{value}</Tag> },
+                        {
+                            title: "状态",
+                            dataIndex: "status",
+                            render: (value) => (
+                                <Tag color={value === "published" || value === "active" ? "green" : value === "archived" ? "default" : "gold"}>
+                                    {value === "draft" ? "草稿" : value === "published" ? "已发布" : value === "active" ? "进行中" : value === "archived" ? "已归档" : value}
+                                </Tag>
+                            ),
+                        },
                         { title: "草稿版本", dataIndex: "version" },
                         { title: "冻结版本", dataIndex: "currentVersion" },
                         { title: "更新时间", dataIndex: "updatedAt" },

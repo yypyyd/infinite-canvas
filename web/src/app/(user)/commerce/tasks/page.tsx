@@ -43,7 +43,7 @@ export default function CommerceTasksPage() {
         })),
     });
     return (
-        <div className="space-y-4">
+        <div className="flex flex-col gap-4">
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
                 {statuses.map((item, index) => (
                     <Card key={item.value} size="small">

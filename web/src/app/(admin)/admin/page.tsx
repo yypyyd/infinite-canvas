@@ -8,7 +8,6 @@ import { motion, useReducedMotion } from "motion/react";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 
-import { UserStatusActions } from "@/components/layout/user-status-actions";
 import { fetchAdminDashboard, type AdminDashboardSeriesPoint, type AdminGenerationTask } from "@/services/api/admin";
 import { useUserStore } from "@/stores/use-user-store";
 
@@ -62,7 +61,7 @@ export default function AdminDashboardPage() {
     const healthRate = todayTasks ? Math.round((todaySuccess * 100) / todayTasks) : 0;
     const running = data?.statuses.find((item) => item.name === "运行中")?.value || 0;
     const statusColors: Record<string, string> = { 成功: token.colorSuccess, 失败: token.colorError, 运行中: token.colorWarning };
-    const modalitySlices = toSlices(data?.modalities || [], [token.colorPrimary, token.colorWarning, token.colorSuccess, token.colorError]);
+    const modalitySlices = toSlices(data?.modalities || [], [token.colorPrimary, token.colorSuccess, token.colorWarning, token.colorError]);
 
     useEffect(() => {
         const timer = window.setInterval(() => setClock(dayjs()), 1000);
@@ -84,146 +83,136 @@ export default function AdminDashboardPage() {
     };
 
     return (
-        <main
-            ref={screenRef}
-            className="relative flex h-full min-h-0 w-full flex-1 flex-col overflow-auto 2xl:overflow-hidden"
-            style={{
-                backgroundColor: token.colorBgLayout,
-                backgroundImage: `linear-gradient(${token.colorBorderSecondary} 1px, transparent 1px), linear-gradient(90deg, ${token.colorBorderSecondary} 1px, transparent 1px)`,
-                backgroundSize: "48px 48px",
-            }}
-        >
-            <div className="pointer-events-none absolute inset-0" style={{ background: `radial-gradient(ellipse 90% 42% at 50% -12%, ${token.colorPrimary}, transparent 55%)`, opacity: 0.1 }} />
-            <div className="relative grid min-h-0 flex-1 grid-cols-12 gap-3 p-3 2xl:grid-rows-[auto_auto_minmax(0,1.55fr)_minmax(0,0.95fr)] 2xl:p-4">
-                <header className="col-span-12 flex flex-wrap items-center justify-between gap-3 border-b pb-3" style={{ borderColor: token.colorBorderSecondary }}>
-                    <div className="flex items-center gap-3">
-                        <span className="relative flex size-2.5">
-                            <span className="absolute inset-0 animate-ping rounded-full" style={{ background: token.colorSuccess, opacity: reducedMotion ? 0 : 0.55 }} />
-                            <span className="relative size-2.5 rounded-full" style={{ background: token.colorSuccess, boxShadow: `0 0 12px ${token.colorSuccess}` }} />
-                        </span>
-                        <div>
-                            <div className="text-xl font-semibold">运营监看</div>
-                            <div className="text-[11px]" style={{ color: token.colorTextTertiary }}>
-                                今日 24 小时
-                            </div>
+        <main ref={screenRef} className="min-h-full w-full p-6" style={{ backgroundColor: token.colorBgLayout }}>
+            <div className="mx-auto flex max-w-[1600px] flex-col gap-5">
+                <header className="flex flex-wrap items-end justify-between gap-4 border-b pb-5" style={{ borderColor: token.colorBorderSecondary }}>
+                    <div>
+                        <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.2em]" style={{ color: token.colorPrimary }}>
+                            <span className="size-1.5 rounded-full" style={{ background: token.colorSuccess }} />
+                            <span>LIVE TELEMETRY · 今日 24 小时</span>
                         </div>
+                        <h2 className="mt-2 font-serif text-2xl font-medium tracking-[-0.02em]" style={{ color: token.colorText }}>
+                            今日运营总览
+                        </h2>
                     </div>
-                    <div className="text-center">
-                        <div className="font-semibold tabular-nums tracking-[0.12em]" style={{ fontSize: 40, lineHeight: 1, textShadow: `0 0 24px ${withAlpha(token.colorPrimary, 0.35)}` }}>
-                            {clock.format("HH:mm:ss")}
+
+                    <div className="flex flex-wrap items-center gap-3">
+                        <div className="flex items-center gap-3 rounded-full border px-4 py-1.5 font-mono text-xs tabular-nums" style={{ background: token.colorBgContainer, borderColor: token.colorBorderSecondary, color: token.colorTextSecondary }}>
+                            <span>运行 {running}</span>
+                            <span style={{ color: token.colorBorder }}>·</span>
+                            <span>今日 {todayTasks.toLocaleString()} 次</span>
+                            <span style={{ color: token.colorBorder }}>·</span>
+                            <span>{todayCredits.toLocaleString()} 点</span>
                         </div>
-                        <div className="mt-1 text-xs tabular-nums tracking-[0.2em]" style={{ color: token.colorTextSecondary }}>
-                            {clock.format("YYYY / MM / DD")}
+                        <div className="hidden items-baseline gap-2 font-mono text-xs tabular-nums sm:flex" style={{ color: token.colorTextTertiary }}>
+                            <span>{clock.format("YYYY.MM.DD")}</span>
+                            <span className="text-sm font-semibold" style={{ color: token.colorText }}>
+                                {clock.format("HH:mm:ss")}
+                            </span>
                         </div>
-                    </div>
-                    <div className="flex items-center gap-3">
-                        <span className="text-xs tabular-nums" style={{ color: token.colorTextSecondary }}>
-                            运行 {running} · 今日 {todayTasks} 次 · {todayCredits} 点
-                        </span>
-                        <Button size="small" type="text" icon={fullscreen ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />} onClick={toggleFullscreen}>
+                        <Button size="small" icon={fullscreen ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />} onClick={toggleFullscreen}>
                             {fullscreen ? "退出全屏" : "全屏"}
                         </Button>
-                        <UserStatusActions showConfig={false} />
                     </div>
                 </header>
 
-                {(data?.metrics || placeholderMetrics).map((item, index) => (
-                    <motion.div key={item.key} className="col-span-6 sm:col-span-4 2xl:col-span-2" initial={reducedMotion ? false : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: index * 0.05 }}>
-                        <Panel>
-                            <div className="flex items-start justify-between gap-2">
-                                <div className="min-w-0">
-                                    <div className="flex items-center gap-1.5 text-[11px]" style={{ color: token.colorTextSecondary }}>
-                                        <span style={{ color: token.colorPrimary }}>{metricIcons[item.key]}</span>
-                                        {item.label}
+                <section className="grid grid-cols-12 gap-4">
+                    {(data?.metrics || placeholderMetrics).map((item, index) => (
+                        <motion.div key={item.key} className="col-span-6 sm:col-span-4 2xl:col-span-2" initial={reducedMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: index * 0.04, duration: 0.35 }}>
+                            <Panel>
+                                <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0">
+                                        <div className="flex items-center gap-2 text-xs font-medium" style={{ color: token.colorTextSecondary }}>
+                                            <span className="grid size-6 shrink-0 place-items-center rounded-lg" style={{ background: withAlpha(token.colorPrimary, 0.1), color: token.colorPrimary }}>
+                                                {metricIcons[item.key]}
+                                            </span>
+                                            <span className="truncate">{item.label}</span>
+                                        </div>
+                                        <div className="mt-3.5 font-mono text-[28px] font-semibold leading-none tabular-nums" style={{ color: token.colorText }}>
+                                            {query.isLoading ? <Skeleton.Button active size="small" /> : item.key === "failureRate" ? `${item.value}%` : item.value.toLocaleString()}
+                                        </div>
+                                        <div className="mt-2.5 text-[11px] tabular-nums" style={{ color: token.colorTextTertiary }}>
+                                            {item.key === "tasks" ? `成功 ${todaySuccess} · 失败 ${todayFailed}` : item.key === "failureRate" ? `失败 ${todayFailed} 次` : "今日口径"}
+                                        </div>
                                     </div>
-                                    <div className="mt-2 text-[32px] font-semibold leading-none tabular-nums" style={{ textShadow: `0 0 18px ${withAlpha(token.colorPrimary, 0.28)}` }}>
-                                        {query.isLoading ? <Skeleton.Button active size="small" /> : item.key === "failureRate" ? `${item.value}%` : item.value.toLocaleString()}
-                                    </div>
-                                    <div className="mt-2 text-[11px] tabular-nums" style={{ color: token.colorTextTertiary }}>
-                                        {item.key === "tasks" ? `成功 ${todaySuccess} · 失败 ${todayFailed}` : item.key === "failureRate" ? `失败 ${todayFailed} 次` : "今日口径"}
-                                    </div>
+                                    {item.key === "tasks" || item.key === "consumedCredits" || item.key === "failureRate" ? (
+                                        <div className="pt-1">
+                                            <Sparkline
+                                                values={hourly.map((point) => (item.key === "consumedCredits" ? point.credits : item.key === "failureRate" ? point.failed : point.tasks))}
+                                                color={item.key === "failureRate" ? token.colorError : item.key === "consumedCredits" ? token.colorWarning : token.colorPrimary}
+                                            />
+                                        </div>
+                                    ) : null}
                                 </div>
-                                {item.key === "tasks" || item.key === "consumedCredits" || item.key === "failureRate" ? (
-                                    <Sparkline
-                                        values={hourly.map((point) => (item.key === "consumedCredits" ? point.credits : item.key === "failureRate" ? point.failed : point.tasks))}
-                                        color={item.key === "failureRate" ? token.colorError : item.key === "consumedCredits" ? token.colorWarning : token.colorPrimary}
-                                    />
-                                ) : null}
-                            </div>
-                        </Panel>
-                    </motion.div>
-                ))}
+                            </Panel>
+                        </motion.div>
+                    ))}
+                </section>
 
-                <Panel className="col-span-12 min-h-[300px] 2xl:col-span-8" title="今日生成波形">
-                    <div className="relative h-full">
-                        {reducedMotion ? null : (
-                            <motion.div
-                                className="pointer-events-none absolute inset-y-6 w-px"
-                                style={{ background: `linear-gradient(${token.colorPrimary}, transparent)` }}
-                                animate={{ left: ["4%", "96%"], opacity: [0, 0.7, 0] }}
-                                transition={{ duration: 7.5, repeat: Infinity, ease: "linear" }}
-                            />
-                        )}
-                        <TrendArea points={hourly} />
-                    </div>
-                </Panel>
-                <Panel className="col-span-12 min-h-[300px] 2xl:col-span-4" title="健康度 · 今日">
-                    <div className="flex h-full flex-col items-center justify-center gap-3">
-                        <FailureGauge percent={healthRate} label="今日成功率" />
-                        <div className="grid w-full grid-cols-3 gap-2 text-center text-xs">
-                            {(data?.statuses || []).map((item) => (
-                                <div key={item.name}>
-                                    <div className="text-lg font-semibold tabular-nums" style={{ color: statusColors[item.name] || token.colorText }}>
-                                        {item.value}
-                                    </div>
-                                    <div style={{ color: token.colorTextTertiary }}>{item.name}</div>
-                                </div>
-                            ))}
+                <section className="grid grid-cols-12 gap-4">
+                    <Panel className="col-span-12 min-h-[320px] xl:col-span-8" title="今日生成趋势" subtitle="按小时统计总任务与成功趋势">
+                        <div className="h-[260px]">
+                            <TrendArea points={hourly} />
                         </div>
-                    </div>
-                </Panel>
+                    </Panel>
+                    <Panel className="col-span-12 min-h-[320px] xl:col-span-4" title="健康度 · 今日" subtitle="成功率与状态分布">
+                        <div className="flex h-full flex-col items-center justify-center gap-4">
+                            <FailureGauge percent={healthRate} label="今日成功率" />
+                            <div className="grid w-full grid-cols-3 divide-x border-t pt-3 text-center text-xs" style={{ borderColor: token.colorBorderSecondary }}>
+                                {(data?.statuses || []).map((item) => (
+                                    <div key={item.name} style={{ borderColor: token.colorBorderSecondary }}>
+                                        <div className="font-mono text-lg font-semibold tabular-nums" style={{ color: statusColors[item.name] || token.colorText }}>
+                                            {item.value}
+                                        </div>
+                                        <div className="mt-0.5" style={{ color: token.colorTextTertiary }}>
+                                            {item.name}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </Panel>
+                </section>
 
-                <Panel className="col-span-12 min-h-[220px] md:col-span-6 2xl:col-span-3" title="热门模型">
-                    <RankBars items={data?.topModels || []} color={token.colorPrimary} empty="今日暂无模型请求" />
-                </Panel>
-                <Panel className="col-span-12 min-h-[220px] md:col-span-6 2xl:col-span-3" title="类型构成">
-                    <StackedMix slices={modalitySlices} />
-                </Panel>
-                <Panel className="col-span-12 min-h-[220px] md:col-span-6 2xl:col-span-2" title="渠道错误">
-                    <RankBars items={data?.channelErrors || []} color={token.colorError} empty="今日暂无渠道错误" />
-                </Panel>
-                <Panel className="col-span-12 min-h-[220px] md:col-span-6 2xl:col-span-4" title="实时任务">
-                    <TaskStream tasks={data?.recentTasks || []} loading={query.isLoading} empty="暂无任务" />
-                </Panel>
+                <section className="grid grid-cols-12 gap-4">
+                    <Panel className="col-span-12 min-h-[250px] md:col-span-6 2xl:col-span-3" title="热门模型">
+                        <RankBars items={data?.topModels || []} color={token.colorPrimary} empty="今日暂无模型请求" />
+                    </Panel>
+                    <Panel className="col-span-12 min-h-[250px] md:col-span-6 2xl:col-span-3" title="类型构成">
+                        <StackedMix slices={modalitySlices} />
+                    </Panel>
+                    <Panel className="col-span-12 min-h-[250px] md:col-span-6 2xl:col-span-2" title="渠道错误">
+                        <RankBars items={data?.channelErrors || []} color={token.colorError} empty="今日暂无渠道错误" />
+                    </Panel>
+                    <Panel className="col-span-12 min-h-[250px] md:col-span-6 2xl:col-span-4" title="实时任务">
+                        <TaskStream tasks={data?.recentTasks || []} loading={query.isLoading} empty="暂无任务" />
+                    </Panel>
+                </section>
             </div>
         </main>
     );
 }
 
-function Panel({ title, extra, children, className = "" }: { title?: string; extra?: ReactNode; children: ReactNode; className?: string }) {
+function Panel({ title, subtitle, extra, children, className = "" }: { title?: string; subtitle?: string; extra?: ReactNode; children: ReactNode; className?: string }) {
     const { token } = theme.useToken();
-    const mark = { width: 10, height: 10, borderColor: token.colorPrimary };
     return (
-        <section
-            className={`relative flex min-h-0 flex-col overflow-hidden ${className}`}
-            style={{ background: withAlpha(token.colorBgContainer, 0.86), border: `1px solid ${token.colorBorderSecondary}`, boxShadow: `inset 0 1px 0 ${withAlpha(token.colorPrimary, 0.22)}` }}
-        >
-            <i className="pointer-events-none absolute top-0 left-0 border-t border-l" style={mark} />
-            <i className="pointer-events-none absolute top-0 right-0 border-t border-r" style={mark} />
-            <i className="pointer-events-none absolute bottom-0 left-0 border-b border-l" style={mark} />
-            <i className="pointer-events-none absolute right-0 bottom-0 border-r border-b" style={mark} />
+        <section className={`flex min-h-0 flex-col overflow-hidden rounded-2xl border ${className}`} style={{ background: token.colorBgContainer, borderColor: token.colorBorderSecondary }}>
             {title ? (
-                <header className="flex items-center justify-between gap-3 px-4 pt-3">
-                    <div className="flex items-center gap-2">
-                        <span className="h-3 w-0.5" style={{ background: token.colorPrimary, boxShadow: `0 0 8px ${token.colorPrimary}` }} />
-                        <span className="text-[13px] font-medium">{title}</span>
+                <header className="flex items-baseline justify-between gap-3 border-b px-5 py-3.5" style={{ borderColor: token.colorBorderSecondary }}>
+                    <div className="flex items-baseline gap-2.5">
+                        <span className="text-sm font-semibold" style={{ color: token.colorText }}>
+                            {title}
+                        </span>
+                        {subtitle ? (
+                            <span className="text-xs" style={{ color: token.colorTextTertiary }}>
+                                {subtitle}
+                            </span>
+                        ) : null}
                     </div>
                     {extra}
                 </header>
-            ) : (
-                <div className="px-4 pt-4" />
-            )}
-            <div className="min-h-0 flex-1 overflow-hidden px-4 pb-3 pt-2">{children}</div>
+            ) : null}
+            <div className={`min-h-0 flex-1 overflow-hidden ${title ? "p-5" : "p-4"}`}>{children}</div>
         </section>
     );
 }
@@ -234,35 +223,37 @@ function TaskStream({ tasks, loading, empty }: { tasks: AdminGenerationTask[]; l
     if (loading) return <Skeleton active paragraph={{ rows: 4 }} title={false} />;
     if (!tasks.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={empty} />;
     return (
-        <div className="flex h-full min-h-0 flex-col gap-1 overflow-auto">
+        <div className="thin-scrollbar flex h-[200px] min-h-0 flex-col divide-y overflow-auto" style={{ borderColor: token.colorBorderSecondary }}>
             {tasks.map((task) => {
                 const meta = statusMeta[task.status] || statusMeta.running;
                 const created = dayjs(task.createdAt);
                 return (
                     <div
                         key={task.id}
-                        className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-1 py-1 text-xs"
+                        className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 py-2 text-xs"
                         style={{
-                            background: withAlpha(tone[meta.tone], 0.06),
+                            borderColor: token.colorBorderSecondary,
                             contentVisibility: "auto",
                             containIntrinsicSize: "auto 44px",
                         }}
                     >
                         <span className="size-1.5 rounded-full" style={{ background: tone[meta.tone] }} />
                         <div className="min-w-0">
-                            <div className="truncate" style={{ color: token.colorText }}>
+                            <div className="truncate font-medium" style={{ color: token.colorText }}>
                                 {task.model || "未知模型"}
-                                <span className="ml-2" style={{ color: token.colorTextTertiary }}>
+                                <span className="ml-2 font-normal" style={{ color: token.colorTextTertiary }}>
                                     {modalityLabels[task.modality] || task.modality || task.path}
                                 </span>
                             </div>
-                            <div className="truncate" style={{ color: task.status === "failed" ? token.colorError : token.colorTextTertiary }}>
+                            <div className="truncate text-[11px]" style={{ color: task.status === "failed" ? token.colorError : token.colorTextTertiary }}>
                                 {task.status === "failed" ? task.errorMessage || "未返回错误信息" : `${task.channelName || "未分配渠道"} · ${task.credits} 点`}
                             </div>
                         </div>
-                        <div className="text-right tabular-nums" style={{ color: token.colorTextSecondary }}>
+                        <div className="text-right font-mono tabular-nums" style={{ color: token.colorTextSecondary }}>
                             <div>{created.isSame(dayjs(), "day") ? created.format("HH:mm:ss") : created.format("MM-DD HH:mm")}</div>
-                            <div style={{ color: tone[meta.tone] }}>{meta.label}</div>
+                            <div className="text-[11px]" style={{ color: tone[meta.tone] }}>
+                                {meta.label}
+                            </div>
                         </div>
                     </div>
                 );

@@ -160,7 +160,7 @@ export function ImageSettingsPanel({
                     if (document.activeElement instanceof HTMLInputElement && event.currentTarget.contains(document.activeElement)) document.activeElement.blur();
                 }}
             >
-                {showTitle ? <div className="text-lg font-semibold">图像设置</div> : null}
+                {showTitle ? <div className="font-serif text-lg font-medium">图像设置</div> : null}
                 {showQuality ? (
                     <div className="space-y-2.5">
                         <SettingTitle color={theme.node.muted}>质量</SettingTitle>
@@ -210,20 +210,27 @@ export function ImageSettingsPanel({
                 </div>
                 <div className="space-y-2.5">
                     <SettingTitle color={theme.node.muted}>宽高比</SettingTitle>
-                    <div className="grid grid-cols-4 gap-2.5">
-                        {aspectOptions.map((item) => (
-                            <button
-                                key={item.value}
-                                type="button"
-                                className="flex h-[72px] cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border bg-transparent text-sm transition hover:opacity-80"
-                                style={{ borderColor: selectedAspect?.value === item.value ? theme.node.text : theme.node.stroke, background: "transparent", color: theme.node.text }}
-                                onMouseDown={(event) => event.stopPropagation()}
-                                onClick={() => selectAspect(item.value)}
-                            >
-                                <AspectIcon type={item.icon} width={item.width} height={item.height} color={theme.node.text} />
-                                <span>{item.label}</span>
-                            </button>
-                        ))}
+                    <div className="grid grid-cols-4 gap-2">
+                        {aspectOptions.map((item) => {
+                            const selected = selectedAspect?.value === item.value;
+                            return (
+                                <button
+                                    key={item.value}
+                                    type="button"
+                                    className="flex h-[72px] cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border transition hover:opacity-90"
+                                    style={{
+                                        borderColor: selected ? theme.node.activeStroke : theme.node.stroke,
+                                        background: selected ? theme.toolbar.activeBg : "transparent",
+                                        color: selected ? theme.toolbar.activeText : theme.node.text,
+                                    }}
+                                    onMouseDown={(event) => event.stopPropagation()}
+                                    onClick={() => selectAspect(item.value)}
+                                >
+                                    <AspectIcon type={item.icon} width={item.width} height={item.height} color={selected ? theme.toolbar.activeText : theme.node.text} />
+                                    <span className="font-mono text-xs font-medium">{item.label}</span>
+                                </button>
+                            );
+                        })}
                     </div>
                 </div>
                 <div className="space-y-2.5">
@@ -291,12 +298,16 @@ function OptionPill({ selected, theme, onClick, children }: { selected: boolean;
     return (
         <button
             type="button"
-            className="h-9 cursor-pointer rounded-full border px-2 text-sm transition hover:opacity-80"
-            style={{ background: "transparent", borderColor: selected ? theme.node.text : theme.node.stroke, color: theme.node.text }}
+            className="h-9 cursor-pointer rounded-full border px-2 transition hover:opacity-90"
+            style={{
+                background: selected ? theme.toolbar.activeBg : "transparent",
+                borderColor: selected ? theme.node.activeStroke : theme.node.stroke,
+                color: selected ? theme.toolbar.activeText : theme.node.text,
+            }}
             onMouseDown={(event) => event.stopPropagation()}
             onClick={onClick}
         >
-            {children}
+            <span className={selected ? "text-xs font-semibold" : "text-xs font-medium"}>{children}</span>
         </button>
     );
 }

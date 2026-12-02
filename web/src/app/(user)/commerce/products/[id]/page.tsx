@@ -70,7 +70,7 @@ export default function CommerceProductDetailPage() {
         }
     }
     return (
-        <div className="space-y-4">
+        <div className="flex flex-col gap-4">
             <Card
                 loading={product.isLoading}
                 title={product.data?.name || "商品详情"}

@@ -13,7 +13,6 @@ import { CanvasNodeType, type CanvasNodeData, type Position } from "../types";
 import type { CanvasResourceReference } from "../utils/canvas-resource-references";
 
 type ResizeCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
-const selectionBlue = "#2f80ff";
 type CanvasMenuEvent = Pick<React.MouseEvent, "clientX" | "clientY" | "preventDefault" | "stopPropagation">;
 
 type CanvasNodeProps = {
@@ -122,9 +121,10 @@ export const CanvasNode = React.memo(function CanvasNode({
     const isBatchRoot = data.type === CanvasNodeType.Image && Boolean(data.metadata?.isBatchRoot) && batchCount > 1;
     const isBatchChild = data.type === CanvasNodeType.Image && Boolean(data.metadata?.batchRootId);
     const isActive = isConnectionTarget || isSelected || isFocusRelated;
-    const imageBorderColor = isActive ? selectionBlue : isRelated && !isBatchChild ? theme.node.muted : "transparent";
-    const highlightBorder = isHighlighted ? theme.node.activeStroke : isActive ? selectionBlue : isRelated ? theme.node.muted : theme.node.stroke;
-    const highlightShadow = isHighlighted ? `0 0 0 2px ${theme.node.activeStroke}66` : isActive ? `0 0 0 1px ${selectionBlue}55` : isRelated && !isBatchChild ? `0 0 0 1px ${theme.node.muted}55, 0 18px 48px rgba(0,0,0,.14)` : undefined;
+    const accentColor = theme.node.activeStroke;
+    const imageBorderColor = isActive ? accentColor : isRelated && !isBatchChild ? theme.node.muted : "transparent";
+    const highlightBorder = isHighlighted ? accentColor : isActive ? accentColor : isRelated ? theme.node.muted : theme.node.stroke;
+    const highlightShadow = isHighlighted ? `0 0 0 2px ${accentColor}66` : isActive ? `0 0 0 1px ${accentColor}55` : isRelated && !isBatchChild ? `0 0 0 1px ${theme.node.muted}55, 0 18px 48px rgba(0,0,0,.14)` : undefined;
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const longPressRef = useRef<{ timer: ReturnType<typeof setTimeout> | null; pointerId: number; x: number; y: number }>({ timer: null, pointerId: -1, x: 0, y: 0 });
     const resizeRef = useRef({
@@ -438,7 +438,7 @@ function LoadingContent({ theme }: Pick<NodeContentRendererProps, "theme">) {
 function ErrorContent({ node, theme, onRetry }: Pick<NodeContentRendererProps, "node" | "theme" | "onRetry">) {
     return (
         <div className="flex max-w-[260px] flex-col items-center gap-3 px-5 text-center">
-            <div className="text-xs leading-5 text-red-300">{node.metadata?.errorDetails || "生成失败"}</div>
+            <div className="text-xs leading-5 text-destructive">{node.metadata?.errorDetails || "生成失败"}</div>
             <button
                 type="button"
                 className="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition hover:scale-[1.02]"
@@ -506,7 +506,11 @@ function TextContent({ node, theme, isEditingContent, textareaRef, mentionRefere
 }
 
 function ResourceLabelBadge({ reference }: { reference: CanvasResourceReference }) {
-    return <span className={`pointer-events-none absolute right-2 top-2 z-30 rounded-md px-1.5 py-0.5 text-[10px] font-medium ${reference.active ? "bg-[#2f80ff] text-white shadow-sm" : "bg-black/35 text-white/75"}`}>{reference.label}</span>;
+    return (
+        <span className={`pointer-events-none absolute right-2 top-2 z-30 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-medium ${reference.active ? "bg-primary text-primary-foreground shadow-sm" : "bg-black/45 text-white/80"}`}>
+            {reference.label}
+        </span>
+    );
 }
 
 function ImageNodeContent(props: NodeContentRendererProps) {
@@ -642,8 +646,8 @@ function ImageContent({
             {isBatchRoot ? (
                 <button
                     type="button"
-                    className="absolute right-2.5 top-2.5 z-30 flex h-8 items-center justify-center gap-1 rounded-full border px-2.5 text-xs font-semibold shadow-[0_6px_18px_rgba(15,23,42,.10)] backdrop-blur-md transition hover:scale-[1.02]"
-                    style={{ background: `${theme.toolbar.panel}d9`, borderColor: `${theme.toolbar.border}cc`, color: theme.node.text }}
+                    className="absolute right-2.5 top-2.5 z-30 flex h-8 items-center justify-center gap-1 rounded-full border px-2.5 text-xs font-semibold shadow-[var(--shadow-gallery)] backdrop-blur-md transition hover:scale-[1.02]"
+                    style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
                     aria-label={batchExpanded ? "图片组已展开" : "图片组已收起"}
                     onClick={(event) => {
                         event.stopPropagation();
@@ -652,14 +656,14 @@ function ImageContent({
                     onMouseDown={(event) => event.stopPropagation()}
                     onPointerDown={(event) => event.stopPropagation()}
                 >
-                    <span className="leading-none text-[#2f80ff]">{batchCount}</span>
+                    <span className="font-mono leading-none text-primary">{batchCount}</span>
                     <ChevronRight className={`size-3.5 opacity-55 transition-transform ${batchExpanded ? "rotate-90" : ""}`} />
                 </button>
             ) : null}
             {isBatchChild ? (
                 <button
                     type="button"
-                    className="absolute right-3 top-3 z-30 flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium opacity-0 shadow-[0_8px_20px_rgba(64,64,64,.13)] backdrop-blur-md transition group-hover/batch:opacity-100 hover:scale-[1.02]"
+                    className="absolute right-3 top-3 z-30 flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium opacity-0 shadow-[var(--shadow-gallery)] backdrop-blur-md transition group-hover/batch:opacity-100 hover:scale-[1.02]"
                     style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
                     onClick={(event) => {
                         event.stopPropagation();
@@ -668,8 +672,8 @@ function ImageContent({
                     onMouseDown={(event) => event.stopPropagation()}
                     onPointerDown={(event) => event.stopPropagation()}
                 >
-                    <Star className="size-3.5 text-[#2f80ff]" />
-                    设为主图
+                    <Star className="size-3.5 text-primary" />
+                    <span>设为主图</span>
                 </button>
             ) : null}
         </BatchFrame>

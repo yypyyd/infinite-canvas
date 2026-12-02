@@ -126,28 +126,30 @@ export default function ModelSquarePage() {
                 </div>
 
                 <header className="relative mx-auto max-w-3xl text-center">
-                    <div className="mx-auto flex size-11 items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/15">
-                        <Sparkles className="size-5" />
+                    <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.22em] text-primary">
+                        <span className="size-1.5 rounded-full bg-primary" />
+                        <span>MODEL DIRECTORY · 模型广场</span>
                     </div>
-                    <h1 className="mt-4 text-3xl font-semibold tracking-[-.04em] sm:text-4xl">模型广场</h1>
+                    <h1 className="mt-3 font-serif text-3xl font-medium tracking-[-0.025em] sm:text-[42px] sm:leading-[1.14]">探索开放模型目录。</h1>
                     <p className="mt-3 text-sm text-muted-foreground sm:text-base">
-                        本站当前共开放 <span className="font-semibold text-foreground tabular-nums">{models.length}</span> 个模型
+                        本站当前共开放 <span className="font-mono font-semibold text-foreground tabular-nums">{models.length}</span> 个模型
                     </p>
-                    <p className="mx-auto mt-2 max-w-2xl text-xs leading-6 text-muted-foreground/80 sm:text-sm">发现可用的图片、视频与音频模型，比较实时价格和能力，选择适合你的模型。</p>
-                    <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-                        <Link href="/account?tab=api" className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-primary px-3.5 text-sm font-medium text-primary-foreground transition hover:bg-primary/90">
+                    <p className="mx-auto mt-2 max-w-2xl text-xs leading-6 text-muted-foreground/85 sm:text-sm">发现可用的图片、视频与音频模型，比较实时价格和能力，选择适合你的模型。</p>
+                    <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+                        <Link href="/account?tab=api" className="inline-flex h-10 items-center gap-2 rounded-full bg-foreground px-5 text-sm font-medium text-background transition hover:opacity-90">
                             <KeyRound className="size-4" />
-                            创建 API Key
+                            <span>创建 API Key</span>
                         </Link>
-                        <Link href="/api-docs/integration" className="inline-flex min-h-9 items-center gap-2 rounded-lg px-3.5 text-sm font-medium text-foreground transition hover:bg-muted">
-                            <BookOpen className="size-4" />
-                            对接文档
+                        <Link href="/api-docs/integration" className="inline-flex h-10 items-center gap-2 rounded-full border border-border-strong bg-card px-5 text-sm font-medium text-foreground transition hover:bg-muted">
+                            <BookOpen className="size-4 text-primary" />
+                            <span>对接文档</span>
                         </Link>
                     </div>
-                    <div className="relative mx-auto mt-6 max-w-2xl">
+                    <div className="relative mx-auto mt-7 max-w-2xl rounded-2xl border border-border bg-card p-1.5 shadow-[var(--shadow-gallery)]">
                         <Input
                             ref={searchRef}
                             size="large"
+                            variant="borderless"
                             value={keyword}
                             prefix={<Search className="size-4 text-muted-foreground" />}
                             suffix={!keyword ? <kbd className="hidden rounded-md border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">Ctrl K</kbd> : null}
@@ -157,7 +159,6 @@ export default function ModelSquarePage() {
                                 setKeyword(event.target.value);
                                 setPage(1);
                             }}
-                            className="[&.ant-input-affix-wrapper]:rounded-xl"
                         />
                     </div>
                 </header>
@@ -331,7 +332,7 @@ function ModelCard({ model, status, rules, pricing, onDetails, onCopy }: { model
     const Icon = meta.icon;
     const tags = capabilityTags(model);
     return (
-        <article className="group flex min-h-[250px] flex-col rounded-xl border border-border bg-card p-5 transition duration-200 hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-[0_14px_30px_rgba(86,52,35,.07)] dark:hover:shadow-none">
+        <article className="group flex min-h-[250px] flex-col rounded-2xl border border-border bg-card p-5 transition duration-200 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-[var(--shadow-gallery)]">
             <div className="flex items-start justify-between gap-3">
                 <div className="flex min-w-0 items-start gap-3">
                     <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/15">

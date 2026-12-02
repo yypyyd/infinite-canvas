@@ -1,7 +1,7 @@
 "use client";
 
 import { SaveOutlined } from "@ant-design/icons";
-import { Button, Card, Col, Form, Input, InputNumber, Row, Space, Switch, Typography } from "antd";
+import { Button, Card, Col, Flex, Form, Input, InputNumber, Row, Space, Switch, Typography } from "antd";
 import { useEffect } from "react";
 
 import { ACCOUNT_PROVIDERS } from "@/lib/gateway/models";
@@ -46,10 +46,10 @@ export default function PoolSettingsPanel() {
     };
 
     return (
-        <main>
+        <div>
             <Form form={form} layout="vertical" disabled={settings.isLoading}>
-                <Space direction="vertical" size={16} style={{ width: "100%" }}>
-                    <Card variant="borderless" title="基础设置">
+                <Flex vertical gap={16}>
+                    <Card size="small" title="基础设置">
                         <Row gutter={16}>
                             <Col xs={24} md={12}>
                                 <Form.Item name="deai_enabled" label="去 AI 特征" valuePropName="checked">
@@ -58,7 +58,7 @@ export default function PoolSettingsPanel() {
                             </Col>
                         </Row>
                     </Card>
-                    <Card variant="borderless" title="渠道与网络">
+                    <Card size="small" title="渠道与网络">
                         <Row gutter={16}>
                             <Col xs={24} md={12}>
                                 <Form.Item name="outbound_proxy" label="默认出站代理" extra="http(s) 或 socks5 地址，平台未单独配置时使用。">
@@ -101,7 +101,7 @@ export default function PoolSettingsPanel() {
                             </Row>
                         ))}
                     </Card>
-                    <Card variant="borderless" title="数据保留">
+                    <Card size="small" title="数据保留">
                         <Row gutter={16}>
                             <Col xs={24} md={12}>
                                 <Form.Item name="logs_retention_days" label="日志保留天数" rules={[{ required: true }]}>
@@ -121,8 +121,8 @@ export default function PoolSettingsPanel() {
                         </Button>
                         <Typography.Text type="secondary">账号池的账号、凭据与日志存放在独立的数据库 schema 中，不对外提供接口。</Typography.Text>
                     </Space>
-                </Space>
+                </Flex>
             </Form>
-        </main>
+        </div>
     );
 }

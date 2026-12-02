@@ -8,8 +8,8 @@ import { APP_VERSION } from "@/constant/env";
 function getTagColor(type: string) {
     if (type === "新增") return "green";
     if (type === "修复") return "red";
-    if (type === "调整") return "blue";
-    if (type === "文档") return "purple";
+    if (type === "调整") return "gold";
+    if (type === "文档") return "default";
     return "default";
 }
 
@@ -27,54 +27,44 @@ export function VersionReleaseModal({ className, style }: VersionReleaseModalPro
 
     return (
         <>
-            <button
-                type="button"
-                className={className || "shrink-0 cursor-pointer text-xs font-medium text-neutral-500 transition hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white"}
-                style={style}
-                onClick={openReleaseModal}
-                title="查看版本更新"
-            >
+            <button type="button" className={className || "shrink-0 cursor-pointer font-mono text-xs font-medium text-muted-foreground transition hover:text-foreground"} style={style} onClick={openReleaseModal} title="查看版本更新">
                 <span className="relative inline-flex">
                     {APP_VERSION}
-                    {hasNewVersion ? <span className="absolute -right-1.5 -top-1 size-1.5 rounded-full bg-green-500" /> : null}
+                    {hasNewVersion ? <span className="absolute -right-1.5 -top-1 size-1.5 rounded-full bg-primary" /> : null}
                 </span>
             </button>
-            <Modal title="版本更新" open={open} width={680} centered footer={null} onCancel={() => setOpen(false)}>
+            <Modal title={<span className="font-serif text-lg font-medium">版本更新</span>} open={open} width={680} centered footer={null} onCancel={() => setOpen(false)}>
                 <div className="mb-5 grid grid-cols-2 gap-3">
-                    <div className="rounded-lg border border-neutral-200 p-3 dark:border-neutral-800">
-                        <div className="text-xs text-neutral-500 dark:text-neutral-400">当前版本</div>
-                        <div className="mt-1 text-base font-semibold text-neutral-950 dark:text-neutral-100">{APP_VERSION}</div>
+                    <div className="rounded-xl border border-border bg-surface-2/50 p-3.5">
+                        <div className="text-xs text-muted-foreground">当前版本</div>
+                        <div className="mt-1 font-mono text-base font-semibold text-foreground">{APP_VERSION}</div>
                     </div>
-                    <div className="rounded-lg border border-neutral-200 p-3 dark:border-neutral-800">
+                    <div className="rounded-xl border border-border bg-surface-2/50 p-3.5">
                         <div className="flex items-center justify-between gap-3">
-                            <div className="text-xs text-neutral-500 dark:text-neutral-400">最新版本</div>
-                            <button
-                                type="button"
-                                className="cursor-pointer bg-transparent p-0 text-[11px] font-normal text-neutral-400 underline-offset-2 transition hover:text-neutral-700 hover:underline dark:text-neutral-500 dark:hover:text-neutral-300"
-                                onClick={() => void checkLatestRelease(true)}
-                            >
-                                {checking ? "检查中..." : "检查更新"}
+                            <div className="text-xs text-muted-foreground">最新版本</div>
+                            <button type="button" className="cursor-pointer bg-transparent p-0 text-muted-foreground underline-offset-2 transition hover:text-primary hover:underline" onClick={() => void checkLatestRelease(true)}>
+                                <span className="text-[11px] font-normal">{checking ? "检查中..." : "检查更新"}</span>
                             </button>
                         </div>
-                        <div className="mt-1 text-base font-semibold text-neutral-950 dark:text-neutral-100">{latestVersion}</div>
+                        <div className="mt-1 font-mono text-base font-semibold text-foreground">{latestVersion}</div>
                     </div>
                 </div>
-                <div className="max-h-[56vh] overflow-y-auto pr-2">
+                <div className="thin-scrollbar max-h-[56vh] overflow-y-auto pr-2">
                     <Timeline
                         items={releases.map((release) => ({
                             content: (
                                 <div>
                                     <div className="flex flex-wrap items-center gap-2">
-                                        <span className="text-sm font-semibold text-neutral-950 dark:text-neutral-100">{getReleaseTitle(release.version)}</span>
-                                        <span className="text-xs text-neutral-500 dark:text-neutral-400">{release.date}</span>
+                                        <span className="font-mono text-sm font-semibold text-foreground">{getReleaseTitle(release.version)}</span>
+                                        <span className="font-mono text-xs text-muted-foreground">{release.date}</span>
                                         <div className="flex min-w-0 items-center gap-1.5">
                                             {release.version === latestVersion ? <Tag color="green">最新</Tag> : null}
                                             {release.version === APP_VERSION ? <Tag>当前</Tag> : null}
                                         </div>
                                     </div>
-                                    <div className="mt-2 space-y-1.5">
+                                    <div className="mt-2 flex flex-col gap-1.5">
                                         {release.items.map((item, index) => (
-                                            <div key={`${release.version}-${index}`} className="flex items-start gap-2 text-sm leading-6 text-neutral-700 dark:text-neutral-300">
+                                            <div key={`${release.version}-${index}`} className="flex items-start gap-2 text-sm leading-6 text-foreground/85">
                                                 <Tag color={getTagColor(item.type)} className="m-0 mt-0.5 shrink-0 whitespace-nowrap">
                                                     {item.type}
                                                 </Tag>

@@ -440,8 +440,8 @@ export default function ImagePage() {
 
     return (
         <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
-            <main className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto bg-card lg:grid-cols-[300px_minmax(0,1fr)] lg:overflow-hidden xl:grid-cols-[320px_minmax(0,1fr)]">
-                <aside className="thin-scrollbar hidden min-h-0 overflow-y-auto border-r border-border bg-card p-5 lg:block">
+            <main className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto bg-background lg:grid-cols-[296px_minmax(0,1fr)] lg:overflow-hidden xl:grid-cols-[312px_minmax(0,1fr)]">
+                <aside className="thin-scrollbar hidden min-h-0 overflow-y-auto border-r border-border bg-sidebar p-5 lg:block">
                     <LogPanel
                         logs={logs}
                         selectedLogIds={selectedLogIds}
@@ -453,14 +453,14 @@ export default function ImagePage() {
                     />
                 </aside>
 
-                <section className="grid lg:min-h-0 lg:overflow-hidden xl:grid-cols-[420px_minmax(0,1fr)]">
+                <section className="grid lg:min-h-0 lg:overflow-hidden xl:grid-cols-[430px_minmax(0,1fr)]">
                     <div className="thin-scrollbar flex flex-col bg-card p-5 lg:min-h-0 lg:overflow-y-auto lg:p-6 xl:border-r xl:border-border">
                         <div>
                             <div className="flex items-start justify-between gap-3">
                                 <div className="min-w-0">
-                                    <div className="mb-2 text-xs font-medium text-primary">AI 生图</div>
-                                    <h1 className="text-3xl font-semibold tracking-[-.035em]">一句话，免费生成好图。</h1>
-                                    <p className="mt-2 text-sm leading-6 text-muted-foreground">输入描述直接出图，也可以上传参考图来改图、换风格。{fileMaxAgeDays ? `生成的图片保留 ${fileMaxAgeDays} 天，请及时下载。` : ""}</p>
+                                    <div className="mb-2 font-mono text-[11px] uppercase tracking-[0.2em] text-primary">IMAGE STUDIO · AI 生图</div>
+                                    <h1 className="font-serif text-[28px] font-medium leading-[1.2] tracking-[-0.025em]">一句话，生成好图。</h1>
+                                    <p className="mt-2 text-sm leading-6 text-muted-foreground">输入描述直接出图，也可上传参考图改图、换风格。{fileMaxAgeDays ? `生成的图片保留 ${fileMaxAgeDays} 天，请及时下载。` : ""}</p>
                                 </div>
                                 <div className="flex shrink-0 gap-2 lg:hidden">
                                     <Button icon={<History className="size-4" />} onClick={() => setLogsOpen(true)}>
@@ -473,9 +473,9 @@ export default function ImagePage() {
                             </div>
                         </div>
 
-                        <div className="mt-6 space-y-5">
+                        <div className="mt-6 flex flex-col gap-5">
                             <div>
-                                <div className="mb-2 text-xs font-medium tracking-[.12em] text-neutral-500">常用模板</div>
+                                <div className="mb-2.5 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">常用模板</div>
                                 <div className="flex flex-wrap gap-2">
                                     {commercePresets.map((preset) => {
                                         const Icon = preset.icon;
@@ -483,12 +483,12 @@ export default function ImagePage() {
                                             <button
                                                 key={preset.id}
                                                 type="button"
-                                                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-muted/70 px-3.5 text-xs font-medium text-muted-foreground ring-1 ring-border transition hover:bg-primary/5 hover:text-primary hover:ring-primary/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                                                className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-border bg-background px-3.5 text-muted-foreground transition hover:border-primary/45 hover:bg-accent-soft hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                                                 onClick={() => setPrompt(preset.prompt)}
                                                 title={preset.description}
                                             >
                                                 <Icon className="size-3.5" />
-                                                {preset.title}
+                                                <span className="text-xs font-medium">{preset.title}</span>
                                             </button>
                                         );
                                     })}
@@ -496,13 +496,13 @@ export default function ImagePage() {
                             </div>
                             <div>
                                 <div className="mb-2 flex items-center justify-between gap-3">
-                                    <span className="text-base font-semibold">提示词</span>
+                                    <span className="text-sm font-semibold">提示词</span>
                                     <div className="flex gap-2">
                                         <Button size="small" icon={<BookOpen className="size-3.5" />} onClick={() => setPromptDialogOpen(true)}>
-                                            查看灵感模板
+                                            灵感模板
                                         </Button>
                                         <Button size="small" icon={<FolderPlus className="size-3.5" />} onClick={() => setAssetPickerOpen(true)}>
-                                            查看我的素材
+                                            我的素材
                                         </Button>
                                     </div>
                                 </div>
@@ -512,7 +512,7 @@ export default function ImagePage() {
                             {supportsReferences ? (
                                 <div className="min-w-0">
                                     <div className="mb-2 flex items-center justify-between gap-3">
-                                        <span className="text-base font-semibold">参考图</span>
+                                        <span className="text-sm font-semibold">参考图</span>
                                         <div className="flex gap-2">
                                             <Button size="small" icon={<ClipboardPaste className="size-3.5" />} onClick={() => void addReferencesFromClipboard()}>
                                                 剪切板
@@ -523,7 +523,7 @@ export default function ImagePage() {
                                         </div>
                                     </div>
                                     <div
-                                        className="hover-scrollbar hover-scrollbar-hint flex min-h-24 w-full min-w-0 max-w-full gap-2 overflow-x-scroll overflow-y-hidden rounded-lg border border-dashed border-neutral-300 p-2 pb-3 overscroll-x-contain dark:border-neutral-700"
+                                        className="hover-scrollbar hover-scrollbar-hint flex min-h-24 w-full min-w-0 max-w-full gap-2 overflow-x-scroll overflow-y-hidden rounded-xl border border-dashed border-border-strong bg-background/60 p-2 pb-3 overscroll-x-contain"
                                         onWheel={(event) => {
                                             if (event.currentTarget.scrollWidth <= event.currentTarget.clientWidth) return;
                                             event.preventDefault();
@@ -531,13 +531,13 @@ export default function ImagePage() {
                                         }}
                                     >
                                         {references.map((item, index) => (
-                                            <div key={item.id} className="group relative size-20 shrink-0 overflow-hidden rounded-md border border-neutral-200 dark:border-neutral-800">
+                                            <div key={item.id} className="group relative size-20 shrink-0 overflow-hidden rounded-lg border border-border">
                                                 <img src={resolveImageVariantUrl(item.storageKey, item.dataUrl, "thumb")} alt={item.name} loading="lazy" decoding="async" className="size-full object-cover" />
-                                                <span className="absolute left-1 top-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white">{imageReferenceLabel(index)}</span>
+                                                <span className="absolute left-1 top-1 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[10px] font-medium text-white">{imageReferenceLabel(index)}</span>
                                                 <ReferenceOrderButtons index={index} total={references.length} onMove={(offset) => setReferences((value) => moveListItem(value, index, offset))} />
                                                 <button
                                                     type="button"
-                                                    className="absolute right-1 top-1 hidden size-6 items-center justify-center rounded bg-black/60 text-white group-hover:flex"
+                                                    className="absolute right-1 top-1 hidden size-6 items-center justify-center rounded bg-black/65 text-white group-hover:flex"
                                                     onClick={() => setReferences((value) => value.filter((ref) => ref.id !== item.id))}
                                                     aria-label="移除参考图"
                                                 >
@@ -545,13 +545,13 @@ export default function ImagePage() {
                                                 </button>
                                             </div>
                                         ))}
-                                        {!references.length ? <div className="flex min-w-full items-center justify-center text-sm text-neutral-500">暂无参考图</div> : null}
+                                        {!references.length ? <div className="flex min-w-full items-center justify-center text-sm text-muted-foreground">暂无参考图</div> : null}
                                     </div>
                                 </div>
                             ) : null}
 
-                            <div className="flex items-center justify-between rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-800 dark:bg-neutral-900 sm:hidden">
-                                <span className="truncate text-neutral-500 dark:text-neutral-400">
+                            <div className="flex items-center justify-between rounded-xl border border-border bg-background px-3 py-2 text-sm sm:hidden">
+                                <span className="truncate font-mono text-xs text-muted-foreground">
                                     {model} · {effectiveConfig.size}
                                     {supportsQuality ? ` · ${effectiveConfig.quality}` : ""}
                                 </span>
@@ -580,7 +580,7 @@ export default function ImagePage() {
                                 <span className="inline-flex items-center justify-center gap-2">
                                     <span>开始生成</span>
                                     {creditQuote.matched ? (
-                                        <span className="inline-flex items-center gap-1 text-sm font-medium tabular-nums opacity-90">
+                                        <span className="inline-flex items-center gap-1 font-mono text-sm font-medium tabular-nums opacity-90">
                                             <span>消耗</span>
                                             <CreditSymbol />
                                             {creditQuote.credits.toLocaleString()}
@@ -591,16 +591,16 @@ export default function ImagePage() {
                         </div>
                     </div>
 
-                    <div className="thin-scrollbar border-t border-border bg-background p-5 lg:min-h-0 lg:overflow-y-auto lg:p-6 xl:border-t-0">
-                        <div className="mb-6 flex items-center justify-between gap-3 border-b border-border/70 pb-4">
+                    <div className="thin-scrollbar border-t border-border bg-background p-5 lg:min-h-0 lg:overflow-y-auto lg:p-7 xl:border-t-0">
+                        <div className="mb-6 flex items-end justify-between gap-3 border-b border-border pb-4">
                             <div>
-                                <div className="text-xs font-medium text-primary">实时结果</div>
-                                <h2 className="mt-1 text-2xl font-semibold tracking-[-.03em]">AI 生图</h2>
+                                <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-primary">LIVE GALLERY · 实时结果</div>
+                                <h2 className="mt-1 font-serif text-2xl font-medium tracking-[-0.02em]">作品画廊</h2>
                             </div>
-                            {running ? <Tag className="m-0 px-2 py-1">等待 {formatDuration(elapsedMs)}</Tag> : null}
+                            {running ? <Tag className="m-0 font-mono px-2.5 py-1">等待 {formatDuration(elapsedMs)}</Tag> : null}
                         </div>
                         {results.length ? (
-                            <div className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3">
+                            <div className="grid gap-5 sm:grid-cols-2 2xl:grid-cols-3">
                                 {results.map((result, index) =>
                                     result.status === "success" && result.image ? (
                                         <ResultImageCard key={result.id} image={result.image} index={index} canEdit={supportsReferences} onEdit={addResultToReferences} onDownload={downloadImage} onSaveAsset={saveResultToAssets} />
@@ -612,16 +612,16 @@ export default function ImagePage() {
                                 )}
                             </div>
                         ) : (
-                            <div className="flex min-h-[320px] flex-col items-center justify-center px-6 text-center lg:min-h-[560px]">
-                                <span className="mb-5 flex size-12 items-center justify-center rounded-xl bg-card text-primary ring-1 ring-border">
+                            <div className="flex min-h-[340px] flex-col items-center justify-center px-6 text-center lg:min-h-[560px]">
+                                <span className="mb-5 flex size-13 items-center justify-center rounded-2xl border border-border bg-card text-primary">
                                     <ImagePlus className="size-5" />
                                 </span>
-                                <div className="text-base font-semibold">结果画布已准备好</div>
-                                <p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">描述想要的画面或添加参考图，生成结果会在这里展开。</p>
-                                <div className="mt-5 flex flex-wrap justify-center gap-2 text-xs text-muted-foreground">
-                                    <span className="rounded-md bg-card px-2.5 py-1.5 ring-1 ring-border">01 添加参考图</span>
-                                    <span className="rounded-md bg-card px-2.5 py-1.5 ring-1 ring-border">02 描述画面</span>
-                                    <span className="rounded-md bg-card px-2.5 py-1.5 ring-1 ring-border">03 开始生成</span>
+                                <div className="font-serif text-xl font-medium">结果画廊已就绪</div>
+                                <p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">描述想要的画面或添加参考图，生成作品会在这里逐一展开。</p>
+                                <div className="mt-6 flex flex-wrap justify-center gap-2 font-mono text-xs text-muted-foreground">
+                                    <span className="rounded-full border border-border bg-card px-3.5 py-1.5">01 添加参考图</span>
+                                    <span className="rounded-full border border-border bg-card px-3.5 py-1.5">02 描述画面</span>
+                                    <span className="rounded-full border border-border bg-card px-3.5 py-1.5">03 开始生成</span>
                                 </div>
                             </div>
                         )}
@@ -759,18 +759,18 @@ function ResultImageCard({
     }, [previewSrc]);
 
     return (
-        <div className="overflow-hidden rounded-lg border border-neutral-200 bg-background dark:border-neutral-800">
-            <div className="relative aspect-square bg-neutral-100 dark:bg-neutral-900">
+        <div className="overflow-hidden rounded-[16px] border border-border bg-card p-1.5 transition hover:border-border-strong hover:shadow-[var(--shadow-gallery)]">
+            <div className="relative aspect-square overflow-hidden rounded-[11px] bg-surface-2">
                 {!imageReady ? (
-                    <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-neutral-50 text-sm text-neutral-500 dark:bg-neutral-900 dark:text-neutral-400">
+                    <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-surface-2 text-sm text-muted-foreground">
                         <div
-                            className="pointer-events-none absolute inset-0 opacity-60"
+                            className="pointer-events-none absolute inset-0 opacity-55"
                             style={{
-                                backgroundImage: "radial-gradient(circle, rgba(115,115,115,0.35) 1.4px, transparent 1.6px)",
+                                backgroundImage: "radial-gradient(circle, rgba(120, 112, 102, 0.3) 1.3px, transparent 1.5px)",
                                 backgroundSize: "16px 16px",
                             }}
                         />
-                        <LoaderCircle className="relative size-6 animate-spin" />
+                        <LoaderCircle className="relative size-6 animate-spin text-primary" />
                         <span className="relative">加载中</span>
                     </div>
                 ) : null}
@@ -786,15 +786,15 @@ function ResultImageCard({
                 />
             </div>
             {imageReady ? (
-                <div className="space-y-2 border-t border-neutral-200 px-3 py-2.5 dark:border-neutral-800">
-                    <div className="flex min-w-0 gap-x-2 gap-y-1 text-xs text-neutral-500 dark:text-neutral-400">
+                <div className="flex flex-col gap-2 px-2 pb-1.5 pt-2.5">
+                    <div className="flex min-w-0 gap-x-2.5 gap-y-1 font-mono text-[11px] text-muted-foreground">
                         <span>
-                            {image.width}x{image.height}
+                            {image.width}×{image.height}
                         </span>
                         <span>{formatBytes(image.bytes)}</span>
                         <span>{formatDuration(image.durationMs)}</span>
                     </div>
-                    <div className={`grid min-w-0 gap-2 ${canEdit ? "grid-cols-3" : "grid-cols-2"}`}>
+                    <div className={`grid min-w-0 gap-1.5 ${canEdit ? "grid-cols-3" : "grid-cols-2"}`}>
                         <Tooltip title="添加到素材">
                             <Button className={RESULT_ACTION_BUTTON_CLASS} size="small" icon={<FolderPlus className="size-3.5" />} onClick={() => void onSaveAsset(image, index)}>
                                 添加到素材
@@ -821,16 +821,16 @@ function ResultImageCard({
 
 function PendingImageCard() {
     return (
-        <div className="relative aspect-square overflow-hidden rounded-lg border border-dashed border-neutral-300 bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900">
+        <div className="relative aspect-square overflow-hidden rounded-[16px] border border-dashed border-border-strong bg-card/70">
             <div
-                className="absolute inset-0 opacity-60"
+                className="absolute inset-0 opacity-55"
                 style={{
-                    backgroundImage: "radial-gradient(circle, rgba(115,115,115,0.35) 1.4px, transparent 1.6px)",
+                    backgroundImage: "radial-gradient(circle, rgba(120, 112, 102, 0.28) 1.3px, transparent 1.5px)",
                     backgroundSize: "16px 16px",
                 }}
             />
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-neutral-500 dark:text-neutral-400">
-                <LoaderCircle className="size-6 animate-spin" />
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
+                <LoaderCircle className="size-6 animate-spin text-primary" />
                 <span>生成中</span>
             </div>
         </div>
@@ -839,14 +839,14 @@ function PendingImageCard() {
 
 function FailedImageCard({ error, onRetry }: { error: string; onRetry: () => void }) {
     return (
-        <div className="overflow-hidden rounded-lg border border-red-200 bg-red-50 dark:border-red-950 dark:bg-red-950/20">
+        <div className="overflow-hidden rounded-[16px] border border-destructive/30 bg-destructive/5">
             <div className="flex aspect-square flex-col items-center justify-center gap-3 p-5 text-center">
-                <div className="text-sm font-medium text-red-600 dark:text-red-300">生成失败</div>
-                <Typography.Paragraph ellipsis={{ rows: 4 }} className="!mb-0 !text-xs !text-red-500 dark:!text-red-300">
+                <div className="text-sm font-medium text-destructive">生成失败</div>
+                <Typography.Paragraph ellipsis={{ rows: 4 }} className="!mb-0 !text-xs !text-destructive/80">
                     {error}
                 </Typography.Paragraph>
             </div>
-            <div className="flex justify-end border-t border-red-200 p-3 dark:border-red-950">
+            <div className="flex justify-end border-t border-destructive/20 p-3">
                 <Button size="small" danger onClick={onRetry}>
                     重试
                 </Button>
@@ -909,7 +909,7 @@ function LogPanel({
                         onClick={() => onPreviewLog(log)}
                     />
                 ))}
-                {!logs.length ? <div className="flex min-h-48 items-center justify-center rounded-lg border border-dashed border-neutral-300 text-center text-sm text-neutral-500 dark:border-neutral-700">暂无生成记录</div> : null}
+                {!logs.length ? <div className="flex min-h-48 items-center justify-center rounded-xl border border-dashed border-border-strong text-center text-sm text-muted-foreground">暂无生成记录</div> : null}
             </div>
         </>
     );
@@ -919,7 +919,7 @@ function LogCard({ log, selected, active, onSelectedChange, onClick }: { log: Ge
     const thumbnails = (log.thumbnails || []).filter(Boolean).slice(0, 4);
 
     return (
-        <button type="button" className={`block w-full rounded-md px-2 py-2.5 text-left transition ${active ? "bg-muted text-foreground" : "hover:bg-muted/60"}`} onClick={onClick}>
+        <button type="button" className={`block w-full rounded-xl border px-2.5 py-2.5 text-left transition ${active ? "border-primary/35 bg-accent/65 text-foreground" : "border-transparent hover:bg-muted/70"}`} onClick={onClick}>
             <div className="grid grid-cols-[minmax(128px,1fr)_auto] gap-2">
                 <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2">
                     <Checkbox className="mt-0.5" checked={selected} onClick={(event) => event.stopPropagation()} onChange={(event) => onSelectedChange(event.target.checked)} />

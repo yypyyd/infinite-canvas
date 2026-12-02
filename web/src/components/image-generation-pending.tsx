@@ -20,26 +20,26 @@ export function ImageGenerationPending({ className, label, compact = false }: { 
     const progress = Math.min(98, 10 + (1 - Math.exp(-tick / 28)) * 88);
 
     return (
-        <div className={cn("relative overflow-hidden bg-neutral-100 dark:bg-surface-2", compact ? "min-h-24" : "aspect-[4/3]", className)}>
+        <div className={cn("relative overflow-hidden bg-surface-2", compact ? "min-h-24" : "aspect-[4/3]", className)}>
             <div
                 className="absolute inset-0 opacity-60"
                 style={{
-                    backgroundImage: "radial-gradient(circle, rgba(115,115,115,0.35) 1.4px, transparent 1.6px)",
+                    backgroundImage: "radial-gradient(circle, rgba(120, 112, 102, 0.3) 1.3px, transparent 1.5px)",
                     backgroundSize: "16px 16px",
                     maskImage: "radial-gradient(ellipse at 38% 68%, black 0%, black 28%, transparent 60%)",
                 }}
             />
-            <div className="absolute left-4 top-4 flex items-center gap-2 text-[15px] font-medium text-neutral-500 dark:text-neutral-300">
-                <LoaderCircle className="size-4 animate-spin" />
+            <div className="absolute left-4 top-4 flex items-center gap-2 text-[14px] font-medium text-muted-foreground">
+                <LoaderCircle className="size-4 animate-spin text-primary" />
                 <span>{label || pendingMessages[index]}</span>
             </div>
             <div className="absolute bottom-4 left-4 right-4">
-                <div className="mb-2 flex items-center justify-between text-xs text-neutral-500 dark:text-neutral-400">
+                <div className="mb-2 flex items-center justify-between font-mono text-xs tabular-nums text-muted-foreground">
                     <span>{formatDuration(tick * 1000)}</span>
                     <span>{Math.floor(progress)}%</span>
                 </div>
-                <div className="h-1.5 rounded-full bg-neutral-300/70 dark:bg-white/12">
-                    <div className="h-full rounded-full bg-neutral-900 dark:bg-neutral-100" style={{ width: `${progress}%` }} />
+                <div className="h-1.5 overflow-hidden rounded-full bg-border">
+                    <div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${progress}%` }} />
                 </div>
             </div>
         </div>

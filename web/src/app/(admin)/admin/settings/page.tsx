@@ -304,16 +304,19 @@ export default function AdminSettingsPage() {
     };
 
     return (
-        <main style={{ padding: 24 }}>
-            <Flex vertical gap={16}>
-                <Card variant="borderless">
-                    <Flex justify="space-between" align="start" gap={16} wrap>
-                        <div className="flex min-w-0 flex-wrap gap-2" style={{ flex: "1 1 700px" }}>
-                            {settingsSections.map((section) => (
-                                <Button
+        <main className="p-6">
+            <div className="mx-auto grid max-w-[1440px] items-start gap-5 lg:grid-cols-[224px_minmax(0,1fr)]">
+                <aside className="rounded-2xl border border-border bg-card p-2.5 lg:sticky lg:top-6">
+                    <div className="px-3 pb-2 pt-1 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">设置分组</div>
+                    <div className="hide-scrollbar flex gap-1 overflow-x-auto lg:flex-col">
+                        {settingsSections.map((section) => {
+                            const active = activeSection === section.key;
+                            return (
+                                <button
                                     key={section.key}
-                                    type={activeSection === section.key ? "primary" : "default"}
-                                    aria-pressed={activeSection === section.key}
+                                    type="button"
+                                    aria-pressed={active}
+                                    className={`flex shrink-0 items-center rounded-xl px-3 py-2.5 text-left transition lg:w-full ${active ? "bg-accent font-medium text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
                                     onClick={() => {
                                         setActiveSection(section.key as SettingsSectionKey);
                                         const url = new URL(window.location.href);
@@ -321,58 +324,58 @@ export default function AdminSettingsPage() {
                                         window.history.replaceState(null, "", url);
                                     }}
                                 >
-                                    {section.label}
-                                </Button>
-                            ))}
-                        </div>
-                        <Space>
-                            {activeSection === "content-safety" ? null : (
-                                <Button icon={<ReloadOutlined />} loading={isLoading} onClick={() => void loadSettings()}>
-                                    刷新
-                                </Button>
-                            )}
-                            {activeSection === "content-safety" ? null : (
-                                <Button type="primary" icon={<SaveOutlined />} loading={isSaving} onClick={() => void saveSettings()}>
-                                    保存设置
-                                </Button>
-                            )}
-                        </Space>
-                    </Flex>
-                </Card>
+                                    <span className="text-[13px] leading-none">{section.label}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                </aside>
 
                 <Card variant="borderless">
                     {activeSection === "content-safety" ? (
                         <div>
-                            <Typography.Paragraph type="secondary">违禁词与触发记录（号池网关内容安全）。原「运维工具」入口已并入此处。</Typography.Paragraph>
+                            <Typography.Paragraph type="secondary">违禁词与触发记录（号池网关内容安全）。</Typography.Paragraph>
                             <ContentSafetyPanel />
                         </div>
                     ) : null}
                     <div hidden={activeSection === "content-safety"}>
-                        <Flex justify="space-between" align="center" gap={16} wrap style={{ marginBottom: 16 }}>
-                            <Segmented
-                                value={activeMode}
-                                onChange={(value) => toggleMode(activeTab, value as EditorMode)}
-                                options={[
-                                    { label: "可视化编辑", value: "visual" },
-                                    { label: "手动编辑 JSON", value: "json" },
-                                ]}
-                            />
-                            {activeMode === "json" ? (
-                                <Space>
-                                    {jsonError ? (
-                                        <Tag color="error">{jsonError}</Tag>
-                                    ) : (
-                                        <Tag color="success" icon={<CheckCircleOutlined />}>
-                                            JSON 格式正确
-                                        </Tag>
-                                    )}
-                                    <Button icon={<FormatPainterOutlined />} onClick={() => formatJson(activeTab)}>
-                                        格式化
-                                    </Button>
-                                </Space>
-                            ) : (
-                                <Typography.Text type="secondary">{activeTab === "public" ? "这些配置会暴露给前端读取" : "这些配置只会在后台保存"}</Typography.Text>
-                            )}
+                        <Flex justify="space-between" align="center" gap={16} wrap style={{ marginBottom: 18 }}>
+                            <Space wrap>
+                                <Segmented
+                                    value={activeMode}
+                                    onChange={(value) => toggleMode(activeTab, value as EditorMode)}
+                                    options={[
+                                        { label: "可视化编辑", value: "visual" },
+                                        { label: "手动编辑 JSON", value: "json" },
+                                    ]}
+                                />
+                                {activeMode === "json" ? (
+                                    <>
+                                        {jsonError ? (
+                                            <Tag color="error">{jsonError}</Tag>
+                                        ) : (
+                                            <Tag color="success" icon={<CheckCircleOutlined />}>
+                                                JSON 格式正确
+                                            </Tag>
+                                        )}
+                                        <Button icon={<FormatPainterOutlined />} onClick={() => formatJson(activeTab)}>
+                                            格式化
+                                        </Button>
+                                    </>
+                                ) : (
+                                    <Typography.Text type="secondary" className="text-xs">
+                                        {activeTab === "public" ? "这些配置会暴露给前端读取" : "这些配置只会在后台保存"}
+                                    </Typography.Text>
+                                )}
+                            </Space>
+                            <Space>
+                                <Button icon={<ReloadOutlined />} loading={isLoading} onClick={() => void loadSettings()}>
+                                    刷新
+                                </Button>
+                                <Button type="primary" icon={<SaveOutlined />} loading={isSaving} onClick={() => void saveSettings()}>
+                                    保存设置
+                                </Button>
+                            </Space>
                         </Flex>
 
                         {activeMode === "json" ? (
@@ -462,7 +465,7 @@ export default function AdminSettingsPage() {
                         )}
                     </div>
                 </Card>
-            </Flex>
+            </div>
         </main>
     );
 }

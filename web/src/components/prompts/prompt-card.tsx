@@ -26,21 +26,21 @@ export function PromptCard({
     return (
         <Card
             hoverable
-            className="overflow-hidden"
+            className="group overflow-hidden transition duration-200 hover:-translate-y-0.5 hover:shadow-[var(--shadow-gallery)]"
             styles={{ body: { padding: 0 } }}
             cover={
-                <button type="button" className="block w-full text-left" onClick={onOpen}>
-                    <img src={item.coverUrl} alt={item.title} className="aspect-[4/3] w-full object-cover" />
+                <button type="button" className="block w-full overflow-hidden bg-surface-2 text-left" onClick={onOpen}>
+                    <img src={item.coverUrl} alt={item.title} className="aspect-[4/3] w-full object-cover transition duration-500 group-hover:scale-[1.03]" />
                 </button>
             }
         >
             <button type="button" className="block w-full text-left" onClick={onOpen}>
                 <div className="p-4">
                     <div className="flex items-start justify-between gap-3">
-                        <h2 className="line-clamp-1 text-sm font-semibold text-neutral-950 dark:text-neutral-100">{item.title}</h2>
-                        <span className="shrink-0 text-xs text-neutral-400 dark:text-neutral-500">{formatPromptDate(item.updatedAt)}</span>
+                        <h2 className="line-clamp-1 text-sm font-semibold text-foreground">{item.title}</h2>
+                        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{formatPromptDate(item.updatedAt)}</span>
                     </div>
-                    <p className="mt-2 line-clamp-3 text-xs leading-5 text-neutral-600 dark:text-neutral-400">{item.prompt}</p>
+                    <p className="mt-2 line-clamp-3 text-xs leading-5 text-muted-foreground">{item.prompt}</p>
                     <div className="mt-3 flex flex-wrap gap-1.5">
                         {item.tags.map((tag) => (
                             <Tag key={tag} className="m-0 text-[11px]">
@@ -50,7 +50,7 @@ export function PromptCard({
                     </div>
                 </div>
             </button>
-            <div className="flex items-center gap-2 px-4 pb-4">
+            <div className="flex items-center gap-2 border-t border-border/60 px-4 py-3">
                 <Button block={actionType === "primary"} type={actionType} size="small" icon={actionIcon} onClick={onCopy}>
                     {actionLabel}
                 </Button>

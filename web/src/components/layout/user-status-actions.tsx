@@ -46,18 +46,19 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
     const creditLabel = user?.creditMode === "shared" ? "企业共享算力余额" : "个人算力余额";
     const avatarUrl = user?.avatarUrl?.trim();
     const avatarText = (userName.trim()[0] || "U").toUpperCase();
-    const naturalIconClass = "inline-flex size-7 shrink-0 items-center justify-center text-neutral-600 transition hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white [&_svg]:size-4";
-    const iconStyle: CSSProperties | undefined = variant === "canvas" ? { color: canvasTheme.node.text } : undefined;
+    const isCanvas = variant === "canvas";
+    const naturalIconClass = isCanvas
+        ? "inline-flex size-8 shrink-0 items-center justify-center rounded-full opacity-75 transition hover:opacity-100 [&_svg]:size-4"
+        : "inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground [&_svg]:size-4";
+    const iconStyle: CSSProperties | undefined = isCanvas ? { color: canvasTheme.node.text } : undefined;
     const creditStyle = iconStyle;
-    const creditClass =
-        variant === "canvas"
-            ? "flex h-8 shrink-0 items-center gap-1.5 px-1.5 text-xs font-medium tabular-nums opacity-75 transition hover:opacity-100"
-            : "flex h-8 shrink-0 items-center gap-1.5 px-1.5 text-xs font-medium tabular-nums text-neutral-600 transition hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white";
-    const purchaseClass =
-        variant === "canvas"
-            ? "hidden h-8 shrink-0 items-center gap-1 px-1.5 text-xs font-medium opacity-75 transition hover:opacity-100 sm:inline-flex"
-            : "hidden h-8 shrink-0 items-center gap-1 px-1.5 text-xs font-medium text-neutral-600 transition hover:text-neutral-950 sm:inline-flex dark:text-neutral-300 dark:hover:text-white";
-    const avatarStyle: CSSProperties | undefined = variant === "canvas" ? { borderColor: canvasTheme.toolbar.border, color: canvasTheme.node.text, background: "transparent" } : undefined;
+    const creditClass = isCanvas
+        ? "flex h-8 shrink-0 items-center gap-1.5 px-1.5 font-mono text-xs font-medium tabular-nums opacity-75 transition hover:opacity-100"
+        : "flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-2.5 font-mono text-xs font-medium tabular-nums text-foreground transition hover:border-border-strong";
+    const purchaseClass = isCanvas
+        ? "hidden h-8 shrink-0 items-center gap-1 px-1.5 text-xs font-medium opacity-75 transition hover:opacity-100 sm:inline-flex"
+        : "hidden h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground sm:inline-flex";
+    const avatarStyle: CSSProperties | undefined = isCanvas ? { borderColor: canvasTheme.toolbar.border, color: canvasTheme.node.text, background: "transparent" } : undefined;
 
     useEffect(() => {
         if (!token || !user) return;
@@ -145,7 +146,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
                 {user ? (
                     <Tooltip title={creditLabel} placement="bottom">
                         <div className={creditClass} style={creditStyle}>
-                            <CreditSymbol className="text-sm leading-none" />
+                            <CreditSymbol className="text-sm leading-none text-primary" />
                             <span>{credits.toLocaleString()}</span>
                         </div>
                     </Tooltip>
@@ -178,19 +179,24 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
                     </button>
                 ) : null}
                 {!user ? (
-                    <Link href="/login" prefetch={false} className="px-1.5 text-sm font-medium text-neutral-600 underline-offset-4 transition hover:text-neutral-950 hover:underline dark:text-neutral-300 dark:hover:text-neutral-100" style={iconStyle}>
-                        登录
+                    <Link
+                        href="/login"
+                        prefetch={false}
+                        className={isCanvas ? "px-2 text-xs font-medium opacity-80 transition hover:opacity-100" : "ml-1 inline-flex h-8 items-center rounded-full bg-foreground px-4 text-xs font-medium text-background transition hover:opacity-90"}
+                        style={iconStyle}
+                    >
+                        <span>登录</span>
                     </Link>
                 ) : null}
                 {user ? (
-                    <div ref={accountRef}>
-                        <Dropdown open={accountOpen} onOpenChange={onAccountOpenChange} trigger={["click"]} placement="bottomRight" getPopupContainer={getPopupContainer} styles={{ root: { minWidth: 220 } }} menu={{ items: menuItems }}>
-                            <button type="button" className="flex size-7 shrink-0 items-center justify-center rounded-full bg-transparent p-0 text-[0] leading-[0] transition" aria-label="账户菜单">
+                    <div ref={accountRef} className="ml-0.5">
+                        <Dropdown open={accountOpen} onOpenChange={onAccountOpenChange} trigger={["click"]} placement="bottomRight" getPopupContainer={getPopupContainer} styles={{ root: { minWidth: 224 } }} menu={{ items: menuItems }}>
+                            <button type="button" className="flex size-8 shrink-0 items-center justify-center rounded-full bg-transparent p-0 text-[0] leading-[0] transition" aria-label="账户菜单">
                                 <Avatar
-                                    size={24}
+                                    size={26}
                                     src={avatarUrl ? <img src={avatarUrl} alt={userName} referrerPolicy="no-referrer" /> : undefined}
                                     alt={userName}
-                                    className="!flex !items-center !justify-center border border-neutral-300 bg-transparent text-[11px] font-semibold text-neutral-800 transition hover:border-neutral-500 hover:text-neutral-950 dark:border-neutral-700 dark:text-neutral-100 dark:hover:border-neutral-400 dark:hover:text-white"
+                                    className="!flex !items-center !justify-center !border !border-border-strong !bg-surface-2 !text-[11px] !font-semibold !text-foreground transition hover:!border-primary"
                                     style={avatarStyle}
                                 >
                                     {avatarText}

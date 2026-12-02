@@ -439,8 +439,8 @@ export default function VideoPage() {
 
     return (
         <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
-            <main className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto bg-card lg:grid-cols-[300px_minmax(0,1fr)] lg:overflow-hidden xl:grid-cols-[320px_minmax(0,1fr)]">
-                <aside className="thin-scrollbar hidden min-h-0 overflow-y-auto border-r border-border bg-card p-5 lg:block">
+            <main className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto bg-background lg:grid-cols-[296px_minmax(0,1fr)] lg:overflow-hidden xl:grid-cols-[312px_minmax(0,1fr)]">
+                <aside className="thin-scrollbar hidden min-h-0 overflow-y-auto border-r border-border bg-sidebar p-5 lg:block">
                     <LogPanel
                         logs={logs}
                         selectedLogIds={selectedLogIds}
@@ -452,13 +452,13 @@ export default function VideoPage() {
                     />
                 </aside>
 
-                <section className="grid lg:min-h-0 lg:overflow-hidden xl:grid-cols-[420px_minmax(0,1fr)]">
+                <section className="grid lg:min-h-0 lg:overflow-hidden xl:grid-cols-[430px_minmax(0,1fr)]">
                     <div className="thin-scrollbar flex flex-col bg-card p-5 lg:min-h-0 lg:overflow-y-auto lg:p-6 xl:border-r xl:border-border">
                         <div className="flex items-start justify-between gap-3">
                             <div>
-                                <div className="mb-2 text-xs font-medium text-primary">AI 视频</div>
-                                <h1 className="text-3xl font-semibold tracking-[-.035em]">让画面动起来。</h1>
-                                <p className="mt-2 text-sm leading-6 text-muted-foreground">输入描述或上传参考图生成短视频，可灵 Kling 免费使用。{fileMaxAgeDays ? `生成的视频保留 ${fileMaxAgeDays} 天，请及时下载。` : ""}</p>
+                                <div className="mb-2 font-mono text-[11px] uppercase tracking-[0.2em] text-primary">MOTION STUDIO · AI 视频</div>
+                                <h1 className="font-serif text-[28px] font-medium leading-[1.2] tracking-[-0.025em]">让画面流动起来。</h1>
+                                <p className="mt-2 text-sm leading-6 text-muted-foreground">输入镜头描述或上传参考素材生成短视频，可灵 Kling 免费使用。{fileMaxAgeDays ? `生成的视频保留 ${fileMaxAgeDays} 天，请及时下载。` : ""}</p>
                             </div>
                             <div className="flex shrink-0 gap-2 lg:hidden">
                                 <Button icon={<History className="size-4" />} onClick={() => setLogsOpen(true)}>
@@ -470,16 +470,16 @@ export default function VideoPage() {
                             </div>
                         </div>
 
-                        <div className="mt-6 space-y-5">
+                        <div className="mt-6 flex flex-col gap-5">
                             <div>
                                 <div className="mb-2 flex items-center justify-between gap-3">
-                                    <span className="text-base font-semibold">提示词</span>
+                                    <span className="text-sm font-semibold">提示词</span>
                                     <div className="flex gap-2">
                                         <Button size="small" icon={<BookOpen className="size-3.5" />} onClick={() => setPromptDialogOpen(true)}>
-                                            查看灵感模板
+                                            灵感模板
                                         </Button>
                                         <Button size="small" icon={<FolderPlus className="size-3.5" />} onClick={() => setAssetPickerOpen(true)}>
-                                            查看我的素材
+                                            我的素材
                                         </Button>
                                     </div>
                                 </div>
@@ -543,20 +543,20 @@ export default function VideoPage() {
                             {referenceCapabilities.video ? (
                                 <div className="min-w-0">
                                     <div className="mb-2 flex items-center justify-between gap-3">
-                                        <span className="text-base font-semibold">参考视频</span>
+                                        <span className="text-sm font-semibold">参考视频</span>
                                         <Button size="small" icon={<Upload className="size-3.5" />} onClick={() => fileInputRef.current?.click()}>
                                             上传
                                         </Button>
                                     </div>
-                                    <div className="hover-scrollbar hover-scrollbar-hint flex min-h-24 w-full min-w-0 max-w-full gap-2 overflow-x-scroll overflow-y-hidden rounded-lg border border-dashed border-neutral-300 p-2 pb-3 overscroll-x-contain dark:border-neutral-700">
+                                    <div className="hover-scrollbar hover-scrollbar-hint flex min-h-24 w-full min-w-0 max-w-full gap-2 overflow-x-scroll overflow-y-hidden rounded-xl border border-dashed border-border-strong bg-background/60 p-2 pb-3 overscroll-x-contain">
                                         {videoReferences.map((item, index) => (
-                                            <div key={item.id} className="group relative h-20 w-32 shrink-0 overflow-hidden rounded-md border border-neutral-200 bg-black dark:border-neutral-800">
+                                            <div key={item.id} className="group relative h-20 w-32 shrink-0 overflow-hidden rounded-lg border border-border bg-black">
                                                 <video src={item.url} className="size-full object-cover" muted preload="metadata" />
-                                                <span className="absolute left-1 top-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white">{videoReferenceLabel("video", index)}</span>
+                                                <span className="absolute left-1 top-1 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[10px] font-medium text-white">{videoReferenceLabel("video", index)}</span>
                                                 <ReferenceOrderButtons index={index} total={videoReferences.length} onMove={(offset) => setVideoReferences((value) => moveListItem(value, index, offset))} />
                                                 <button
                                                     type="button"
-                                                    className="absolute right-1 top-1 hidden size-6 items-center justify-center rounded bg-black/60 text-white group-hover:flex"
+                                                    className="absolute right-1 top-1 hidden size-6 items-center justify-center rounded bg-black/65 text-white group-hover:flex"
                                                     onClick={() => setVideoReferences((value) => value.filter((ref) => ref.id !== item.id))}
                                                     aria-label="移除参考视频"
                                                 >
@@ -564,7 +564,7 @@ export default function VideoPage() {
                                                 </button>
                                             </div>
                                         ))}
-                                        {!videoReferences.length ? <div className="flex min-w-full items-center justify-center text-sm text-neutral-500">暂无参考视频，最多 3 个</div> : null}
+                                        {!videoReferences.length ? <div className="flex min-w-full items-center justify-center text-sm text-muted-foreground">暂无参考视频，最多 3 个</div> : null}
                                     </div>
                                 </div>
                             ) : null}
@@ -572,24 +572,24 @@ export default function VideoPage() {
                             {referenceCapabilities.audio ? (
                                 <div className="min-w-0">
                                     <div className="mb-2 flex items-center justify-between gap-3">
-                                        <span className="text-base font-semibold">参考音频</span>
+                                        <span className="text-sm font-semibold">参考音频</span>
                                         <Button size="small" icon={<Upload className="size-3.5" />} onClick={() => fileInputRef.current?.click()}>
                                             上传
                                         </Button>
                                     </div>
-                                    <div className="hover-scrollbar hover-scrollbar-hint flex min-h-24 w-full min-w-0 max-w-full gap-2 overflow-x-scroll overflow-y-hidden rounded-lg border border-dashed border-neutral-300 p-2 pb-3 overscroll-x-contain dark:border-neutral-700">
+                                    <div className="hover-scrollbar hover-scrollbar-hint flex min-h-24 w-full min-w-0 max-w-full gap-2 overflow-x-scroll overflow-y-hidden rounded-xl border border-dashed border-border-strong bg-background/60 p-2 pb-3 overscroll-x-contain">
                                         {audioReferences.map((item, index) => (
-                                            <div key={item.id} className="group relative flex h-20 w-48 shrink-0 flex-col justify-center gap-2 rounded-md border border-neutral-200 bg-neutral-50 px-2 dark:border-neutral-800 dark:bg-neutral-900">
-                                                <div className="flex min-w-0 items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
+                                            <div key={item.id} className="group relative flex h-20 w-48 shrink-0 flex-col justify-center gap-2 rounded-lg border border-border bg-card px-2">
+                                                <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
                                                     <Music2 className="size-4 shrink-0" />
-                                                    <span className="shrink-0 rounded bg-neutral-200 px-1 text-[10px] text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">{videoReferenceLabel("audio", index)}</span>
+                                                    <span className="shrink-0 rounded bg-surface-2 px-1 font-mono text-[10px] text-foreground">{videoReferenceLabel("audio", index)}</span>
                                                     <span className="truncate">{item.name}</span>
                                                 </div>
                                                 <audio src={item.url} controls className="h-8 w-full" preload="metadata" />
                                                 <ReferenceOrderButtons index={index} total={audioReferences.length} onMove={(offset) => setAudioReferences((value) => moveListItem(value, index, offset))} />
                                                 <button
                                                     type="button"
-                                                    className="absolute right-1 top-1 hidden size-6 items-center justify-center rounded bg-black/60 text-white group-hover:flex"
+                                                    className="absolute right-1 top-1 hidden size-6 items-center justify-center rounded bg-black/65 text-white group-hover:flex"
                                                     onClick={() => setAudioReferences((value) => value.filter((ref) => ref.id !== item.id))}
                                                     aria-label="移除参考音频"
                                                 >
@@ -597,13 +597,13 @@ export default function VideoPage() {
                                                 </button>
                                             </div>
                                         ))}
-                                        {!audioReferences.length ? <div className="flex min-w-full items-center justify-center text-center text-sm text-neutral-500">暂无参考音频，最多 3 个，mp3/wav，单个 15MB 内</div> : null}
+                                        {!audioReferences.length ? <div className="flex min-w-full items-center justify-center text-center text-sm text-muted-foreground">暂无参考音频，最多 3 个，mp3/wav，单个 15MB 内</div> : null}
                                     </div>
                                 </div>
                             ) : null}
 
-                            <div className="flex items-center justify-between rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-800 dark:bg-neutral-900 sm:hidden">
-                                <span className="truncate text-neutral-500 dark:text-neutral-400">
+                            <div className="flex items-center justify-between rounded-xl border border-border bg-background px-3 py-2 text-sm sm:hidden">
+                                <span className="truncate font-mono text-xs text-muted-foreground">
                                     {model} · {videoResolutionLabel(videoSettings.resolution)} · {videoSizeLabel(videoSettings.ratio)} · {videoSettings.seconds}s
                                 </span>
                                 <Button size="small" type="text" icon={<SlidersHorizontal className="size-4" />} onClick={() => setSettingsOpen(true)}>
@@ -632,16 +632,16 @@ export default function VideoPage() {
                         </div>
                     </div>
 
-                    <div className="thin-scrollbar border-t border-border bg-background p-5 lg:min-h-0 lg:overflow-y-auto lg:p-6 xl:border-t-0">
-                        <div className="mb-6 flex items-center justify-between gap-3 border-b border-border/70 pb-4">
+                    <div className="thin-scrollbar border-t border-border bg-background p-5 lg:min-h-0 lg:overflow-y-auto lg:p-7 xl:border-t-0">
+                        <div className="mb-6 flex items-end justify-between gap-3 border-b border-border pb-4">
                             <div>
-                                <div className="text-xs font-medium text-primary">实时结果</div>
-                                <h2 className="mt-1 text-2xl font-semibold tracking-[-.03em]">AI 视频</h2>
+                                <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-primary">SCREENING ROOM · 实时结果</div>
+                                <h2 className="mt-1 font-serif text-2xl font-medium tracking-[-0.02em]">视频放映台</h2>
                             </div>
-                            {running ? <Tag className="m-0 px-2 py-1">等待 {formatDuration(elapsedMs)}</Tag> : null}
+                            {running ? <Tag className="m-0 font-mono px-2.5 py-1">等待 {formatDuration(elapsedMs)}</Tag> : null}
                         </div>
                         {results.length ? (
-                            <div className="grid gap-4">
+                            <div className="grid gap-5">
                                 {results.map((result) =>
                                     result.status === "success" && result.video ? (
                                         <ResultVideoCard key={result.id} video={result.video} onDownload={downloadVideo} onSaveAsset={saveResultToAssets} />
@@ -653,16 +653,16 @@ export default function VideoPage() {
                                 )}
                             </div>
                         ) : (
-                            <div className="flex min-h-[320px] flex-col items-center justify-center px-6 text-center lg:min-h-[560px]">
-                                <span className="mb-5 flex size-12 items-center justify-center rounded-xl bg-card text-primary ring-1 ring-border">
+                            <div className="flex min-h-[340px] flex-col items-center justify-center px-6 text-center lg:min-h-[560px]">
+                                <span className="mb-5 flex size-13 items-center justify-center rounded-2xl border border-border bg-card text-primary">
                                     <VideoIcon className="size-5" />
                                 </span>
-                                <div className="text-base font-semibold">视频画布已准备好</div>
-                                <p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">描述镜头与主体动作，需要时添加参考素材，生成结果会在这里播放。</p>
-                                <div className="mt-5 flex flex-wrap justify-center gap-2 text-xs text-muted-foreground">
-                                    <span className="rounded-md bg-card px-2.5 py-1.5 ring-1 ring-border">01 描述镜头</span>
-                                    <span className="rounded-md bg-card px-2.5 py-1.5 ring-1 ring-border">02 添加参考</span>
-                                    <span className="rounded-md bg-card px-2.5 py-1.5 ring-1 ring-border">03 开始生成</span>
+                                <div className="font-serif text-xl font-medium">视频放映台已就绪</div>
+                                <p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">描述镜头与主体动作，需要时添加参考素材，成片会在这里呈现。</p>
+                                <div className="mt-6 flex flex-wrap justify-center gap-2 font-mono text-xs text-muted-foreground">
+                                    <span className="rounded-full border border-border bg-card px-3.5 py-1.5">01 描述镜头</span>
+                                    <span className="rounded-full border border-border bg-card px-3.5 py-1.5">02 添加参考</span>
+                                    <span className="rounded-full border border-border bg-card px-3.5 py-1.5">03 开始生成</span>
                                 </div>
                             </div>
                         )}
@@ -738,8 +738,8 @@ function ResultVideoCard({ video, onDownload, onSaveAsset }: { video: GeneratedV
     const [buffering, setBuffering] = useState(false);
 
     return (
-        <div className="overflow-hidden rounded-lg border border-neutral-200 bg-background dark:border-neutral-800">
-            <div className="relative bg-black">
+        <div className="overflow-hidden rounded-[16px] border border-border bg-card p-1.5 shadow-[var(--shadow-gallery)]">
+            <div className="relative overflow-hidden rounded-[11px] bg-[#0e0c0a]">
                 <video
                     src={video.url}
                     controls
@@ -758,15 +758,15 @@ function ResultVideoCard({ video, onDownload, onSaveAsset }: { video: GeneratedV
                     </div>
                 ) : null}
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-neutral-200 px-3 py-2.5 dark:border-neutral-800">
-                <div className="flex min-w-0 flex-wrap gap-x-2 gap-y-1 text-xs text-neutral-500 dark:text-neutral-400">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-2 pb-1.5 pt-2.5">
+                <div className="flex min-w-0 flex-wrap gap-x-2.5 gap-y-1 font-mono text-[11px] text-muted-foreground">
                     <span>
-                        {video.width}x{video.height}
+                        {video.width}×{video.height}
                     </span>
                     <span>{formatBytes(video.bytes)}</span>
                     <span>{formatDuration(video.durationMs)}</span>
                 </div>
-                <div className="flex shrink-0 gap-1">
+                <div className="flex shrink-0 gap-1.5">
                     <Button size="small" icon={<FolderPlus className="size-3.5" />} onClick={() => onSaveAsset(video)}>
                         添加到素材
                     </Button>
@@ -781,9 +781,9 @@ function ResultVideoCard({ video, onDownload, onSaveAsset }: { video: GeneratedV
 
 function PendingVideoCard() {
     return (
-        <div className="relative aspect-video overflow-hidden rounded-lg border border-dashed border-neutral-300 bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900">
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-neutral-500 dark:text-neutral-400">
-                <LoaderCircle className="size-6 animate-spin" />
+        <div className="relative aspect-video overflow-hidden rounded-[16px] border border-dashed border-border-strong bg-card/70">
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
+                <LoaderCircle className="size-6 animate-spin text-primary" />
                 <span>生成中</span>
             </div>
         </div>
@@ -792,14 +792,14 @@ function PendingVideoCard() {
 
 function FailedVideoCard({ error, onRetry }: { error: string; onRetry: () => void }) {
     return (
-        <div className="overflow-hidden rounded-lg border border-red-200 bg-red-50 dark:border-red-950 dark:bg-red-950/20">
+        <div className="overflow-hidden rounded-[16px] border border-destructive/30 bg-destructive/5">
             <div className="flex aspect-video flex-col items-center justify-center gap-3 p-5 text-center">
-                <div className="text-sm font-medium text-red-600 dark:text-red-300">生成失败</div>
-                <Typography.Paragraph ellipsis={{ rows: 4 }} className="!mb-0 !text-xs !text-red-500 dark:!text-red-300">
+                <div className="text-sm font-medium text-destructive">生成失败</div>
+                <Typography.Paragraph ellipsis={{ rows: 4 }} className="!mb-0 !text-xs !text-destructive/80">
                     {error}
                 </Typography.Paragraph>
             </div>
-            <div className="flex justify-end border-t border-red-200 p-3 dark:border-red-950">
+            <div className="flex justify-end border-t border-destructive/20 p-3">
                 <Button size="small" danger onClick={onRetry}>
                     重试
                 </Button>
@@ -856,7 +856,7 @@ function LogPanel({
                         onClick={() => onPreviewLog(log)}
                     />
                 ))}
-                {!logs.length ? <div className="flex min-h-48 items-center justify-center rounded-lg border border-dashed border-neutral-300 text-center text-sm text-neutral-500 dark:border-neutral-700">暂无生成记录</div> : null}
+                {!logs.length ? <div className="flex min-h-48 items-center justify-center rounded-xl border border-dashed border-border-strong text-center text-sm text-muted-foreground">暂无生成记录</div> : null}
             </div>
         </>
     );
@@ -864,7 +864,7 @@ function LogPanel({
 
 function LogCard({ log, selected, active, onSelectedChange, onClick }: { log: GenerationLog; selected: boolean; active: boolean; onSelectedChange: (checked: boolean) => void; onClick: () => void }) {
     return (
-        <button type="button" className={`block w-full rounded-md px-2 py-2.5 text-left transition ${active ? "bg-muted text-foreground" : "hover:bg-muted/60"}`} onClick={onClick}>
+        <button type="button" className={`block w-full rounded-xl border px-2.5 py-2.5 text-left transition ${active ? "border-primary/35 bg-accent/65 text-foreground" : "border-transparent hover:bg-muted/70"}`} onClick={onClick}>
             <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2">
                 <Checkbox className="mt-0.5" checked={selected} onClick={(event) => event.stopPropagation()} onChange={(event) => onSelectedChange(event.target.checked)} />
                 <div className="min-w-0">

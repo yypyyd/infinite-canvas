@@ -81,12 +81,12 @@ export function ChannelModelCapabilitiesEditor({ managedModels }: { managedModel
                                                 <Flex align="center" gap={6} wrap>
                                                     <Typography.Text strong>{managedModel?.name || modelName || "未命名模型"}</Typography.Text>
                                                     {managedModel?.name && managedModel.name !== modelName ? <Typography.Text type="secondary">{modelName}</Typography.Text> : null}
-                                                    {operationSummary ? <Tag bordered={false}>{operationSummary}</Tag> : null}
-                                                    {tierSummary ? <Tag bordered={false}>{tierSummary}</Tag> : null}
-                                                    {channelModel?.aspectRatios?.length ? <Tag bordered={false}>比例 {channelModel.aspectRatios.length}</Tag> : null}
-                                                    {channelModel?.durations?.length ? <Tag bordered={false}>时长 {channelModel.durations.length}</Tag> : null}
-                                                    {channelModel?.maxReferenceImages ? <Tag bordered={false}>参考图 {channelModel.maxReferenceImages}</Tag> : null}
-                                                    {channelModel?.supportsAudioOutput ? <Tag bordered={false}>音频输出</Tag> : null}
+                                                    {operationSummary ? <Tag variant="filled">{operationSummary}</Tag> : null}
+                                                    {tierSummary ? <Tag variant="filled">{tierSummary}</Tag> : null}
+                                                    {channelModel?.aspectRatios?.length ? <Tag variant="filled">比例 {channelModel.aspectRatios.length}</Tag> : null}
+                                                    {channelModel?.durations?.length ? <Tag variant="filled">时长 {channelModel.durations.length}</Tag> : null}
+                                                    {channelModel?.maxReferenceImages ? <Tag variant="filled">参考图 {channelModel.maxReferenceImages}</Tag> : null}
+                                                    {channelModel?.supportsAudioOutput ? <Tag variant="filled">音频输出</Tag> : null}
                                                 </Flex>
                                             ),
                                             extra: (

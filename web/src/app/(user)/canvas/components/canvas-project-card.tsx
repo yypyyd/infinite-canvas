@@ -67,12 +67,12 @@ export function CanvasProjectCard({ project, featured = false }: { project: Canv
     return (
         <article
             className={cn(
-                "group self-start cursor-pointer overflow-hidden rounded-xl border border-border bg-card transition hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-[0_14px_30px_rgba(86,52,35,.07)] dark:hover:shadow-none",
+                "group self-start cursor-pointer overflow-hidden rounded-[18px] border border-border bg-card p-1.5 transition duration-200 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-[var(--shadow-gallery)]",
                 featured && "sm:col-span-2",
             )}
             onClick={() => !editing && open()}
         >
-            <div className={cn("relative overflow-hidden bg-surface-2", featured ? "aspect-[16/9] sm:aspect-[16/8.2]" : "aspect-[4/3]")}>
+            <div className={cn("relative overflow-hidden rounded-[13px] bg-surface-2", featured ? "aspect-[16/9] sm:aspect-[16/8.2]" : "aspect-[4/3]")}>
                 {covers.length ? (
                     <div className={cn("grid h-full gap-px", covers.length > 1 && "grid-cols-2", covers.length > 2 && "grid-rows-2")}>
                         {covers.map((url) => (

@@ -14,7 +14,7 @@ type GitHubLinkProps = {
 export function GitHubLink({ className, style }: GitHubLinkProps) {
     return (
         <a
-            className={cn("inline-flex size-9 shrink-0 items-center justify-center rounded-full text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-white", className)}
+            className={cn("inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground", className)}
             style={style}
             href={repositoryUrl}
             target="_blank"

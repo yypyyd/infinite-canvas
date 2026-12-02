@@ -74,9 +74,9 @@ const roleOptions = [
 ];
 const roleLabels: Record<string, string> = { owner: "所有者", admin: "管理员", member: "成员", reviewer: "审核人" };
 const statusLabels: Record<string, string> = { draft: "草稿", active: "在售", paused: "暂停", queued: "排队中", running: "生产中", pending_review: "待审核", partial_success: "部分成功", completed: "已完成", failed: "失败", cancelled: "已取消" };
-const statusColors: Record<string, string> = { active: "green", completed: "green", running: "primary", queued: "primary", pending_review: "primary", partial_success: "primary", failed: "red", cancelled: "default", paused: "primary" };
+const statusColors: Record<string, string> = { active: "green", completed: "green", running: "processing", queued: "default", pending_review: "gold", partial_success: "orange", failed: "red", cancelled: "default", paused: "default" };
 const reviewLabels: Record<string, string> = { pending: "待审核", approved: "已通过", rejected: "已驳回" };
-const reviewColors: Record<string, string> = { pending: "primary", approved: "green", rejected: "red" };
+const reviewColors: Record<string, string> = { pending: "gold", approved: "green", rejected: "red" };
 const canSetBatchItemPrimary = (item: BatchProductionItem) => item.status === "completed" && item.reviewStatus === "approved" && Boolean(item.resultStorageKey) && !item.isPrimary && Number.isInteger(item.runNumber) && item.runNumber > 0;
 type ListQuery = { page: number; pageSize: number; keyword: string };
 const initialListQuery: ListQuery = { page: 1, pageSize: 20, keyword: "" };
@@ -539,7 +539,7 @@ export default function CommercePage() {
     const organizationPanel = (
         <div className="flex flex-col gap-5">
             {(invitationsQuery.data || []).length ? (
-                <Card className="border-primary/30 bg-primary/5 dark:border-primary/40 dark:bg-primary/10">
+                <Card className="!border-primary/30 !bg-accent-soft">
                     <div className="mb-3 text-sm font-medium">待接受的企业邀请</div>
                     <div className="flex flex-wrap gap-2">
                         {invitationsQuery.data?.map((item) => (
@@ -843,7 +843,9 @@ export default function CommercePage() {
                                               编辑规范
                                           </button>,
                                           <Popconfirm key="delete" title="删除该品牌？" onConfirm={() => void run(() => deleteBrand(item.id, item.version), "品牌已删除")}>
-                                              <button className="text-red-500">删除</button>
+                                              <button type="button" className="text-destructive">
+                                                  <span>删除</span>
+                                              </button>
                                           </Popconfirm>,
                                       ]
                                     : undefined
@@ -853,7 +855,7 @@ export default function CommercePage() {
                                 {item.logoStorageKey ? (
                                     <Avatar shape="square" size={48} src={workspaceFileUrl(item.logoStorageKey)} />
                                 ) : (
-                                    <div className="grid size-12 place-items-center bg-neutral-950 text-lg font-semibold text-white">{item.name.slice(0, 1)}</div>
+                                    <div className="grid size-12 shrink-0 place-items-center rounded-xl bg-foreground font-serif text-lg font-medium text-background">{item.name.slice(0, 1)}</div>
                                 )}
                                 <div>
                                     <h3 className="text-lg font-semibold">{item.name}</h3>
@@ -862,7 +864,7 @@ export default function CommercePage() {
                             </div>
                             <div className="mt-5 flex gap-2">
                                 {item.colors?.map((color) => (
-                                    <span key={color} className="size-7 border border-black/10" style={{ background: color }} title={color} />
+                                    <span key={color} className="size-7 rounded-md border border-border" style={{ background: color }} title={color} />
                                 ))}
                             </div>
                             <p className="mt-4 line-clamp-3 min-h-15 text-sm leading-5 text-muted-foreground">{item.guidelines || "尚未填写视觉规范"}</p>
@@ -1122,15 +1124,16 @@ export default function CommercePage() {
     );
 
     return (
-        <div className="bg-background">
-            <div className="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 lg:px-8 lg:py-12">
-                <header className="mb-8 flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+            <div className="mx-auto max-w-[1400px]">
+                <header className="mb-7 flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between">
                     <div>
-                        <div className="mb-3 inline-flex items-center gap-2 text-xs font-medium uppercase tracking-[.18em] text-primary">
-                            <Building2 className="size-4" /> 企业电商工作区
+                        <div className="mb-2.5 inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.22em] text-primary">
+                            <Building2 className="size-3.5" />
+                            <span>COMMERCE STUDIO · 企业电商工作区</span>
                         </div>
-                        <h1 className="text-3xl font-semibold tracking-[-.04em] sm:text-4xl">{workspace?.organization.name || "企业中心"}</h1>
-                        <p className="mt-3 max-w-xl text-sm leading-6 text-muted-foreground">品牌资产、商品主数据与视觉生产任务，在一个工作区持续协作。</p>
+                        <h1 className="font-serif text-3xl font-medium tracking-[-0.025em] sm:text-4xl">{workspace?.organization.name || "企业中心"}</h1>
+                        <p className="mt-2.5 max-w-xl text-sm leading-6 text-muted-foreground">品牌资产、商品主数据与视觉生产任务，在一个工作区持续协作。</p>
                     </div>
                     <Button icon={<RefreshCw className="size-4" />} onClick={() => void invalidate()}>
                         刷新数据

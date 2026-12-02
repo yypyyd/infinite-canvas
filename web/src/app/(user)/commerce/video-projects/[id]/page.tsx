@@ -45,24 +45,24 @@ function SafeAreaPreview({ timeline }: { timeline: VideoTimeline }) {
     const h = Math.round(height * scale);
     return (
         <div className="flex flex-col items-center gap-2">
-            <div className="text-xs text-neutral-500">
+            <div className="font-mono text-xs text-muted-foreground">
                 安全区预览 · {ratio} · {width}×{height}
             </div>
-            <div className="relative border border-neutral-300 bg-neutral-900" style={{ width: w, height: h }}>
-                <div className="pointer-events-none absolute inset-[10%] border border-dashed border-emerald-400/70" />
-                <div className="pointer-events-none absolute inset-x-[5%] top-[10%] bottom-[10%] border border-dashed border-amber-300/50" />
+            <div className="relative overflow-hidden rounded-lg border border-border-strong bg-[#151311]" style={{ width: w, height: h }}>
+                <div className="pointer-events-none absolute inset-[10%] border border-dashed border-[#52a67c]/75" />
+                <div className="pointer-events-none absolute inset-x-[5%] top-[10%] bottom-[10%] border border-dashed border-[#d99b3c]/60" />
                 {timeline.subtitles.map((sub) => (
-                    <div key={sub.id} className="absolute left-1/2 max-w-[90%] -translate-x-1/2 truncate rounded bg-black/60 px-2 py-0.5 text-center text-[10px] text-white" style={{ top: `${sub.positionY}%` }} title={sub.text}>
+                    <div key={sub.id} className="absolute left-1/2 max-w-[90%] -translate-x-1/2 truncate rounded bg-black/65 px-2 py-0.5 text-center text-[10px] text-[#f4efe8]" style={{ top: `${sub.positionY}%` }} title={sub.text}>
                         {sub.text || "字幕"}
                     </div>
                 ))}
                 <div className="absolute bottom-1 left-1 right-1 flex gap-1 overflow-hidden">
                     {timeline.shots.map((shot) => (
-                        <div key={shot.id} className="h-2 flex-1 rounded-sm bg-sky-500/70" title={`${shot.durationMs}ms`} />
+                        <div key={shot.id} className="h-2 flex-1 rounded-sm bg-primary/80" title={`${shot.durationMs}ms`} />
                     ))}
                 </div>
             </div>
-            <div className="text-xs text-neutral-500">绿框=字幕安全区 · 黄框=动作安全区 · 底条=镜头占比</div>
+            <div className="text-xs text-muted-foreground">绿框=字幕安全区 · 黄框=动作安全区 · 底条=镜头占比</div>
         </div>
     );
 }
@@ -498,12 +498,12 @@ export default function VideoProjectEditorPage() {
                                 </Button>
                             </Space>
                         ) : (
-                            <div className="text-neutral-500">未设置 BGM</div>
+                            <div className="text-muted-foreground">未设置 BGM</div>
                         )}
                     </Card>
                 </div>
 
-                <div className="space-y-4">
+                <div className="flex flex-col gap-4">
                     <Card title="安全区 / 画幅预览">
                         <SafeAreaPreview timeline={timeline} />
                     </Card>
@@ -524,13 +524,13 @@ export default function VideoProjectEditorPage() {
                                         时长 {(preflight.durationMs / 1000).toFixed(1)}s · {preflight.canFreeze ? "可冻结" : "不可冻结"}
                                     </div>
                                     {preflight.issues.map((issue) => (
-                                        <div key={issue.code + issue.message} className={issue.severity === "error" ? "text-red-600" : "text-amber-600"}>
+                                        <div key={issue.code + issue.message} className={issue.severity === "error" ? "text-destructive" : "text-primary"}>
                                             {preflightIssueMessage(issue)}
                                         </div>
                                     ))}
                                 </div>
                             )}
-                            <div className="text-xs text-neutral-500">已冻结版本：{(versionsQuery.data || []).map((item) => `v${item.version}`).join(", ") || "无"}</div>
+                            <div className="text-xs text-muted-foreground">已冻结版本：{(versionsQuery.data || []).map((item) => `v${item.version}`).join(", ") || "无"}</div>
                         </Space>
                     </Card>
                     <Card title="渲染任务">

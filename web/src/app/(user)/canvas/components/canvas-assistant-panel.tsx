@@ -1820,7 +1820,7 @@ function AssistantComposer({
                             event.preventDefault();
                             onPasteImage(file);
                         }}
-                        className="thin-scrollbar h-full w-full resize-none border-0 bg-transparent px-1 py-1 text-sm leading-5 outline-none placeholder:text-neutral-400"
+                        className="thin-scrollbar h-full w-full resize-none border-0 bg-transparent px-1 py-1 text-sm leading-5 outline-none placeholder:text-muted-foreground"
                         style={{ color: theme.node.text }}
                         placeholder={canAnswer ? "在这里回答上面的问题" : isRunning ? "可先写下新要求，停止或完成后发送" : references.length ? "描述目标，或输入 @ 引用其他节点" : "描述目标，输入 @ 引用画布节点"}
                     />
@@ -2082,7 +2082,7 @@ function AssistantHistory({
         <div className="space-y-1">
             {sessions.map((session) => (
                 <div key={session.id} className="group flex items-center gap-2 rounded-lg px-2 py-1.5 transition hover:bg-black/5 dark:hover:bg-white/10" style={session.id === activeSession?.id ? { background: theme.node.fill } : undefined}>
-                    <input type="checkbox" className="size-4 accent-neutral-950" checked={checkedIds.includes(session.id)} onChange={(event) => onToggleChecked(session.id, event.target.checked)} />
+                    <input type="checkbox" className="size-4 accent-primary" checked={checkedIds.includes(session.id)} onChange={(event) => onToggleChecked(session.id, event.target.checked)} />
                     <button type="button" className="min-w-0 flex-1 text-left text-sm" onClick={() => onOpen(session.id)}>
                         <span className="block truncate">{session.title}</span>
                         <span className="text-xs opacity-50">{formatAssistantSessionTime(session.updatedAt)}</span>

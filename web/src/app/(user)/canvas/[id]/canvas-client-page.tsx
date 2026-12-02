@@ -4830,9 +4830,18 @@ function CanvasTopBar({
                 </div>
 
                 <div className="pointer-events-auto flex items-center gap-1.5">
-                    <div className="flex h-10 items-center gap-2 rounded-xl px-2" style={{ background: theme.toolbar.panel, color: theme.node.text, boxShadow: "0 10px 30px rgba(23,23,23,.10)" }}>
-                        <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8 !p-0" style={{ color: theme.node.text }} icon={<Save className="size-4" />} onClick={onSaveCanvas} title="保存画布 Ctrl+S" aria-label="保存画布" />
-                        <span className="relative hidden text-xs font-medium opacity-75 sm:inline">
+                    <div className="flex h-9 items-center gap-2 px-1.5" style={{ color: theme.node.text }}>
+                        <Button
+                            type="text"
+                            shape="circle"
+                            className="!h-8 !w-8 !min-w-8 !p-0 opacity-75 hover:opacity-100"
+                            style={{ color: theme.node.text }}
+                            icon={<Save className="size-4" />}
+                            onClick={onSaveCanvas}
+                            title="保存画布 Ctrl+S"
+                            aria-label="保存画布"
+                        />
+                        <span className="relative hidden text-xs font-medium opacity-70 sm:inline">
                             自动保存
                             {hasUnsavedChanges ? <span className="absolute -right-2 -top-1 size-1.5 rounded-full bg-primary" /> : null}
                         </span>
@@ -4852,11 +4861,11 @@ function CanvasTopBar({
                     />
                     {assistantCollapsed ? (
                         <>
-                            <span className="h-6 w-px" style={{ background: theme.toolbar.border }} />
+                            <span className="mx-0.5 h-4 w-px opacity-60" style={{ background: theme.toolbar.border }} />
                             <Button
                                 type="text"
-                                className="!h-10 !rounded-xl !px-3 !font-medium"
-                                style={{ background: theme.toolbar.panel, color: theme.node.text, boxShadow: "0 10px 30px rgba(23,23,23,.10)" }}
+                                className="!h-8 !rounded-full !px-2.5 !text-xs !font-medium opacity-80 transition hover:opacity-100"
+                                style={{ color: theme.node.text }}
                                 icon={<MessageSquare className="size-4" />}
                                 onClick={onExpandAssistant}
                             >
@@ -4904,12 +4913,7 @@ function Shortcut({ keys, value }: { keys: string[]; value: string }) {
                 {keys.map((key, index) => (
                     <span key={`${key}-${index}`} className="flex items-center gap-1.5">
                         {index ? <span className="text-xs opacity-35">+</span> : null}
-                        <kbd
-                            className="min-w-9 rounded-md border px-2.5 py-1.5 text-center text-xs font-medium leading-none shadow-[inset_0_-1px_0_rgba(0,0,0,.08),0_1px_2px_rgba(0,0,0,.06)]"
-                            style={{ borderColor: "rgba(115,115,115,.28)", background: "linear-gradient(#fff, rgba(255,255,255,.92))", color: "rgb(64,64,64)" }}
-                        >
-                            {key}
-                        </kbd>
+                        <kbd className="min-w-9 rounded-md border border-border bg-surface-2 px-2.5 py-1.5 text-center font-mono text-xs font-medium leading-none text-foreground">{key}</kbd>
                     </span>
                 ))}
             </span>

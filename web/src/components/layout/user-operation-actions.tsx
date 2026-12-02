@@ -14,9 +14,9 @@ import { useUserStore } from "@/stores/use-user-store";
 
 const ANNOUNCEMENT_SEEN_KEY = "infinite-canvas-announcement-seen-v1";
 const announcementTypeMeta = {
-    info: { label: "公告", color: "primary" },
+    info: { label: "公告", color: "default" },
     success: { label: "进展", color: "green" },
-    warning: { label: "提醒", color: "primary" },
+    warning: { label: "提醒", color: "gold" },
     error: { label: "重要", color: "red" },
 };
 
@@ -39,8 +39,8 @@ export function UserOperationActions({ variant = "default" }: { variant?: "defau
     const iconStyle: CSSProperties | undefined = variant === "canvas" ? { color: canvasTheme.node.text } : undefined;
     const iconClass =
         variant === "canvas"
-            ? "inline-flex size-7 shrink-0 items-center justify-center opacity-75 transition hover:opacity-100 disabled:cursor-default disabled:opacity-40 [&_svg]:size-4"
-            : "inline-flex size-7 shrink-0 items-center justify-center text-neutral-600 transition hover:text-neutral-950 disabled:cursor-default disabled:text-neutral-300 dark:text-neutral-300 dark:hover:text-white dark:disabled:text-neutral-700 [&_svg]:size-4";
+            ? "inline-flex size-8 shrink-0 items-center justify-center rounded-full opacity-75 transition hover:opacity-100 disabled:cursor-default disabled:opacity-35 [&_svg]:size-4"
+            : "inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:cursor-default disabled:opacity-35 [&_svg]:size-4";
 
     useEffect(() => {
         if (!latestAnnouncementKey) {

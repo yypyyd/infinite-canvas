@@ -57,16 +57,16 @@ export default function CanvasPage() {
     };
 
     return (
-        <main className="h-full overflow-auto bg-background text-foreground">
-            <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-10 px-4 py-8 sm:px-6 lg:px-8 lg:py-12">
-                <header className="flex flex-col gap-5 border-b border-border py-6">
+        <main className="thin-scrollbar h-full overflow-auto bg-background text-foreground">
+            <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-10 px-5 py-9 sm:px-8 lg:px-10 lg:py-12">
+                <header className="flex flex-col justify-between gap-6 border-b border-border pb-7 md:flex-row md:items-end">
                     <div>
-                        <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-[.18em] text-primary">
+                        <p className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.22em] text-primary">
                             <span className="size-1.5 rounded-full bg-primary" />
-                            创作空间
+                            <span>INFINITE CANVAS · 创作空间</span>
                         </p>
-                        <h1 className="mt-3 text-3xl font-semibold tracking-[-.04em] sm:text-4xl">每个想法，都有自己的画布。</h1>
-                        <p className="mt-3 max-w-xl text-sm leading-6 text-muted-foreground">按项目管理参考图、生成过程和最终作品。</p>
+                        <h1 className="mt-3 font-serif text-3xl font-medium tracking-[-0.025em] sm:text-[42px] sm:leading-[1.14]">每个想法，都有自己的画布。</h1>
+                        <p className="mt-3 max-w-xl text-sm leading-6 text-muted-foreground">按项目整理参考图、提示词、生成过程与最终成片。</p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                         {selectedIds.length ? (
@@ -106,8 +106,11 @@ export default function CanvasPage() {
                     <section className="flex min-h-[360px] items-center justify-center border-y border-border text-sm text-muted-foreground">正在加载画布...</section>
                 ) : projects.length ? (
                     <section>
-                        <h2 className="mb-[18px] text-[22px] font-semibold tracking-[-.02em]">我的项目</h2>
-                        <div className="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                        <div className="mb-5 flex items-baseline justify-between gap-3">
+                            <h2 className="font-serif text-2xl font-medium tracking-[-0.02em]">我的项目</h2>
+                            <span className="font-mono text-xs tabular-nums text-muted-foreground">{projects.length} 个画布</span>
+                        </div>
+                        <div className="grid items-start gap-5 sm:grid-cols-2 xl:grid-cols-3">
                             {projects.map((project, index) => (
                                 <CanvasProjectCard key={project.id} project={project} featured={index === 0} />
                             ))}

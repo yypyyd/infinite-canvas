@@ -41,8 +41,8 @@ export function AppConfigModal() {
         <Modal
             title={
                 <div>
-                    <div className="text-lg font-semibold">配置与用户偏好</div>
-                    <div className="mt-1 text-xs font-normal text-neutral-500">模型和创作默认行为</div>
+                    <div className="font-serif text-lg font-semibold">配置与用户偏好</div>
+                    <div className="mt-0.5 text-xs font-normal text-muted-foreground">模型和创作默认行为</div>
                 </div>
             }
             open={isConfigOpen}

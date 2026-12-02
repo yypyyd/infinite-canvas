@@ -1,12 +1,15 @@
 "use client";
 
 import { App, Button, Form, Input, Space } from "antd";
+import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
+import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
 import { sendRegistrationEmailCode } from "@/services/api/auth";
 import { useConfigStore } from "@/stores/use-config-store";
+import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
 
 import { LoginChallenge } from "./components/login-challenge";
@@ -21,28 +24,12 @@ type LoginFormValues = {
 };
 
 const highlights = [
-    { color: "bg-[#2dd4bf]", text: "GPT Image 2 免费文生图、图生图和改图" },
-    { color: "bg-[#38bdf8]", text: "无限画布里继续改图、连线和批量交付" },
-    { color: "bg-[#a78bfa]", text: "可灵 Kling 免费生成短视频" },
+    { index: "01", text: "GPT Image 2 免费文生图、图生图与精细改图" },
+    { index: "02", text: "无限画布串联参考图、多图比稿与批量交付" },
+    { index: "03", text: "可灵 Kling 免费生成质感短视频与商业成片" },
 ];
 
 const inputClass = "!h-11 !rounded-[10px]";
-const loginGrain =
-    "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='4' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>\")";
-
-function LoginBackdrop() {
-    return (
-        <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
-            <div className="absolute -top-36 left-1/2 h-[560px] w-[78%] -translate-x-1/2 rounded-full bg-[radial-gradient(closest-side,rgb(139_92_246/.38),transparent)] blur-2xl dark:bg-[radial-gradient(closest-side,rgb(192_132_252/.3),transparent)]" />
-            <div className="absolute -bottom-32 -right-20 size-[520px] rounded-full bg-[radial-gradient(closest-side,rgb(56_189_248/.22),transparent)] blur-3xl" />
-            <div className="absolute -left-24 top-[36%] size-[380px] rounded-full bg-[radial-gradient(closest-side,rgb(45_212_191/.14),transparent)] blur-3xl" />
-            <div className="absolute inset-0 bg-[conic-gradient(from_210deg_at_50%_-8%,transparent_38%,rgb(139_92_246/.09),transparent_68%)]" />
-            <div className="absolute inset-0 opacity-[0.22] [background-image:linear-gradient(rgb(255_255_255/.07)_1px,transparent_1px),linear-gradient(90deg,rgb(255_255_255/.07)_1px,transparent_1px)] [background-size:56px_56px] [mask-image:radial-gradient(ellipse_at_center,black_16%,transparent_72%)]" />
-            <div className="absolute inset-0 opacity-[0.22] mix-blend-overlay" style={{ backgroundImage: loginGrain }} />
-            <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_36%,rgb(0_0_0/.58)_100%)]" />
-        </div>
-    );
-}
 
 // 仅放行站内相对路径，拦截开放重定向。浏览器会忽略 URL 中的 Tab/换行/回车，并把
 // //host 或 /\host 解析为协议相对的跨站地址，因此先剥离控制字符，再拒绝 // 与 /\ 前缀。
@@ -67,6 +54,8 @@ function LoginContent() {
     const [form] = Form.useForm<LoginFormValues>();
     const router = useRouter();
     const searchParams = useSearchParams();
+    const theme = useThemeStore((state) => state.theme);
+    const setTheme = useThemeStore((state) => state.setTheme);
     const login = useUserStore((state) => state.login);
     const register = useUserStore((state) => state.register);
     const isLoading = useUserStore((state) => state.isLoading);
@@ -138,48 +127,71 @@ function LoginContent() {
     };
 
     return (
-        <main className="relative flex h-full min-h-0 overflow-y-auto bg-[#09080f] px-4 py-8 text-foreground sm:px-6">
-            <LoginBackdrop />
-            <section className="relative m-auto grid w-full max-w-[960px] overflow-hidden rounded-[28px] bg-card shadow-[0_40px_140px_-28px_rgba(0,0,0,.78),0_0_90px_-28px_rgba(139,92,246,.38)] ring-1 ring-white/10 lg:grid-cols-2">
-                <aside className="relative hidden min-h-[520px] flex-col justify-between overflow-hidden bg-[#07131f] px-10 py-10 text-white lg:flex">
-                    <div
-                        aria-hidden
-                        className="pointer-events-none absolute inset-0 bg-[radial-gradient(90%_70%_at_0%_0%,rgba(56,189,248,.28),transparent_42%),radial-gradient(80%_60%_at_100%_100%,rgba(139,92,246,.22),transparent_46%),linear-gradient(165deg,#07111c_0%,#0b1c2e_52%,#0a1624_100%)]"
-                    />
-                    <div aria-hidden className="pointer-events-none absolute -left-16 top-24 size-64 rounded-full bg-cyan-400/10 blur-3xl" />
-                    <div aria-hidden className="pointer-events-none absolute -right-10 bottom-10 size-56 rounded-full bg-violet-500/20 blur-3xl" />
+        <main className="relative flex h-full min-h-0 flex-col overflow-y-auto bg-background px-4 py-6 text-foreground sm:px-8 sm:py-10">
+            <div aria-hidden className="pointer-events-none fixed inset-0 overflow-hidden">
+                <div className="absolute -top-40 right-[12%] size-[520px] rounded-full bg-[radial-gradient(closest-side,var(--accent-glow),transparent)] blur-3xl" />
+                <div className="absolute -bottom-32 left-[8%] size-[420px] rounded-full bg-[radial-gradient(closest-side,var(--accent-soft),transparent)] blur-3xl opacity-60" />
+            </div>
+
+            <div className="relative mx-auto mb-6 flex w-full max-w-[1000px] items-center justify-between">
+                <Link href="/" prefetch={false} className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground transition hover:text-foreground">
+                    <ArrowLeft className="size-3.5" />
+                    <span>返回展厅首页</span>
+                </Link>
+                <AnimatedThemeToggler
+                    theme={theme}
+                    onThemeChange={setTheme}
+                    className="inline-flex size-8 items-center justify-center rounded-full border border-border bg-card text-muted-foreground transition hover:border-border-strong hover:text-foreground [&_svg]:size-4"
+                    aria-label={theme === "dark" ? "切换到浅色主题" : "切换到深色主题"}
+                    title={theme === "dark" ? "切换到浅色主题" : "切换到深色主题"}
+                />
+            </div>
+
+            <section className="relative m-auto grid w-full max-w-[1000px] overflow-hidden rounded-[24px] border border-border bg-card shadow-[var(--shadow-gallery)] lg:grid-cols-[1.04fr_0.96fr]">
+                <aside className="relative hidden min-h-[560px] flex-col justify-between overflow-hidden bg-[#1a1714] px-10 py-10 text-[#f4efe8] lg:flex">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src="/home-gallery/home-v3-01.webp" alt="" className="pointer-events-none absolute inset-0 size-full object-cover opacity-35" />
+                    <div aria-hidden className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(20,17,14,0.84)_0%,rgba(20,17,14,0.68)_46%,rgba(17,15,12,0.94)_100%)]" />
                     <Link href="/" prefetch={false} className="relative inline-flex items-center gap-3 self-start">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src="/brand-mark.png" alt="" className="size-9 rounded-[10px] object-cover" />
-                        <span className="text-[17px] font-semibold tracking-[-.02em]">幻图</span>
+                        <img src="/brand-mark.png" alt="" className="size-8 rounded-full object-cover ring-1 ring-white/15" />
+                        <span className="font-serif text-lg font-semibold tracking-[-0.02em] text-[#f4efe8]">幻图</span>
+                        <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#f4efe8]/50">STUDIO</span>
                     </Link>
-                    <div className="relative">
-                        <h1 className="max-w-[280px] text-[34px] font-semibold leading-[1.18] tracking-[-.04em]">
-                            免费 AI 生图，
+
+                    <div className="relative my-auto py-8">
+                        <p className="font-mono text-[11px] uppercase tracking-[0.24em] text-[#e37854]">ATELIER · 免费 AI 视觉创作</p>
+                        <h1 className="mt-4 max-w-[300px] font-serif text-[36px] font-medium leading-[1.18] tracking-[-0.03em] text-[#f4efe8]">
+                            一句话，
                             <br />
-                            一句话出好图。
+                            展开你的画廊。
                         </h1>
-                        <ul className="mt-8 space-y-3.5 text-[13px] leading-6 text-white/72">
+                        <ul className="mt-9 flex flex-col gap-4 border-t border-white/12 pt-7 text-[13px] leading-6 text-[#f4efe8]/78">
                             {highlights.map((item) => (
-                                <li key={item.text} className="flex items-start gap-2.5">
-                                    <span className={`mt-[8px] size-1.5 shrink-0 rounded-full ${item.color}`} />
+                                <li key={item.index} className="flex items-baseline gap-3">
+                                    <span className="font-mono text-[11px] tabular-nums text-[#e37854]">{item.index}</span>
                                     <span>{item.text}</span>
                                 </li>
                             ))}
                         </ul>
                     </div>
-                    <p className="relative text-[11px] tracking-[.18em] text-white/35">IMAGE · VIDEO · CANVAS</p>
+
+                    <div className="relative flex items-center justify-between border-t border-white/12 pt-5 font-mono text-[10px] tracking-[0.2em] text-[#f4efe8]/45">
+                        <span>IMAGE · VIDEO · CANVAS</span>
+                        <span>FREE TO START</span>
+                    </div>
                 </aside>
 
-                <div className="flex flex-col px-6 py-8 sm:px-10 lg:py-10">
-                    <Link href="/" prefetch={false} className="mb-8 inline-flex items-center gap-2.5 self-start text-sm font-semibold lg:hidden">
+                <div className="flex flex-col justify-center px-6 py-9 sm:px-11 lg:py-11">
+                    <Link href="/" prefetch={false} className="mb-8 inline-flex items-center gap-2.5 self-start lg:hidden">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src="/brand-mark.png" alt="" className="size-8 rounded-[10px] object-cover" />
-                        幻图
+                        <img src="/brand-mark.png" alt="" className="size-7 rounded-full object-cover ring-1 ring-border" />
+                        <span className="font-serif text-base font-semibold">幻图</span>
                     </Link>
                     <div className="mb-7">
-                        <h2 className="text-[26px] font-semibold tracking-[-.04em]">{isRegister ? "创建账号" : "欢迎回来"}</h2>
-                        <p className="mt-1.5 text-sm text-muted-foreground">{isRegister ? "几秒钟完成注册，立刻开始出图。" : "登录后继续免费生图和生成视频。"}</p>
+                        <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-primary">{isRegister ? "NEW MEMBER" : "WELCOME BACK"}</p>
+                        <h2 className="mt-2 font-serif text-[28px] font-medium tracking-[-0.02em] text-foreground">{isRegister ? "创建创作账号" : "欢迎回到幻图"}</h2>
+                        <p className="mt-1.5 text-sm text-muted-foreground">{isRegister ? "几秒钟完成注册，即刻进入 AI 生图与画布。" : "登录后继续你的生图、视频与无限画布项目。"}</p>
                     </div>
                     <Form<LoginFormValues>
                         form={form}
@@ -235,15 +247,15 @@ function LoginContent() {
                             </Form.Item>
                         ) : null}
                         {!isRegister ? <LoginChallenge key={challengeAttempt} onChange={setChallenge} /> : null}
-                        <Button block htmlType="submit" disabled={!isRegister && challenge === ""} loading={isLoading} className="!mt-1 !h-11 !rounded-[10px] !border-0 !bg-foreground !font-medium !text-background hover:!opacity-90">
-                            {isRegister ? "创建账号" : "登录"}
+                        <Button block htmlType="submit" disabled={!isRegister && challenge === ""} loading={isLoading} className="!mt-2 !h-11 !rounded-full !border-0 !bg-foreground !font-medium !text-background hover:!opacity-90">
+                            {isRegister ? "创建账号" : "登录进入"}
                         </Button>
                     </Form>
-                    <p className="mt-8 border-t border-border pt-6 text-center text-[15px] text-muted-foreground">
+                    <p className="mt-8 border-t border-border pt-6 text-center text-sm text-muted-foreground">
                         {isRegister ? "已有账号？" : "还没有账号？"}
                         {allowRegister ? (
-                            <button type="button" className="ml-1.5 font-semibold text-primary underline underline-offset-[5px] transition hover:opacity-80" onClick={() => setMode(isRegister ? "login" : "register")}>
-                                {isRegister ? "直接登录" : "免费注册"}
+                            <button type="button" className="ml-1.5 text-primary underline underline-offset-[5px] transition hover:opacity-80" onClick={() => setMode(isRegister ? "login" : "register")}>
+                                <span className="text-sm font-semibold">{isRegister ? "直接登录" : "免费注册"}</span>
                             </button>
                         ) : (
                             <span className="ml-1.5">请联系管理员开通</span>

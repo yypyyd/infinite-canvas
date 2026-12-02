@@ -47,15 +47,17 @@ export default function PromptsPage() {
 
     return (
         <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
-            <main className="min-h-0 flex-1 overflow-y-auto px-4 py-10 sm:px-6 lg:px-8 lg:py-14" onScroll={handleListScroll}>
+            <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-5 py-10 sm:px-8 lg:px-10 lg:py-14" onScroll={handleListScroll}>
                 <div className="pb-10">
-                    <div className="mx-auto max-w-5xl text-center">
-                        <div className="mb-3 inline-flex items-center gap-2 text-sm font-medium text-primary">
+                    <div className="mx-auto max-w-4xl text-center">
+                        <div className="mb-3 inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.22em] text-primary">
                             <span className="size-1.5 rounded-full bg-primary" />
-                            创意灵感库
+                            <span>PROMPT ARCHIVE · 创意灵感库</span>
                         </div>
-                        <h1 className="text-3xl font-semibold tracking-[-.04em] sm:text-4xl">为商品找到更好的表达。</h1>
-                        <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-muted-foreground">从 {totalPrompts} 条视觉模板中，按标题、标签与分类找到适合商品的创作方向。</p>
+                        <h1 className="font-serif text-3xl font-medium tracking-[-0.025em] sm:text-[42px] sm:leading-[1.14]">为画面找到更好的表达。</h1>
+                        <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-muted-foreground">
+                            从 <span className="font-mono font-medium text-foreground">{totalPrompts}</span> 条视觉模板中，按标题、标签与分类发现创作方向。
+                        </p>
                     </div>
                     {query.isLoading ? (
                         <div className="flex h-60 items-center justify-center">
@@ -64,12 +66,20 @@ export default function PromptsPage() {
                     ) : null}
                     {!query.isLoading ? (
                         <>
-                            <div className="mx-auto mt-9 w-full max-w-2xl rounded-xl border border-border bg-card p-1.5">
-                                <Input size="large" className="w-full" prefix={<Search className="size-4 text-muted-foreground" />} value={titleKeyword} placeholder="搜索标题、品类或视觉风格" onChange={(event) => setTitleKeyword(event.target.value)} />
+                            <div className="mx-auto mt-9 w-full max-w-2xl rounded-2xl border border-border bg-card p-1.5 shadow-[var(--shadow-gallery)]">
+                                <Input
+                                    size="large"
+                                    variant="borderless"
+                                    className="w-full"
+                                    prefix={<Search className="size-4 text-muted-foreground" />}
+                                    value={titleKeyword}
+                                    placeholder="搜索标题、品类或视觉风格"
+                                    onChange={(event) => setTitleKeyword(event.target.value)}
+                                />
                             </div>
-                            <div className="mx-auto mt-6 grid max-w-6xl gap-3 text-left">
+                            <div className="mx-auto mt-7 grid max-w-6xl gap-3.5 text-left">
                                 <div className="grid gap-2 sm:grid-cols-[56px_minmax(0,1fr)] sm:items-start">
-                                    <div className="pt-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">分类</div>
+                                    <div className="pt-2 font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">分类</div>
                                     <div className="flex flex-wrap gap-2">
                                         {promptCategoryOptions.map((category) => (
                                             <Tag.CheckableTag key={category} checked={selectedCategory === category} className={cn("prompt-filter-tag", selectedCategory === category && "is-active")} onChange={() => setSelectedCategory(category)}>
@@ -79,7 +89,7 @@ export default function PromptsPage() {
                                     </div>
                                 </div>
                                 <div className="grid gap-2 sm:grid-cols-[56px_minmax(0,1fr)] sm:items-start">
-                                    <div className="pt-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">标签</div>
+                                    <div className="pt-2 font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">标签</div>
                                     <div className="flex flex-wrap gap-2">
                                         {promptTags.map((tag) => (
                                             <Tag.CheckableTag
@@ -116,8 +126,8 @@ export default function PromptsPage() {
                             ))}
                         </div>
                         {promptItems.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有找到匹配的提示词" className="py-16" /> : null}
-                        <div className="mx-auto mt-6 max-w-7xl text-center text-xs text-neutral-500 dark:text-neutral-400">
-                            {query.isFetchingNextPage ? "加载中..." : query.hasNextPage ? "继续向下滚动加载更多" : promptItems.length > 0 ? "已经到底了" : null}
+                        <div className="mx-auto mt-8 max-w-7xl text-center font-mono text-xs text-muted-foreground">
+                            {query.isFetchingNextPage ? "加载中..." : query.hasNextPage ? "继续向下滚动加载更多" : promptItems.length > 0 ? "已展示全部灵感" : null}
                         </div>
                     </div>
                 ) : null}

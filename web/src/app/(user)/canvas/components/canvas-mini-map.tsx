@@ -100,7 +100,7 @@ export function Minimap({ nodes, viewportSize, onViewportChange }: { nodes: Canv
         () =>
             nodes.map((node) => {
                 const pos = toMinimap(node.position.x, node.position.y);
-                const color = node.type === CanvasNodeType.Image ? "#10b981" : node.type === CanvasNodeType.Video ? "#f97316" : node.type === CanvasNodeType.Audio ? "#a855f7" : node.type === CanvasNodeType.Config ? "#60a5fa" : theme.node.muted;
+                const color = node.type === CanvasNodeType.Image ? "#2f7a57" : node.type === CanvasNodeType.Video ? "#c24b28" : node.type === CanvasNodeType.Audio ? "#b87a1e" : node.type === CanvasNodeType.Config ? "#787066" : theme.node.muted;
                 return (
                     <div
                         key={node.id}
@@ -137,7 +137,10 @@ export function Minimap({ nodes, viewportSize, onViewportChange }: { nodes: Canv
     };
 
     return (
-        <div className="absolute bottom-40 left-2 z-50 overflow-hidden rounded-lg border shadow-2xl backdrop-blur-sm sm:bottom-24 sm:left-6" style={{ width, height, background: theme.toolbar.panel, borderColor: theme.toolbar.border }}>
+        <div
+            className="absolute bottom-40 left-2 z-50 overflow-hidden rounded-2xl border shadow-[var(--shadow-gallery)] backdrop-blur-xl sm:bottom-24 sm:left-5"
+            style={{ width, height, background: theme.toolbar.panel, borderColor: theme.toolbar.border }}
+        >
             <div
                 ref={containerRef}
                 className="relative h-full w-full cursor-crosshair"

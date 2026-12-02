@@ -31,9 +31,9 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
     return (
         <ImageSettingsTheme theme={theme}>
             <div data-canvas-no-zoom className={className} style={{ color: theme.node.text }} onMouseDown={(event) => event.stopPropagation()}>
-                {showTitle ? <div className="text-lg font-semibold">视频设置</div> : null}
+                {showTitle ? <div className="font-serif text-lg font-medium">视频设置</div> : null}
                 <SettingGroup title="分辨率" color={theme.node.muted}>
-                    <div className="grid grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-3 gap-2">
                         {resolutions.map((item) => (
                             <OptionPill key={item} selected={resolution === item} theme={theme} onClick={() => onConfigChange("vquality", item)}>
                                 {item.toUpperCase()}
@@ -42,25 +42,32 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
                     </div>
                 </SettingGroup>
                 <SettingGroup title="比例" color={theme.node.muted}>
-                    <div className="grid grid-cols-3 gap-2.5">
-                        {ratios.map((item) => (
-                            <button
-                                key={item}
-                                type="button"
-                                className="flex h-[68px] cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border bg-transparent px-1 text-sm transition hover:opacity-80"
-                                style={{ borderColor: ratio === item ? theme.node.text : theme.node.stroke, color: theme.node.text }}
-                                onMouseDown={(event) => event.stopPropagation()}
-                                onClick={() => onConfigChange("size", item)}
-                            >
-                                <SizePreview ratio={item} color={theme.node.text} />
-                                <span>{videoRatioLabel(item)}</span>
-                                <span className="text-[10px] leading-none opacity-55">{item === "auto" ? "自动适配" : videoOutputSize(resolution, item)}</span>
-                            </button>
-                        ))}
+                    <div className="grid grid-cols-3 gap-2">
+                        {ratios.map((item) => {
+                            const selected = ratio === item;
+                            return (
+                                <button
+                                    key={item}
+                                    type="button"
+                                    className="flex h-[68px] cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border px-1 transition hover:opacity-90"
+                                    style={{
+                                        borderColor: selected ? theme.node.activeStroke : theme.node.stroke,
+                                        background: selected ? theme.toolbar.activeBg : "transparent",
+                                        color: selected ? theme.toolbar.activeText : theme.node.text,
+                                    }}
+                                    onMouseDown={(event) => event.stopPropagation()}
+                                    onClick={() => onConfigChange("size", item)}
+                                >
+                                    <SizePreview ratio={item} color={selected ? theme.toolbar.activeText : theme.node.text} />
+                                    <span className="font-mono text-xs font-medium">{videoRatioLabel(item)}</span>
+                                    <span className="font-mono text-[10px] leading-none opacity-60">{item === "auto" ? "自动适配" : videoOutputSize(resolution, item)}</span>
+                                </button>
+                            );
+                        })}
                     </div>
                 </SettingGroup>
                 <SettingGroup title="时长" color={theme.node.muted}>
-                    <div className="grid grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-3 gap-2">
                         {durations.map((value) => (
                             <OptionPill key={value} selected={seconds === value} theme={theme} onClick={() => onConfigChange("videoSeconds", String(value))}>
                                 {value}s
@@ -99,12 +106,16 @@ function OptionPill({ selected, disabled = false, theme, onClick, children }: { 
         <button
             type="button"
             disabled={disabled}
-            className="h-9 cursor-pointer rounded-full border px-2 text-sm transition hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-35"
-            style={{ background: "transparent", borderColor: selected ? theme.node.text : theme.node.stroke, color: theme.node.text }}
+            className="h-9 cursor-pointer rounded-full border px-2 transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
+            style={{
+                background: selected ? theme.toolbar.activeBg : "transparent",
+                borderColor: selected ? theme.node.activeStroke : theme.node.stroke,
+                color: selected ? theme.toolbar.activeText : theme.node.text,
+            }}
             onMouseDown={(event) => event.stopPropagation()}
             onClick={onClick}
         >
-            {children}
+            <span className={selected ? "text-xs font-semibold" : "text-xs font-medium"}>{children}</span>
         </button>
     );
 }

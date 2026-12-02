@@ -181,8 +181,12 @@ export default function CommerceTaskDetailPage() {
     const progress = detail.data?.progress;
     const canDownload = approvedItems.data?.items.some((item) => item.reviewStatus === "approved" && Boolean(item.resultStorageKey)) || false;
     return (
-        <div className="space-y-4">
-            <Link href="/commerce/tasks">返回任务中心</Link>
+        <div className="flex flex-col gap-4">
+            <div>
+                <Link href="/commerce/tasks" className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition hover:text-primary">
+                    ← 返回任务中心
+                </Link>
+            </div>
             <Card
                 title={job?.name || "任务详情"}
                 loading={detail.isLoading}

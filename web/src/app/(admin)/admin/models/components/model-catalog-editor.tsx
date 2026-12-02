@@ -931,7 +931,7 @@ function resolutionSort(resolution: string) {
 }
 
 function modalityColor(modality: string) {
-    return modality === "image" ? "magenta" : modality === "video" ? "purple" : modality === "audio" ? "cyan" : "blue";
+    return modality === "image" ? "green" : modality === "video" ? "volcano" : modality === "audio" ? "gold" : "default";
 }
 
 function pricingTierKey(resolutionTier: string) {

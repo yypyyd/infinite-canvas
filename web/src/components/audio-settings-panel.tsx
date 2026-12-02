@@ -27,7 +27,7 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = 
     return (
         <ImageSettingsTheme theme={theme}>
             <div className={className} style={{ color: theme.node.text }} onMouseDown={(event) => event.stopPropagation()}>
-                {showTitle ? <div className="text-lg font-semibold">音频设置</div> : null}
+                {showTitle ? <div className="font-serif text-lg font-medium">音频设置</div> : null}
                 <SettingGroup title="声音" color={theme.node.muted}>
                     <div className="grid grid-cols-3 gap-2.5">
                         {audioVoiceOptions.map((item) => (
@@ -86,12 +86,16 @@ function OptionPill({ selected, theme, onClick, children }: { selected: boolean;
     return (
         <button
             type="button"
-            className="h-9 cursor-pointer rounded-full border px-2 text-sm transition hover:opacity-80"
-            style={{ background: "transparent", borderColor: selected ? theme.node.text : theme.node.stroke, color: theme.node.text }}
+            className="h-9 cursor-pointer rounded-full border px-2 transition hover:opacity-90"
+            style={{
+                background: selected ? theme.toolbar.activeBg : "transparent",
+                borderColor: selected ? theme.node.activeStroke : theme.node.stroke,
+                color: selected ? theme.toolbar.activeText : theme.node.text,
+            }}
             onMouseDown={(event) => event.stopPropagation()}
             onClick={onClick}
         >
-            {children}
+            <span className={selected ? "text-xs font-semibold" : "text-xs font-medium"}>{children}</span>
         </button>
     );
 }

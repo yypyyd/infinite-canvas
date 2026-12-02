@@ -105,21 +105,22 @@ export default function AssetLibraryPage() {
 
     return (
         <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
-            <main className="min-h-0 flex-1 overflow-y-auto px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
+            <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-5 py-10 sm:px-8 lg:px-10 lg:py-14">
                 <div className="pb-10">
-                    <div className="mx-auto max-w-5xl text-center">
-                        <div className="mb-3 inline-flex items-center gap-2 text-sm font-medium text-primary">
+                    <div className="mx-auto max-w-4xl text-center">
+                        <div className="mb-3 inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.22em] text-primary">
                             <span className="size-1.5 rounded-full bg-primary" />
-                            团队精选
+                            <span>CURATED LIBRARY · 团队精选</span>
                         </div>
-                        <h1 className="text-3xl font-semibold tracking-[-.04em] sm:text-4xl">好素材，让创作更快开始。</h1>
+                        <h1 className="font-serif text-3xl font-medium tracking-[-0.025em] sm:text-[42px] sm:leading-[1.14]">好素材，让创作更快开始。</h1>
                         <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-muted-foreground">挑选团队素材，加入我的素材后继续编辑和使用。</p>
                     </div>
-                    <div className="mx-auto mt-9 w-full max-w-2xl rounded-xl border border-border bg-card p-1.5">
+                    <div className="mx-auto mt-9 w-full max-w-2xl rounded-2xl border border-border bg-card p-1.5 shadow-[var(--shadow-gallery)]">
                         <Input
                             size="large"
+                            variant="borderless"
                             className="w-full"
-                            prefix={<Search className="size-4 text-neutral-400" />}
+                            prefix={<Search className="size-4 text-muted-foreground" />}
                             value={keyword}
                             placeholder="按标题查询"
                             onChange={(event) => {
@@ -128,9 +129,9 @@ export default function AssetLibraryPage() {
                             }}
                         />
                     </div>
-                    <div className="mx-auto mt-6 max-w-6xl space-y-3">
+                    <div className="mx-auto mt-7 max-w-6xl space-y-3.5">
                         <div className="grid gap-2 sm:grid-cols-[56px_minmax(0,1fr)] sm:items-start">
-                            <div className="pt-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">类型</div>
+                            <div className="pt-2 font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">类型</div>
                             <div className="flex flex-wrap gap-2">
                                 {[
                                     { label: "全部", value: "" },
@@ -154,7 +155,7 @@ export default function AssetLibraryPage() {
                             </div>
                         </div>
                         <div className="grid gap-2 sm:grid-cols-[56px_minmax(0,1fr)] sm:items-start">
-                            <div className="pt-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">标签</div>
+                            <div className="pt-2 font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">标签</div>
                             <div className="flex flex-wrap gap-2">
                                 <Tag.CheckableTag
                                     checked={selectedTags.length === 0}
@@ -203,9 +204,9 @@ export default function AssetLibraryPage() {
                 {selectedAsset ? (
                     <div className="space-y-5">
                         {selectedAsset.coverUrl ? (
-                            <Image src={selectedAsset.coverUrl} alt={selectedAsset.title} className="rounded-lg" />
+                            <Image src={selectedAsset.coverUrl} alt={selectedAsset.title} className="rounded-xl" />
                         ) : (
-                            <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-5 text-sm leading-6 text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">{selectedAsset.content || "暂无封面"}</div>
+                            <div className="rounded-xl border border-border bg-surface-2/70 p-5 text-sm leading-6 text-muted-foreground">{selectedAsset.content || "暂无封面"}</div>
                         )}
                         <div>
                             <Typography.Title level={4} className="!mb-2">
@@ -218,7 +219,7 @@ export default function AssetLibraryPage() {
                                 ))}
                             </div>
                         </div>
-                        <div className="rounded-lg border border-neutral-200 p-4 dark:border-neutral-800">
+                        <div className="rounded-xl border border-border bg-card p-4">
                             <Typography.Text type="secondary" className="block text-xs">
                                 内容
                             </Typography.Text>
@@ -252,14 +253,14 @@ function LibraryCard({ asset, onOpen, onAdd }: { asset: AssetLibraryItem; onOpen
     return (
         <Card
             hoverable
-            className="overflow-hidden"
+            className="group overflow-hidden transition duration-200 hover:-translate-y-0.5 hover:shadow-[var(--shadow-gallery)]"
             styles={{ body: { padding: 0 } }}
             cover={
-                <button type="button" className="block w-full text-left" onClick={onOpen}>
+                <button type="button" className="block w-full overflow-hidden bg-surface-2 text-left" onClick={onOpen}>
                     {cover ? (
-                        <img src={cover} alt={asset.title} className="aspect-[4/3] w-full object-cover" />
+                        <img src={cover} alt={asset.title} className="aspect-[4/3] w-full object-cover transition duration-500 group-hover:scale-[1.03]" />
                     ) : (
-                        <div className="flex aspect-[4/3] items-center justify-center bg-neutral-100 p-5 text-center text-sm leading-6 text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">{asset.content || "暂无封面"}</div>
+                        <div className="flex aspect-[4/3] items-center justify-center bg-surface-2 p-5 text-center text-sm leading-6 text-muted-foreground">{asset.content || "暂无封面"}</div>
                     )}
                 </button>
             }
@@ -267,7 +268,7 @@ function LibraryCard({ asset, onOpen, onAdd }: { asset: AssetLibraryItem; onOpen
             <button type="button" className="block w-full text-left" onClick={onOpen}>
                 <div className="p-4">
                     <div className="flex items-start justify-between gap-3">
-                        <h2 className="line-clamp-1 text-sm font-semibold text-neutral-950 dark:text-neutral-100">{asset.title}</h2>
+                        <h2 className="line-clamp-1 text-sm font-semibold text-foreground">{asset.title}</h2>
                         <Tag className="m-0 shrink-0 text-[11px]">{typeLabel(asset.type)}</Tag>
                     </div>
                     <Typography.Paragraph type="secondary" ellipsis={{ rows: 3 }} className="!mb-0 !mt-2 !text-xs !leading-5">

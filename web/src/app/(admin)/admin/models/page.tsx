@@ -1,7 +1,7 @@
 "use client";
 
 import { LoadingOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Checkbox, Col, Drawer, Flex, Form, Input, InputNumber, Modal, Row, Select, Space, Spin, Switch, Table, Tabs, Tag, Typography } from "antd";
+import { Alert, App, Button, Card, Checkbox, Col, Drawer, Flex, Form, Input, InputNumber, Modal, Row, Select, Space, Spin, Switch, Table, Tabs, Tag, Typography } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -577,315 +577,316 @@ export default function AdminModelsPage() {
     }
 
     return (
-        <main className="p-4 md:p-6">
-            <Flex justify="space-between" align="center" gap={16} wrap className="mb-4">
-                <div>
-                    <Typography.Title level={3} className="!mb-1 !mt-0">
-                        供应源
-                    </Typography.Title>
+        <main className="p-6">
+            <Card variant="borderless">
+                <Flex justify="space-between" align="center" gap={16} wrap className="mb-3">
                     <Typography.Text type="secondary">管理号池平台与外部渠道，配置模型和定价。各平台账号统一在「账号」页签中管理、导入和测试。</Typography.Text>
-                </div>
-                <Button icon={<ReloadOutlined />} loading={isLoading} disabled={isSaving} onClick={reloadAll}>
-                    刷新
-                </Button>
-            </Flex>
-            <Tabs
-                activeKey={activeTab}
-                onChange={changeTab}
-                items={[
-                    { key: "pool", label: "号池平台", disabled: isSaving },
-                    { key: "external", label: "外部渠道", disabled: isSaving },
-                    { key: "models", label: "模型", disabled: isSaving },
-                    { key: "pricing", label: "定价", disabled: isSaving },
-                ]}
-            />
-            <Spin spinning={isLoading && !settings}>
-                {settings ? (
-                    <ModelCatalogEditor
-                        value={managedModels}
-                        pricingRules={settings.public.modelChannel.pricingRules}
-                        channels={channels}
-                        isSaving={isSaving}
-                        onSave={persistModels}
-                        onOpenChannel={(index) => {
-                            changeTab("external");
-                            openChannelDrawer(index);
-                        }}
-                        requestedModel={requestedModel}
-                        onModelOpened={() => setRequestedModel(null)}
-                        drawerOnly
-                    />
-                ) : null}
-                {activeTab === "models" ? (
-                    <ModelListTable
-                        models={overview?.models || []}
-                        loading={overviewLoading}
-                        isSaving={isSaving}
-                        channelModelIds={channelModelIds}
-                        onEdit={showModel}
-                        onCreate={() => showModel(NEW_MODEL_REQUEST)}
-                        onUpdate={updateModel}
-                        onDelete={deleteManagedModel}
-                        onBatchDelete={deleteManagedModels}
-                    />
-                ) : null}
-                {activeTab === "pricing" ? <PricingTable models={overview?.models || []} loading={overviewLoading} isSaving={isSaving} onEdit={showModel} onSetPrice={setPrice} onRemovePrice={removePrice} /> : null}
-                <div hidden={activeTab !== "pool"}>
-                    <Tabs
-                        activeKey={poolTab}
-                        onChange={changePoolTab}
-                        className="!mb-3"
-                        items={[
-                            { key: "platforms", label: "平台", disabled: isSaving },
-                            { key: "accounts", label: "账号", disabled: isSaving },
-                            { key: "logs", label: "账号池日志", disabled: isSaving },
-                            { key: "settings", label: "号池设置", disabled: isSaving },
-                        ]}
-                    />
-                    <div hidden={poolTab !== "platforms"}>
+                    <Button icon={<ReloadOutlined />} loading={isLoading} disabled={isSaving} onClick={reloadAll}>
+                        刷新
+                    </Button>
+                </Flex>
+                <Tabs
+                    activeKey={activeTab}
+                    onChange={changeTab}
+                    items={[
+                        { key: "pool", label: "号池平台", disabled: isSaving },
+                        { key: "external", label: "外部渠道", disabled: isSaving },
+                        { key: "models", label: "模型", disabled: isSaving },
+                        { key: "pricing", label: "定价", disabled: isSaving },
+                    ]}
+                />
+                <Spin spinning={isLoading && !settings}>
+                    {settings ? (
+                        <ModelCatalogEditor
+                            value={managedModels}
+                            pricingRules={settings.public.modelChannel.pricingRules}
+                            channels={channels}
+                            isSaving={isSaving}
+                            onSave={persistModels}
+                            onOpenChannel={(index) => {
+                                changeTab("external");
+                                openChannelDrawer(index);
+                            }}
+                            requestedModel={requestedModel}
+                            onModelOpened={() => setRequestedModel(null)}
+                            drawerOnly
+                        />
+                    ) : null}
+                    {activeTab === "models" ? (
+                        <ModelListTable
+                            models={overview?.models || []}
+                            loading={overviewLoading}
+                            isSaving={isSaving}
+                            channelModelIds={channelModelIds}
+                            onEdit={showModel}
+                            onCreate={() => showModel(NEW_MODEL_REQUEST)}
+                            onUpdate={updateModel}
+                            onDelete={deleteManagedModel}
+                            onBatchDelete={deleteManagedModels}
+                        />
+                    ) : null}
+                    {activeTab === "pricing" ? <PricingTable models={overview?.models || []} loading={overviewLoading} isSaving={isSaving} onEdit={showModel} onSetPrice={setPrice} onRemovePrice={removePrice} /> : null}
+                    <div hidden={activeTab !== "pool"}>
+                        <Tabs
+                            activeKey={poolTab}
+                            onChange={changePoolTab}
+                            className="!mb-3"
+                            items={[
+                                { key: "platforms", label: "平台", disabled: isSaving },
+                                { key: "accounts", label: "账号", disabled: isSaving },
+                                { key: "logs", label: "账号池日志", disabled: isSaving },
+                                { key: "settings", label: "号池设置", disabled: isSaving },
+                            ]}
+                        />
+                        <div hidden={poolTab !== "platforms"}>
+                            <Flex justify="space-between" align="center" gap={16} wrap style={{ marginBottom: 16 }}>
+                                <Typography.Text type="secondary">{poolChannels.rows.length} 个内置号池平台（chatgpt / adobe / byteplus / grok）· 启用、优先级、权重、代理提取 API、健康与账号</Typography.Text>
+                                <Space>
+                                    <Button disabled={isSaving} onClick={() => setRoutingDrawerOpen(true)}>
+                                        路由说明
+                                    </Button>
+                                </Space>
+                            </Flex>
+                            {poolChannels.error ? <Alert type="warning" showIcon className="!mb-3" message="无法读取内置账号池，号池平台暂不显示" /> : null}
+                            <Table<PoolChannelRow>
+                                rowKey="provider"
+                                loading={isSaving || poolChannels.loading}
+                                scroll={{ x: 1200 }}
+                                pagination={false}
+                                dataSource={poolChannels.rows}
+                                columns={[
+                                    {
+                                        title: "平台",
+                                        width: 140,
+                                        render: (_, row) => (
+                                            <Typography.Link strong onClick={() => setPoolRow(row)}>
+                                                {row.label}
+                                            </Typography.Link>
+                                        ),
+                                    },
+                                    {
+                                        title: "启用",
+                                        width: 80,
+                                        render: (_, row) => {
+                                            const supply = overview?.supplies?.find((item) => item.provider === row.provider || item.id === `builtin-provider-${row.provider}`);
+                                            const on = supply ? supply.enabled : row.enabled && overview?.pool.enabled !== false;
+                                            return <Switch size="small" checked={on} disabled={isSaving} onChange={(enabled) => void togglePoolProvider(row.provider, enabled)} />;
+                                        },
+                                    },
+                                    {
+                                        title: "健康",
+                                        width: 100,
+                                        render: (_, row) => {
+                                            const supply = overview?.supplies?.find((item) => item.provider === row.provider || item.id === `builtin-provider-${row.provider}`);
+                                            const on = supply ? supply.enabled : row.enabled && overview?.pool.enabled !== false;
+                                            return <ChannelHealthBadge health={row.health} enabled={on} />;
+                                        },
+                                    },
+                                    {
+                                        title: "账号",
+                                        width: 110,
+                                        render: (_, row) => (
+                                            <Typography.Link
+                                                onClick={() => changePoolTab("accounts", row.provider)}
+                                                title={`可用 ${row.activeAccounts} · 额度耗尽 ${row.health?.quota || 0} · 停用 ${row.health?.disabled || 0} · 失效 ${row.health?.dead || 0} · 待验证 ${row.health?.pending || 0}`}
+                                            >
+                                                {row.activeAccounts}/{row.accounts} 可用
+                                            </Typography.Link>
+                                        ),
+                                    },
+                                    {
+                                        title: "优先级",
+                                        width: 100,
+                                        render: (_, row) => (
+                                            <Flex vertical>
+                                                <span>
+                                                    {settings?.private.builtinProviders?.find((item) => item.provider === row.provider)?.priority ?? ({ chatgpt: 200, grok: 200, byteplus: 190, adobe: 180 } as Record<string, number>)[row.provider] ?? 200}
+                                                </span>
+                                                <Typography.Text type="secondary" className="text-xs">
+                                                    池内 {row.poolPriority}
+                                                </Typography.Text>
+                                            </Flex>
+                                        ),
+                                    },
+                                    {
+                                        title: "权重",
+                                        width: 80,
+                                        render: (_, row) => (
+                                            <Flex vertical>
+                                                <span>{settings?.private.builtinProviders?.find((item) => item.provider === row.provider)?.weight ?? 1}</span>
+                                                <Typography.Text type="secondary" className="text-xs">
+                                                    池内 {row.poolWeight}
+                                                </Typography.Text>
+                                            </Flex>
+                                        ),
+                                    },
+                                    {
+                                        title: "代理 / 提取 API",
+                                        width: 220,
+                                        render: (_, row) => (
+                                            <Flex vertical>
+                                                <Typography.Text className="text-xs" ellipsis={{ tooltip: row.proxy || "默认代理" }}>
+                                                    {row.proxy || "默认代理"}
+                                                </Typography.Text>
+                                                <Typography.Text type="secondary" className="text-xs" ellipsis={{ tooltip: row.extractApi || "默认提取 API" }}>
+                                                    {row.extractApi || "默认提取 API"}
+                                                </Typography.Text>
+                                            </Flex>
+                                        ),
+                                    },
+                                    {
+                                        title: "模型",
+                                        width: 240,
+                                        render: (_, row) => <PoolModelTags row={row} />,
+                                    },
+                                    {
+                                        title: "操作",
+                                        key: "actions",
+                                        width: 88,
+                                        fixed: "right",
+                                        render: (_, row) => (
+                                            <Button type="text" size="small" disabled={isSaving} onClick={() => setPoolRow(row)}>
+                                                编辑
+                                            </Button>
+                                        ),
+                                    },
+                                ]}
+                            />
+                        </div>
+                        {activeTab === "pool" && poolTab === "accounts" ? <AccountsPanel provider={accountProvider} onProviderChange={(provider) => changePoolTab("accounts", provider)} /> : null}
+                        <div hidden={poolTab !== "logs"}>
+                            <PoolLogsPanel />
+                        </div>
+                        <div hidden={poolTab !== "settings"}>
+                            <PoolSettingsPanel />
+                        </div>
+                    </div>
+                    <div hidden={activeTab !== "external"}>
                         <Flex justify="space-between" align="center" gap={16} wrap style={{ marginBottom: 16 }}>
-                            <Typography.Text type="secondary">{poolChannels.rows.length} 个内置号池平台（chatgpt / adobe / byteplus / grok）· 启用、优先级、权重、代理提取 API、健康与账号</Typography.Text>
+                            <Typography.Text type="secondary">{channels.length} 个外部渠道（LecAPI 等）· baseUrl / Key / 读模型 / 启用 / 优先级，与号池分表单维护</Typography.Text>
                             <Space>
                                 <Button disabled={isSaving} onClick={() => setRoutingDrawerOpen(true)}>
                                     路由说明
                                 </Button>
+                                <Button disabled={!settings || isSaving} onClick={() => setProtocolDrawerOpen(true)}>
+                                    协议模板
+                                </Button>
+                                <Button type="primary" icon={<PlusOutlined />} disabled={!settings || isSaving} onClick={() => openChannelDrawer(null)}>
+                                    添加外部渠道
+                                </Button>
                             </Space>
                         </Flex>
-                        {poolChannels.error ? <Alert type="warning" showIcon className="!mb-3" message="无法读取内置账号池，号池平台暂不显示" /> : null}
-                        <Table<PoolChannelRow>
-                            rowKey="provider"
-                            loading={isSaving || poolChannels.loading}
-                            scroll={{ x: 1200 }}
+                        <Table<ExternalChannelRow>
+                            rowKey="_rowKey"
+                            loading={isSaving}
+                            scroll={{ x: 1100 }}
                             pagination={false}
-                            dataSource={poolChannels.rows}
+                            dataSource={channelTableData}
                             columns={[
                                 {
-                                    title: "平台",
-                                    width: 140,
+                                    title: "#",
+                                    width: 56,
+                                    render: (_, row) => <Typography.Text type="secondary">{row._index + 1}</Typography.Text>,
+                                },
+                                {
+                                    title: "渠道",
+                                    width: 180,
                                     render: (_, row) => (
-                                        <Typography.Link strong onClick={() => setPoolRow(row)}>
-                                            {row.label}
-                                        </Typography.Link>
+                                        <Flex vertical>
+                                            <Typography.Link strong onClick={() => openChannelDrawer(row._index)}>
+                                                {row.name || "未命名渠道"}
+                                            </Typography.Link>
+                                            <Typography.Text type="secondary" className="text-xs">
+                                                {row.protocol || "openai"}
+                                            </Typography.Text>
+                                        </Flex>
+                                    ),
+                                },
+                                {
+                                    title: "Base URL",
+                                    width: 240,
+                                    render: (_, row) => (
+                                        <Typography.Text className="text-xs" ellipsis={{ tooltip: row.baseUrl }}>
+                                            {row.baseUrl || "—"}
+                                        </Typography.Text>
                                     ),
                                 },
                                 {
                                     title: "启用",
                                     width: 80,
-                                    render: (_, row) => {
-                                        const supply = overview?.supplies?.find((item) => item.provider === row.provider || item.id === `builtin-provider-${row.provider}`);
-                                        const on = supply ? supply.enabled : row.enabled && overview?.pool.enabled !== false;
-                                        return <Switch size="small" checked={on} disabled={isSaving} onChange={(enabled) => void togglePoolProvider(row.provider, enabled)} />;
-                                    },
+                                    render: (_, row) => (
+                                        <Switch size="small" checked={row.enabled} disabled={isSaving} onChange={(enabled) => void persistChannels(channels.map((channel, index) => (index === row._index ? { ...channel, enabled } : channel)))} />
+                                    ),
                                 },
                                 {
                                     title: "健康",
                                     width: 100,
-                                    render: (_, row) => {
-                                        const supply = overview?.supplies?.find((item) => item.provider === row.provider || item.id === `builtin-provider-${row.provider}`);
-                                        const on = supply ? supply.enabled : row.enabled && overview?.pool.enabled !== false;
-                                        return <ChannelHealthBadge health={row.health} enabled={on} />;
-                                    },
-                                },
-                                {
-                                    title: "账号",
-                                    width: 110,
-                                    render: (_, row) => (
-                                        <Typography.Link
-                                            onClick={() => changePoolTab("accounts", row.provider)}
-                                            title={`可用 ${row.activeAccounts} · 额度耗尽 ${row.health?.quota || 0} · 停用 ${row.health?.disabled || 0} · 失效 ${row.health?.dead || 0} · 待验证 ${row.health?.pending || 0}`}
-                                        >
-                                            {row.activeAccounts}/{row.accounts} 可用
-                                        </Typography.Link>
-                                    ),
+                                    render: (_, row) =>
+                                        testDurations[row.id || row._index] ? (
+                                            <Tag color={testDurations[row.id || row._index].ok ? "green" : "red"}>{testDurations[row.id || row._index].text}</Tag>
+                                        ) : (
+                                            <Typography.Text type="secondary">未测试</Typography.Text>
+                                        ),
                                 },
                                 {
                                     title: "优先级",
-                                    width: 100,
-                                    render: (_, row) => (
-                                        <Flex vertical>
-                                            <span>
-                                                {settings?.private.builtinProviders?.find((item) => item.provider === row.provider)?.priority ?? ({ chatgpt: 200, grok: 200, byteplus: 190, adobe: 180 } as Record<string, number>)[row.provider] ?? 200}
-                                            </span>
-                                            <Typography.Text type="secondary" className="text-xs">
-                                                池内 {row.poolPriority}
-                                            </Typography.Text>
-                                        </Flex>
-                                    ),
+                                    width: 80,
+                                    render: (_, row) => row.priority || 0,
                                 },
                                 {
                                     title: "权重",
                                     width: 80,
-                                    render: (_, row) => (
-                                        <Flex vertical>
-                                            <span>{settings?.private.builtinProviders?.find((item) => item.provider === row.provider)?.weight ?? 1}</span>
-                                            <Typography.Text type="secondary" className="text-xs">
-                                                池内 {row.poolWeight}
-                                            </Typography.Text>
-                                        </Flex>
-                                    ),
-                                },
-                                {
-                                    title: "代理 / 提取 API",
-                                    width: 220,
-                                    render: (_, row) => (
-                                        <Flex vertical>
-                                            <Typography.Text className="text-xs" ellipsis={{ tooltip: row.proxy || "默认代理" }}>
-                                                {row.proxy || "默认代理"}
-                                            </Typography.Text>
-                                            <Typography.Text type="secondary" className="text-xs" ellipsis={{ tooltip: row.extractApi || "默认提取 API" }}>
-                                                {row.extractApi || "默认提取 API"}
-                                            </Typography.Text>
-                                        </Flex>
-                                    ),
+                                    render: (_, row) => row.weight,
                                 },
                                 {
                                     title: "模型",
                                     width: 240,
-                                    render: (_, row) => <PoolModelTags row={row} />,
+                                    render: (_, row) => <ModelTags names={row.models.map((model) => ({ name: model.model, off: model.disabled }))} />,
                                 },
                                 {
                                     title: "操作",
                                     key: "actions",
-                                    width: 88,
+                                    width: 220,
                                     fixed: "right",
                                     render: (_, row) => (
-                                        <Button type="text" size="small" disabled={isSaving} onClick={() => setPoolRow(row)}>
-                                            编辑
-                                        </Button>
+                                        <Space size={4}>
+                                            <Button type="text" size="small" disabled={isSaving} onClick={() => openChannelDrawer(row._index)}>
+                                                编辑
+                                            </Button>
+                                            <Button type="text" size="small" disabled={isSaving} onClick={() => setViewChannelIndex(row._index)}>
+                                                读模型
+                                            </Button>
+                                            <Button type="text" size="small" disabled={isSaving} onClick={() => copyChannel(row._index)}>
+                                                复制
+                                            </Button>
+                                            <Button
+                                                type="text"
+                                                size="small"
+                                                danger
+                                                disabled={isSaving}
+                                                onClick={() =>
+                                                    modal.confirm({
+                                                        title: `删除渠道 ${row.name}？`,
+                                                        content: "仅移除此渠道及其模型映射，保留对外模型与统一价格。没有其他渠道承接的模型将无法生成。",
+                                                        okText: "删除",
+                                                        cancelText: "取消",
+                                                        okButtonProps: { danger: true },
+                                                        onOk: async () => {
+                                                            if (!(await persistChannels(channels.filter((_, index) => index !== row._index)))) throw new Error("删除失败");
+                                                        },
+                                                    })
+                                                }
+                                            >
+                                                删除
+                                            </Button>
+                                        </Space>
                                     ),
                                 },
                             ]}
                         />
                     </div>
-                    {activeTab === "pool" && poolTab === "accounts" ? <AccountsPanel provider={accountProvider} onProviderChange={(provider) => changePoolTab("accounts", provider)} /> : null}
-                    <div hidden={poolTab !== "logs"}>
-                        <PoolLogsPanel />
-                    </div>
-                    <div hidden={poolTab !== "settings"}>
-                        <PoolSettingsPanel />
-                    </div>
-                </div>
-                <div hidden={activeTab !== "external"}>
-                    <Flex justify="space-between" align="center" gap={16} wrap style={{ marginBottom: 16 }}>
-                        <Typography.Text type="secondary">{channels.length} 个外部渠道（LecAPI 等）· baseUrl / Key / 读模型 / 启用 / 优先级，与号池分表单维护</Typography.Text>
-                        <Space>
-                            <Button disabled={isSaving} onClick={() => setRoutingDrawerOpen(true)}>
-                                路由说明
-                            </Button>
-                            <Button disabled={!settings || isSaving} onClick={() => setProtocolDrawerOpen(true)}>
-                                协议模板
-                            </Button>
-                            <Button type="primary" icon={<PlusOutlined />} disabled={!settings || isSaving} onClick={() => openChannelDrawer(null)}>
-                                添加外部渠道
-                            </Button>
-                        </Space>
-                    </Flex>
-                    <Table<ExternalChannelRow>
-                        rowKey="_rowKey"
-                        loading={isSaving}
-                        scroll={{ x: 1100 }}
-                        pagination={false}
-                        dataSource={channelTableData}
-                        columns={[
-                            {
-                                title: "#",
-                                width: 56,
-                                render: (_, row) => <Typography.Text type="secondary">{row._index + 1}</Typography.Text>,
-                            },
-                            {
-                                title: "渠道",
-                                width: 180,
-                                render: (_, row) => (
-                                    <Flex vertical>
-                                        <Typography.Link strong onClick={() => openChannelDrawer(row._index)}>
-                                            {row.name || "未命名渠道"}
-                                        </Typography.Link>
-                                        <Typography.Text type="secondary" className="text-xs">
-                                            {row.protocol || "openai"}
-                                        </Typography.Text>
-                                    </Flex>
-                                ),
-                            },
-                            {
-                                title: "Base URL",
-                                width: 240,
-                                render: (_, row) => (
-                                    <Typography.Text className="text-xs" ellipsis={{ tooltip: row.baseUrl }}>
-                                        {row.baseUrl || "—"}
-                                    </Typography.Text>
-                                ),
-                            },
-                            {
-                                title: "启用",
-                                width: 80,
-                                render: (_, row) => (
-                                    <Switch size="small" checked={row.enabled} disabled={isSaving} onChange={(enabled) => void persistChannels(channels.map((channel, index) => (index === row._index ? { ...channel, enabled } : channel)))} />
-                                ),
-                            },
-                            {
-                                title: "健康",
-                                width: 100,
-                                render: (_, row) =>
-                                    testDurations[row.id || row._index] ? <Tag color={testDurations[row.id || row._index].ok ? "green" : "red"}>{testDurations[row.id || row._index].text}</Tag> : <Typography.Text type="secondary">未测试</Typography.Text>,
-                            },
-                            {
-                                title: "优先级",
-                                width: 80,
-                                render: (_, row) => row.priority || 0,
-                            },
-                            {
-                                title: "权重",
-                                width: 80,
-                                render: (_, row) => row.weight,
-                            },
-                            {
-                                title: "模型",
-                                width: 240,
-                                render: (_, row) => <ModelTags names={row.models.map((model) => ({ name: model.model, off: model.disabled }))} />,
-                            },
-                            {
-                                title: "操作",
-                                key: "actions",
-                                width: 220,
-                                fixed: "right",
-                                render: (_, row) => (
-                                    <Space size={4}>
-                                        <Button type="text" size="small" disabled={isSaving} onClick={() => openChannelDrawer(row._index)}>
-                                            编辑
-                                        </Button>
-                                        <Button type="text" size="small" disabled={isSaving} onClick={() => setViewChannelIndex(row._index)}>
-                                            读模型
-                                        </Button>
-                                        <Button type="text" size="small" disabled={isSaving} onClick={() => copyChannel(row._index)}>
-                                            复制
-                                        </Button>
-                                        <Button
-                                            type="text"
-                                            size="small"
-                                            danger
-                                            disabled={isSaving}
-                                            onClick={() =>
-                                                modal.confirm({
-                                                    title: `删除渠道 ${row.name}？`,
-                                                    content: "仅移除此渠道及其模型映射，保留对外模型与统一价格。没有其他渠道承接的模型将无法生成。",
-                                                    okText: "删除",
-                                                    cancelText: "取消",
-                                                    okButtonProps: { danger: true },
-                                                    onOk: async () => {
-                                                        if (!(await persistChannels(channels.filter((_, index) => index !== row._index)))) throw new Error("删除失败");
-                                                    },
-                                                })
-                                            }
-                                        >
-                                            删除
-                                        </Button>
-                                    </Space>
-                                ),
-                            },
-                        ]}
-                    />
-                </div>
-            </Spin>
+                </Spin>
+            </Card>
             {token ? (
                 <PoolChannelDrawer
                     token={token}

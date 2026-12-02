@@ -192,23 +192,24 @@ export default function AssetsPage() {
 
     return (
         <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
-            <main className="min-h-0 flex-1 overflow-y-auto px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
+            <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-5 py-10 sm:px-8 lg:px-10 lg:py-14">
                 <div className="pb-10">
-                    <div className="mx-auto max-w-5xl text-center">
-                        <div className="mb-3 inline-flex items-center gap-2 text-sm font-medium text-primary">
+                    <div className="mx-auto max-w-4xl text-center">
+                        <div className="mb-3 inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.22em] text-primary">
                             <span className="size-1.5 rounded-full bg-primary" />
-                            素材库
+                            <span>MY ARCHIVE · 我的素材</span>
                         </div>
-                        <h1 className="text-3xl font-semibold tracking-[-.04em] sm:text-4xl">每份素材，随时取用。</h1>
+                        <h1 className="font-serif text-3xl font-medium tracking-[-0.025em] sm:text-[42px] sm:leading-[1.14]">每份素材，随时取用。</h1>
                         <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-muted-foreground">集中管理参考图、提示词和生成结果，在生图、视频和画布里随时调用。{fileMaxAgeDays ? `图片和视频保留 ${fileMaxAgeDays} 天，请及时下载。` : ""}</p>
                     </div>
 
-                    <div className="mx-auto mt-9 w-full max-w-2xl rounded-xl border border-border bg-card p-1.5">
+                    <div className="mx-auto mt-9 w-full max-w-2xl rounded-2xl border border-border bg-card p-1.5 shadow-[var(--shadow-gallery)]">
                         <Input.Search
                             className="w-full"
                             size="large"
+                            variant="borderless"
                             allowClear
-                            prefix={<Search className="size-4 text-neutral-400" />}
+                            prefix={<Search className="size-4 text-muted-foreground" />}
                             value={keyword}
                             placeholder="搜索标题、内容、标签或来源"
                             onChange={(event) => {
@@ -222,10 +223,10 @@ export default function AssetsPage() {
                         />
                     </div>
 
-                    <div className="mx-auto mt-6 grid max-w-6xl gap-3 text-left">
+                    <div className="mx-auto mt-7 grid max-w-6xl gap-3 text-left">
                         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                             <div className="grid gap-2 sm:grid-cols-[56px_minmax(0,1fr)] sm:items-center">
-                                <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">类型</div>
+                                <div className="font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">类型</div>
                                 <div className="flex flex-wrap gap-2">
                                     {kindOptions.map((option) => (
                                         <Tag.CheckableTag
@@ -242,24 +243,16 @@ export default function AssetsPage() {
                                     ))}
                                 </div>
                             </div>
-                            <div className="flex flex-wrap gap-4">
-                                <button
-                                    type="button"
-                                    className="cursor-pointer text-sm font-medium text-neutral-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:underline dark:text-neutral-300"
-                                    onClick={() => void exportAllAssets()}
-                                >
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Button size="small" onClick={() => void exportAllAssets()}>
                                     导出素材
-                                </button>
-                                <button
-                                    type="button"
-                                    className="cursor-pointer text-sm font-medium text-neutral-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:underline dark:text-neutral-300"
-                                    onClick={() => assetInputRef.current?.click()}
-                                >
+                                </Button>
+                                <Button size="small" onClick={() => assetInputRef.current?.click()}>
                                     导入素材
-                                </button>
-                                <button type="button" className="cursor-pointer text-sm font-medium text-neutral-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:underline dark:text-neutral-300" onClick={openCreate}>
+                                </Button>
+                                <Button size="small" type="primary" onClick={openCreate}>
                                     新增素材
-                                </button>
+                                </Button>
                             </div>
                         </div>
                     </div>
@@ -330,13 +323,13 @@ export default function AssetsPage() {
                             </Form.Item>
                         ) : (
                             <Form.Item label="图片内容" required>
-                                <div className="rounded-lg border border-dashed border-neutral-300 p-4 dark:border-neutral-700">
+                                <div className="rounded-xl border border-dashed border-border-strong bg-background/60 p-4">
                                     <Button icon={<Upload className="size-4" />} onClick={() => imageInputRef.current?.click()}>
                                         选择图片文件
                                     </Button>
                                     {imageDraft ? (
-                                        <Typography.Text type="secondary" className="ml-3 text-xs">
-                                            {imageDraft.width}x{imageDraft.height} · {formatBytes(imageDraft.bytes)}
+                                        <Typography.Text type="secondary" className="ml-3 font-mono text-xs">
+                                            {imageDraft.width}×{imageDraft.height} · {formatBytes(imageDraft.bytes)}
                                         </Typography.Text>
                                     ) : (
                                         <Typography.Text type="secondary" className="ml-3 text-xs">
@@ -347,13 +340,13 @@ export default function AssetsPage() {
                             </Form.Item>
                         )}
                     </Form>
-                    <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
+                    <div className="rounded-xl border border-border bg-surface-2/60 p-4">
                         <Typography.Text strong>预览</Typography.Text>
-                        <div className="mt-3 overflow-hidden rounded-lg border border-neutral-200 bg-background dark:border-neutral-800">
+                        <div className="mt-3 overflow-hidden rounded-xl border border-border bg-card">
                             {coverUrl || imageDraft?.dataUrl ? (
                                 <img src={coverUrl || imageDraft?.dataUrl} alt="" className="aspect-[4/3] w-full object-cover" />
                             ) : (
-                                <div className="flex aspect-[4/3] items-center justify-center bg-neutral-100 p-5 text-center text-sm text-neutral-500 dark:bg-neutral-900">{content || "暂无封面"}</div>
+                                <div className="flex aspect-[4/3] items-center justify-center bg-surface-2 p-5 text-center text-sm text-muted-foreground">{content || "暂无封面"}</div>
                             )}
                             <div className="p-4">
                                 <Typography.Text strong ellipsis className="block">
@@ -413,16 +406,14 @@ function AssetCard({ asset, onOpen, onEdit, onCopy, onDownload, onDelete }: { as
     return (
         <Card
             hoverable
-            className="overflow-hidden"
+            className="group overflow-hidden transition duration-200 hover:-translate-y-0.5 hover:shadow-[var(--shadow-gallery)]"
             styles={{ body: { padding: 0 } }}
             cover={
-                <button type="button" className="block w-full text-left" onClick={onOpen}>
+                <button type="button" className="block w-full overflow-hidden bg-surface-2 text-left" onClick={onOpen}>
                     {cover ? (
-                        <img src={cover} alt={asset.title} className="aspect-[4/3] w-full object-cover" />
+                        <img src={cover} alt={asset.title} className="aspect-[4/3] w-full object-cover transition duration-500 group-hover:scale-[1.03]" />
                     ) : (
-                        <div className="flex aspect-[4/3] items-center justify-center bg-neutral-100 p-5 text-center text-sm leading-6 text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">
-                            {asset.kind === "text" ? asset.data.content : "暂无封面"}
-                        </div>
+                        <div className="flex aspect-[4/3] items-center justify-center bg-surface-2 p-5 text-center text-sm leading-6 text-muted-foreground">{asset.kind === "text" ? asset.data.content : "暂无封面"}</div>
                     )}
                 </button>
             }
@@ -431,7 +422,7 @@ function AssetCard({ asset, onOpen, onEdit, onCopy, onDownload, onDelete }: { as
                 <div className="p-4">
                     <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                            <h2 className="line-clamp-1 text-sm font-semibold text-neutral-950 dark:text-neutral-100">{asset.title}</h2>
+                            <h2 className="line-clamp-1 text-sm font-semibold text-foreground">{asset.title}</h2>
                             <Typography.Text type="secondary" className="mt-1 block text-xs">
                                 {asset.source || "未标注来源"}
                             </Typography.Text>
@@ -485,11 +476,9 @@ function AssetDrawer({ asset, onClose, onCopy, onDownload }: { asset: Asset | nu
             {asset ? (
                 <div className="space-y-5">
                     {cover ? (
-                        <Image src={cover} alt={asset.title} className="rounded-lg" />
+                        <Image src={cover} alt={asset.title} className="rounded-xl" />
                     ) : (
-                        <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-5 text-sm leading-6 text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">
-                            {asset.kind === "text" ? asset.data.content : "暂无封面"}
-                        </div>
+                        <div className="rounded-xl border border-border bg-surface-2/70 p-5 text-sm leading-6 text-muted-foreground">{asset.kind === "text" ? asset.data.content : "暂无封面"}</div>
                     )}
                     <div>
                         <Typography.Title level={4} className="!mb-2">
@@ -502,7 +491,7 @@ function AssetDrawer({ asset, onClose, onCopy, onDownload }: { asset: Asset | nu
                             ))}
                         </Space>
                     </div>
-                    <div className="rounded-lg border border-neutral-200 p-4 dark:border-neutral-800">
+                    <div className="rounded-xl border border-border bg-card p-4">
                         <Typography.Text type="secondary" className="block text-xs">
                             内容
                         </Typography.Text>

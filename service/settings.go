@@ -1397,19 +1397,39 @@ func PreferredProviderForChannel(channel model.ModelChannel) string {
 
 // SelectModelChannelExcluding selects a compatible channel that has not already failed this request.
 func SelectModelChannelExcluding(request PricingRequest, excludedChannels []string) (ModelChannelSelection, error) {
-	selections, request, err := channelSelectionsFor(request)
+	channels, err := loadRuntimeChannels()
 	if err != nil {
 		return ModelChannelSelection{}, err
 	}
-	selections = modelChannelSelectionsExcluding(selections, excludedChannels)
+	request = normalizePricingRequest(request)
+	selections := modelChannelSelectionsExcluding(modelChannelSelectionsForRequest(channels, request), excludedChannels)
 	if selection, ok := pickChannelSelection(selections, nil); ok {
 		return selection, nil
+	}
+	if !hasEnabledChannelForModel(channels, request.Model, excludedChannels) {
+		return ModelChannelSelection{}, safeMessageError{message: fmt.Sprintf("模型 %s 当前暂无可用渠道或可用账号", request.Model)}
 	}
 	reason := "当前操作或规格"
 	if request.ReferenceImages > 0 {
 		reason = "当前操作、规格或参考图数量"
 	}
 	return ModelChannelSelection{}, safeMessageError{message: fmt.Sprintf("模型 %s 没有支持%s的可用渠道", request.Model, reason)}
+}
+
+func hasEnabledChannelForModel(channels []model.ModelChannel, modelName string, excludedChannels []string) bool {
+	excluded := map[string]bool{}
+	for _, channel := range excludedChannels {
+		excluded[channel] = true
+	}
+	for _, channel := range channels {
+		if !channel.Enabled || channel.BaseURL == "" || channel.APIKey == "" || excluded[channel.Name] || excluded[channel.ID] {
+			continue
+		}
+		if _, ok := findChannelModel(channel.Models, modelName); ok {
+			return true
+		}
+	}
+	return false
 }
 
 func modelChannelSelectionsExcluding(selections []ModelChannelSelection, excludedChannels []string) []ModelChannelSelection {

@@ -101,9 +101,13 @@ export default function IndexPage() {
                     {/* 右侧 42%：视频大片卡 + 无限画布节点卡 + 灵感提示词扇形卡 */}
                     <div className="grid grid-rows-2 gap-3.5 lg:col-span-5">
                         {/* 右上：AI 视频 · 可灵 Kling 电影卡 */}
-                        <Link href="/video" prefetch={false} className="group relative flex min-h-[210px] flex-col justify-end overflow-hidden rounded-[22px] border border-border/80 bg-[#0b0b12] p-5 transition hover:border-primary/45 lg:min-h-0">
-                            <NextImage src="/home-gallery/home-v3-02.webp" alt="AI 视频 · 可灵 Kling" fill priority sizes="(max-width: 1024px) 100vw, 40vw" className="object-cover transition duration-700 group-hover:scale-[1.06]" />
-                            <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-black/15" />
+                        <Link
+                            href="/video"
+                            prefetch={false}
+                            className="group relative flex min-h-[210px] flex-col justify-end overflow-hidden rounded-[22px] border border-border/80 bg-[#0b0b12] p-5 !text-white transition hover:border-primary/45 lg:min-h-0"
+                        >
+                            <NextImage src="/video-bento-cover.jpg" alt="AI 视频 · 可灵 Kling" fill priority sizes="(max-width: 1024px) 100vw, 40vw" className="object-cover transition duration-700 group-hover:scale-[1.06]" />
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-black/15" />
 
                             <span className="absolute left-1/2 top-1/2 flex size-13 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-white/25 bg-white/15 backdrop-blur-md transition duration-300 group-hover:scale-110 group-hover:border-primary group-hover:bg-primary/85">
                                 <Play className="ml-0.5 size-5 fill-white text-white" />
@@ -121,7 +125,11 @@ export default function IndexPage() {
                         {/* 右下：无限画布节点预览卡 + 灵感提示词扇形卡 */}
                         <div className="grid grid-cols-2 gap-3.5">
                             {/* 无限画布：真实微缩节点连线预览 */}
-                            <Link href="/canvas" prefetch={false} className="group relative flex min-h-[210px] flex-col justify-end overflow-hidden rounded-[22px] border border-border/80 bg-[#0c0c13] p-5 transition hover:border-primary/45 lg:min-h-0">
+                            <Link
+                                href="/canvas"
+                                prefetch={false}
+                                className="group relative flex min-h-[210px] flex-col justify-end overflow-hidden rounded-[22px] border border-border/80 bg-[#0c0c13] p-5 !text-white transition hover:border-primary/45 lg:min-h-0"
+                            >
                                 <div
                                     aria-hidden
                                     className="pointer-events-none absolute inset-0 opacity-60"
@@ -130,21 +138,21 @@ export default function IndexPage() {
                                         backgroundSize: "16px 16px",
                                     }}
                                 />
-                                <div aria-hidden className="pointer-events-none absolute inset-x-3 top-4 bottom-12">
+                                <div aria-hidden className="pointer-events-none absolute inset-x-4 bottom-12 top-4">
                                     <svg viewBox="0 0 240 130" className="size-full overflow-visible" fill="none">
-                                        <path d="M78 46 C 118 46, 118 34, 158 34" stroke="#8b5cf6" strokeWidth="1.75" strokeOpacity="0.9" />
-                                        <path d="M78 46 C 122 46, 118 96, 158 96" stroke="#a78bfa" strokeWidth="1.75" strokeOpacity="0.85" />
-                                        <circle cx="78" cy="46" r="3" fill="#c084fc" />
-                                        <circle cx="158" cy="34" r="2.5" fill="#8b5cf6" />
-                                        <circle cx="158" cy="96" r="2.5" fill="#a78bfa" />
+                                        <path d="M84 56 C 122 56, 122 34, 160 34" stroke="#8b5cf6" strokeWidth="1.75" strokeOpacity="0.9" />
+                                        <path d="M84 56 C 124 56, 122 96, 160 96" stroke="#a78bfa" strokeWidth="1.75" strokeOpacity="0.85" />
+                                        <circle cx="84" cy="56" r="3" fill="#c084fc" />
+                                        <circle cx="160" cy="34" r="2.5" fill="#8b5cf6" />
+                                        <circle cx="160" cy="96" r="2.5" fill="#a78bfa" />
                                     </svg>
-                                    <div className="absolute left-[6%] top-[12%] size-14 overflow-hidden rounded-xl border border-[#a78bfa]/75 shadow-[0_0_22px_rgba(139,92,246,0.4)] transition duration-500 group-hover:scale-105 sm:size-16">
+                                    <div className="absolute left-[4%] top-[18%] size-16 overflow-hidden rounded-xl border border-[#a78bfa]/75 shadow-[0_0_24px_rgba(139,92,246,0.42)] transition duration-500 group-hover:scale-105 xl:size-[72px]">
                                         <img src="/home-gallery/home-v3-04.webp" alt="" className="size-full object-cover" />
                                     </div>
-                                    <div className="absolute right-[8%] top-[4%] size-12 overflow-hidden rounded-xl border border-white/15 bg-black/40 transition duration-500 group-hover:-translate-y-0.5 sm:size-14">
+                                    <div className="absolute right-[4%] top-[2%] size-14 overflow-hidden rounded-xl border border-white/15 bg-black/40 transition duration-500 group-hover:-translate-y-0.5 xl:size-16">
                                         <img src="/home-gallery/home-v3-05.webp" alt="" className="size-full object-cover" />
                                     </div>
-                                    <div className="absolute bottom-[4%] right-[8%] size-12 overflow-hidden rounded-xl border border-white/15 bg-black/40 transition duration-500 group-hover:translate-y-0.5 sm:size-14">
+                                    <div className="absolute bottom-[2%] right-[4%] size-14 overflow-hidden rounded-xl border border-white/15 bg-black/40 transition duration-500 group-hover:translate-y-0.5 xl:size-16">
                                         <img src="/home-gallery/home-v3-06.webp" alt="" className="size-full object-cover" />
                                     </div>
                                 </div>
@@ -156,7 +164,11 @@ export default function IndexPage() {
                             </Link>
 
                             {/* 灵感提示词：三卡扇形展示 */}
-                            <Link href="/prompts" prefetch={false} className="group relative flex min-h-[210px] flex-col justify-end overflow-hidden rounded-[22px] border border-border/80 bg-[#0c0c13] p-5 transition hover:border-primary/45 lg:min-h-0">
+                            <Link
+                                href="/prompts"
+                                prefetch={false}
+                                className="group relative flex min-h-[210px] flex-col justify-end overflow-hidden rounded-[22px] border border-border/80 bg-[#0c0c13] p-5 !text-white transition hover:border-primary/45 lg:min-h-0"
+                            >
                                 <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-14 top-4 flex items-center justify-center">
                                     <div className="relative h-24 w-18 -translate-x-5 translate-y-1.5 -rotate-12 overflow-hidden rounded-xl border border-white/15 shadow-xl transition duration-500 group-hover:-translate-x-7 group-hover:-rotate-[16deg] sm:h-28 sm:w-20">
                                         <img src="/home-gallery/home-v3-01.webp" alt="" className="size-full object-cover" />
@@ -198,12 +210,12 @@ export default function IndexPage() {
                                 );
                             })}
                         </div>
-                        <div className="flex items-center gap-5 text-xs font-medium text-muted-foreground">
-                            <Link href="/prompts" prefetch={false} className="inline-flex items-center gap-1 transition hover:text-foreground">
+                        <div className="flex items-center gap-5 text-xs font-medium">
+                            <Link href="/prompts" prefetch={false} className="inline-flex items-center gap-1 !text-muted-foreground transition hover:!text-foreground">
                                 <span>浏览全部灵感</span>
                                 <ArrowUpRight className="size-3.5" />
                             </Link>
-                            <Link href="/api-docs" prefetch={false} className="inline-flex items-center gap-1 transition hover:text-foreground">
+                            <Link href="/api-docs" prefetch={false} className="inline-flex items-center gap-1 !text-muted-foreground transition hover:!text-foreground">
                                 <span>模型广场</span>
                                 <ArrowUpRight className="size-3.5" />
                             </Link>

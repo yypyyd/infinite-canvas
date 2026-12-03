@@ -70,7 +70,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
         : "flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-2.5 font-mono text-xs font-medium tabular-nums text-foreground transition hover:border-primary/40";
     const purchaseClass = isCanvas
         ? "hidden h-8 shrink-0 items-center gap-1 px-1.5 text-xs font-medium opacity-75 transition hover:opacity-100 sm:inline-flex"
-        : "hidden h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground sm:inline-flex";
+        : "hidden h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-medium !text-muted-foreground transition hover:bg-muted hover:!text-foreground sm:inline-flex";
     const avatarStyle: CSSProperties | undefined = isCanvas ? { borderColor: canvasTheme.toolbar.border, color: canvasTheme.node.text, background: "transparent" } : undefined;
 
     useEffect(() => {

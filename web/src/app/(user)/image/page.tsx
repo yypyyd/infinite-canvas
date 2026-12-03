@@ -506,7 +506,7 @@ export default function ImagePage() {
                                 <ImagePlus className="size-5" />
                             </span>
                             <h2 className="text-2xl font-bold tracking-[-0.03em] sm:text-3xl">开始你的视觉创作</h2>
-                            <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">在下方暗房创作舱输入描述或直接粘贴参考图，也可点选风格预设快速开拍。</p>
+                            <p className="mt-2 max-w-lg text-sm leading-6 text-muted-foreground">在下方暗房创作舱输入描述或直接粘贴参考图，也可点选风格预设快速创作。</p>
 
                             <div className="mt-7 grid w-full grid-cols-2 gap-2.5 text-left sm:grid-cols-3">
                                 {creativePresets.map((preset) => (

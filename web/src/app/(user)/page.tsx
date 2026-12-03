@@ -14,7 +14,24 @@ import { fetchPrompts, type Prompt } from "@/services/api/prompts";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useUserStore } from "@/stores/use-user-store";
 
-const media = Array.from({ length: 27 }, (_, index) => `/home-gallery/home-v3-${String(index + 1).padStart(2, "0")}.webp`);
+// 精选 15 张非电商高定艺术展墙（5 列 × 3 行，每列首图统一为深曜石/建筑/雕塑色调与 Bento 浑然一体）
+const media = [
+    "/home-gallery/editorial-mobius.jpg",
+    "/home-gallery/home-v3-06.webp",
+    "/home-gallery/home-v3-15.webp",
+    "/home-gallery/editorial-portrait.jpg",
+    "/home-gallery/home-v3-18.webp",
+    "/home-gallery/home-v3-08.webp",
+    "/home-gallery/home-v3-26.webp",
+    "/home-gallery/home-v3-09.webp",
+    "/home-gallery/home-v3-11.webp",
+    "/home-gallery/home-v3-23.webp",
+    "/home-gallery/home-v3-16.webp",
+    "/home-gallery/home-v3-01.webp",
+    "/home-gallery/home-v3-17.webp",
+    "/home-gallery/home-v3-21.webp",
+    "/home-gallery/home-v3-05.webp",
+];
 // 长度 7 与 2/3/4/5/6 列均互质，确保多列瀑布流自然高低错落
 const masonryRatios = ["aspect-[3/4]", "aspect-[4/3]", "aspect-[4/5]", "aspect-square", "aspect-[2/3]", "aspect-[5/4]", "aspect-[3/5]"];
 
@@ -48,25 +65,26 @@ export default function IndexPage() {
 
     return (
         <main className="thin-scrollbar relative h-full overflow-y-auto bg-background text-foreground">
-            <div className="w-full px-4 pb-16 pt-4 sm:px-6 lg:px-8 lg:pt-6">
+            <div className="mx-auto w-full max-w-[1480px] px-4 pb-16 pt-4 sm:px-6 lg:px-8 lg:pt-6">
                 {/* 方案 C：杂志感非对称视觉 Bento 工坊 */}
-                <section className="grid grid-cols-1 gap-3.5 lg:h-[520px] lg:grid-cols-12 xl:h-[560px]">
+                <section className="grid grid-cols-1 gap-3.5 lg:h-[510px] lg:grid-cols-12 xl:h-[540px]">
                     {/* 左侧 58%：雕塑视觉大主卡 + 嵌入式毛玻璃创作条 */}
                     <div className="relative flex min-h-[380px] flex-col justify-between overflow-hidden rounded-[22px] border border-border/80 bg-[#08080e] p-6 sm:p-9 lg:col-span-7 lg:min-h-0 xl:p-11">
-                        <NextImage src="/hero-bento-sculpture.jpg" alt="幻图视觉主画" fill priority sizes="(max-width: 1024px) 100vw, 60vw" className="object-cover object-right" />
-                        <div aria-hidden className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#08080e] via-[#08080e]/65 to-transparent" />
-                        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-[#08080e]/90 to-transparent" />
+                        <NextImage src="/hero-bento-sculpture.jpg" alt="幻图视觉主画" fill priority sizes="(max-width: 1024px) 100vw, 58vw" className="object-cover object-right" />
+                        <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_48%_44%_at_25%_45%,rgba(139,92,246,0.24),transparent_72%)]" />
+                        <div aria-hidden className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#08080e]/92 via-[#08080e]/45 to-transparent" />
+                        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#08080e]/85 to-transparent" />
 
-                        <div className="relative z-10 my-auto max-w-[360px] py-4">
-                            <h1 className="text-4xl font-bold leading-[1.15] tracking-[-0.04em] text-white sm:text-5xl xl:text-[56px]">
+                        <div className="relative z-10 my-auto max-w-[400px] py-2">
+                            <h1 className="text-4xl font-extrabold leading-[1.12] tracking-[-0.04em] text-white drop-shadow-[0_6px_32px_rgba(139,92,246,0.38)] sm:text-5xl xl:text-[60px]">
                                 一句灵感，
                                 <br />
                                 多维创作
                             </h1>
-                            <p className="mt-4 max-w-[300px] text-sm leading-6 text-white/60">免费 AI 生图、电影级短视频与节点式无限画布，打开即刻创作。</p>
+                            <p className="mt-4 text-sm leading-6 text-white/65">AI 生图、电影级视频与节点式无限画布，打开即刻创作。</p>
                         </div>
 
-                        <div className="relative z-10 flex w-full max-w-[560px] items-center gap-2 rounded-2xl border border-white/14 bg-[#13131c]/88 p-1.5 pl-4 shadow-[0_20px_50px_-14px_rgba(0,0,0,0.8)] backdrop-blur-xl transition focus-within:border-[#a78bfa]/55">
+                        <div className="relative z-10 flex w-full max-w-[540px] items-center gap-2 rounded-2xl border border-white/14 bg-[#13131c]/88 p-1.5 pl-4 shadow-[0_20px_50px_-14px_rgba(0,0,0,0.8)] backdrop-blur-xl transition focus-within:border-[#a78bfa]/55">
                             <input
                                 type="text"
                                 value={draftPrompt}
@@ -124,7 +142,7 @@ export default function IndexPage() {
 
                         {/* 右下：无限画布节点预览卡 + 灵感提示词扇形卡 */}
                         <div className="grid grid-cols-2 gap-3.5">
-                            {/* 无限画布：真实微缩节点连线预览 */}
+                            {/* 无限画布：真实微缩节点连线预览（等比坐标系确保连线严丝合缝） */}
                             <Link
                                 href="/canvas"
                                 prefetch={false}
@@ -132,28 +150,30 @@ export default function IndexPage() {
                             >
                                 <div
                                     aria-hidden
-                                    className="pointer-events-none absolute inset-0 opacity-60"
+                                    className="pointer-events-none absolute inset-0 opacity-55"
                                     style={{
                                         backgroundImage: "radial-gradient(circle, rgba(255,255,255,0.14) 1px, transparent 1px)",
                                         backgroundSize: "16px 16px",
                                     }}
                                 />
-                                <div aria-hidden className="pointer-events-none absolute inset-x-4 bottom-12 top-4">
-                                    <svg viewBox="0 0 240 130" className="size-full overflow-visible" fill="none">
-                                        <path d="M84 56 C 122 56, 122 34, 160 34" stroke="#8b5cf6" strokeWidth="1.75" strokeOpacity="0.9" />
-                                        <path d="M84 56 C 124 56, 122 96, 160 96" stroke="#a78bfa" strokeWidth="1.75" strokeOpacity="0.85" />
-                                        <circle cx="84" cy="56" r="3" fill="#c084fc" />
-                                        <circle cx="160" cy="34" r="2.5" fill="#8b5cf6" />
-                                        <circle cx="160" cy="96" r="2.5" fill="#a78bfa" />
-                                    </svg>
-                                    <div className="absolute left-[4%] top-[18%] size-16 overflow-hidden rounded-xl border border-[#a78bfa]/75 shadow-[0_0_24px_rgba(139,92,246,0.42)] transition duration-500 group-hover:scale-105 xl:size-[72px]">
-                                        <img src="/home-gallery/home-v3-04.webp" alt="" className="size-full object-cover" />
-                                    </div>
-                                    <div className="absolute right-[4%] top-[2%] size-14 overflow-hidden rounded-xl border border-white/15 bg-black/40 transition duration-500 group-hover:-translate-y-0.5 xl:size-16">
-                                        <img src="/home-gallery/home-v3-05.webp" alt="" className="size-full object-cover" />
-                                    </div>
-                                    <div className="absolute bottom-[2%] right-[4%] size-14 overflow-hidden rounded-xl border border-white/15 bg-black/40 transition duration-500 group-hover:translate-y-0.5 xl:size-16">
-                                        <img src="/home-gallery/home-v3-06.webp" alt="" className="size-full object-cover" />
+                                <div aria-hidden className="pointer-events-none absolute inset-x-4 bottom-12 top-3.5 flex items-center justify-center">
+                                    <div className="relative aspect-[260/144] max-h-full w-full max-w-[260px]">
+                                        <svg viewBox="0 0 260 144" className="absolute inset-0 size-full overflow-visible" fill="none">
+                                            <path d="M78 70.5 C 128 70.5, 134 36, 187 36" stroke="#8b5cf6" strokeWidth="1.75" strokeOpacity="0.92" />
+                                            <path d="M78 70.5 C 128 70.5, 134 108, 187 108" stroke="#a78bfa" strokeWidth="1.75" strokeOpacity="0.88" />
+                                            <circle cx="78" cy="70.5" r="3.5" fill="#c084fc" />
+                                            <circle cx="187" cy="36" r="3" fill="#8b5cf6" />
+                                            <circle cx="187" cy="108" r="3" fill="#a78bfa" />
+                                        </svg>
+                                        <div className="absolute left-[2%] top-[24%] h-[50%] w-[28%] overflow-hidden rounded-xl border border-[#a78bfa]/75 bg-black/50 shadow-[0_0_24px_rgba(139,92,246,0.42)] transition duration-500 group-hover:scale-105">
+                                            <img src="/home-gallery/editorial-mobius.jpg" alt="" className="size-full object-cover" />
+                                        </div>
+                                        <div className="absolute right-[2%] top-[4%] h-[42%] w-[26%] overflow-hidden rounded-xl border border-white/18 bg-black/50 transition duration-500 group-hover:-translate-y-0.5">
+                                            <img src="/home-gallery/editorial-portrait.jpg" alt="" className="size-full object-cover" />
+                                        </div>
+                                        <div className="absolute bottom-[4%] right-[2%] h-[42%] w-[26%] overflow-hidden rounded-xl border border-white/18 bg-black/50 transition duration-500 group-hover:translate-y-0.5">
+                                            <img src="/home-gallery/home-v3-23.webp" alt="" className="size-full object-cover" />
+                                        </div>
                                     </div>
                                 </div>
 
@@ -163,21 +183,21 @@ export default function IndexPage() {
                                 </div>
                             </Link>
 
-                            {/* 灵感提示词：三卡扇形展示 */}
+                            {/* 灵感提示词：三卡扇形高定视觉展示 */}
                             <Link
                                 href="/prompts"
                                 prefetch={false}
                                 className="group relative flex min-h-[210px] flex-col justify-end overflow-hidden rounded-[22px] border border-border/80 bg-[#0c0c13] p-5 !text-white transition hover:border-primary/45 lg:min-h-0"
                             >
-                                <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-14 top-4 flex items-center justify-center">
-                                    <div className="relative h-24 w-18 -translate-x-5 translate-y-1.5 -rotate-12 overflow-hidden rounded-xl border border-white/15 shadow-xl transition duration-500 group-hover:-translate-x-7 group-hover:-rotate-[16deg] sm:h-28 sm:w-20">
-                                        <img src="/home-gallery/home-v3-01.webp" alt="" className="size-full object-cover" />
-                                    </div>
-                                    <div className="relative z-10 -mx-7 h-28 w-20 overflow-hidden rounded-xl border border-white/25 shadow-[0_18px_38px_rgba(0,0,0,0.85)] transition duration-500 group-hover:scale-105 sm:h-32 sm:w-24">
+                                <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-12 top-3.5 flex items-center justify-center">
+                                    <div className="relative h-28 w-20 -translate-x-4 translate-y-1.5 -rotate-12 overflow-hidden rounded-xl border border-white/15 shadow-xl transition duration-500 group-hover:-translate-x-6 group-hover:-rotate-[15deg] xl:h-32 xl:w-24">
                                         <img src="/home-gallery/home-v3-09.webp" alt="" className="size-full object-cover" />
                                     </div>
-                                    <div className="relative h-24 w-18 translate-x-5 translate-y-1.5 rotate-12 overflow-hidden rounded-xl border border-white/15 shadow-xl transition duration-500 group-hover:translate-x-7 group-hover:rotate-[16deg] sm:h-28 sm:w-20">
-                                        <img src="/home-gallery/home-v3-10.webp" alt="" className="size-full object-cover" />
+                                    <div className="relative z-10 -mx-8 h-32 w-24 overflow-hidden rounded-xl border border-white/25 shadow-[0_18px_38px_rgba(0,0,0,0.85)] transition duration-500 group-hover:scale-105 xl:h-36 xl:w-28">
+                                        <img src="/home-gallery/editorial-portrait.jpg" alt="" className="size-full object-cover" />
+                                    </div>
+                                    <div className="relative h-28 w-20 translate-x-4 translate-y-1.5 rotate-12 overflow-hidden rounded-xl border border-white/15 shadow-xl transition duration-500 group-hover:translate-x-6 group-hover:rotate-[15deg] xl:h-32 xl:w-24">
+                                        <img src="/home-gallery/editorial-mobius.jpg" alt="" className="size-full object-cover" />
                                     </div>
                                 </div>
 
@@ -224,7 +244,7 @@ export default function IndexPage() {
 
                     <div className="mt-4">
                         {feedTab === "gallery" ? (
-                            <div className="columns-2 gap-3 sm:columns-3 lg:columns-4 xl:columns-5 2xl:columns-6">
+                            <div className="columns-2 gap-3.5 sm:columns-3 lg:columns-4 xl:columns-5">
                                 {media.map((src, index) => {
                                     const preset = creativePresets[index % creativePresets.length];
                                     return (

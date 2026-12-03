@@ -44,7 +44,7 @@ func ConsumeUserFileUploadRateLimit(organizationID string, userID string, window
 	if err != nil {
 		return err
 	}
-	return db.Transaction(func(tx *gorm.DB) error {
+	return transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
 		var organization model.Organization
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&organization, "id = ?", organizationID).Error; err != nil {
 			return err
@@ -426,7 +426,9 @@ func ReserveUserFileUpload(item model.UserFileUploadReservation, quota int64, ti
 	if err != nil {
 		return item, err
 	}
-	err = db.Transaction(func(tx *gorm.DB) error {
+	input := item
+	err = transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
+		item = input
 		var organization model.Organization
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&organization, "id = ?", item.OrganizationID).Error; err != nil {
 			return err
@@ -534,7 +536,8 @@ func ConfirmUserFileUpload(organizationID string, userID string, reservationID s
 	}
 	var item model.UserFile
 	conflict := false
-	err = db.Transaction(func(tx *gorm.DB) error {
+	err = transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
+		item, conflict = model.UserFile{}, false
 		var organization model.Organization
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&organization, "id = ?", organizationID).Error; err != nil {
 			return err
@@ -712,7 +715,7 @@ func CancelUserFileUploadReservation(organizationID string, userID string, reser
 	if err != nil {
 		return err
 	}
-	return db.Transaction(func(tx *gorm.DB) error {
+	return transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
 		var organization model.Organization
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&organization, "id = ?", organizationID).Error; err != nil {
 			return err

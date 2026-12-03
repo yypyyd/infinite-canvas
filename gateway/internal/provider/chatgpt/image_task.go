@@ -89,7 +89,7 @@ func imageSnapshotState(conv map[string]any) string {
 			}
 		}
 	}
-	return fmt.Sprintf("%s current_role=%s current_content=%s end_turn=%t current_error=%t tool_turns=%d async_turns=%d output_pointers=%d final_text_only=%t", status, role, kind, message["end_turn"] == true, message["error"] != nil, toolTurns, asyncTurns, pointers, completedTextNode(conv) != "")
+	return fmt.Sprintf("%s current_role=%s current_content=%s end_turn=%t current_error=%t tool_turns=%d async_turns=%d output_pointers=%d final_text_only=%t", status, role, kind, message["end_turn"] == true, messageHasError(message), toolTurns, asyncTurns, pointers, completedTextNode(conv) != "")
 }
 
 func snapshotEnum(value any, allowed ...string) string {

@@ -262,3 +262,69 @@ func TestGIFScenePreservedAfterSheetInstruction(t *testing.T) {
 		t.Fatal("unexpected change to static image prompt")
 	}
 }
+
+func TestImageGenErrorAndLocalizedPolicyRefusalSettleFast(t *testing.T) {
+	t.Setenv("CHATGPT_DEBUG_DUMP", "")
+	// Matches the live gpt-6-t-mini commentary error tree emitted under the
+	// image tool call when the post-generation safety filter or renderer fails.
+	const zhGuardrailRefusal = `{"current_node":"err","mapping":{"call":{"children":["err"],"message":{"author":{"role":"assistant"},"recipient":"t2uay3k.sj1i4kz","channel":"commentary","status":"finished_successfully","end_turn":false,"content":{"content_type":"code"}}},"err":{"parent":"call","children":[],"message":{"author":{"role":"assistant"},"recipient":"all","channel":"commentary","status":"finished_successfully","end_turn":true,"content":{"content_type":"text","parts":["非常抱歉，生成的图片可能违反了关于裸露、色情或情色内容的防护限制。如果你认为此判断有误，请重试或修改提示语。"]},"metadata":{"is_error":true}}}}}`
+	const zhPolicyRefusal = `{"current_node":"err","mapping":{"call":{"children":["err"],"message":{"author":{"role":"assistant"},"recipient":"t2uay3k.sj1i4kz","channel":"commentary","status":"finished_successfully","end_turn":false,"content":{"content_type":"code"}}},"err":{"parent":"call","children":[],"message":{"author":{"role":"assistant"},"recipient":"all","channel":"commentary","status":"finished_successfully","end_turn":true,"content":{"content_type":"text","parts":["非常抱歉，生成的图片可能违反了我们的内容政策。如果你认为此判断有误，请重试或修改提示语。"]},"metadata":{"is_error":true}}}}}`
+	const structuralError = `{"current_node":"err","mapping":{"call":{"children":["err"],"message":{"author":{"role":"assistant"},"recipient":"t2uay3k.sj1i4kz","channel":"commentary","status":"finished_successfully","end_turn":false,"content":{"content_type":"code"}}},"err":{"parent":"call","children":[],"message":{"author":{"role":"assistant"},"recipient":"all","channel":"commentary","status":"finished_successfully","end_turn":true,"content":{"content_type":"text","parts":["生成图片时出现未知错误，请稍后重试。"]},"metadata":{"is_error":true}}}}}`
+	const toolPromptEchoOnly = `{"current_node":"call","mapping":{"call":{"children":[],"message":{"author":{"role":"assistant"},"recipient":"t2uay3k.sj1i4kz","channel":"commentary","status":"finished_successfully","end_turn":false,"content":{"content_type":"code","text":"{\"prompt\":\"无法生成此图片\"}"}}}}}`
+
+	for _, tc := range []struct {
+		name       string
+		snapshot   string
+		foreground bool
+		wantErr    error
+		wantPend   bool
+	}{
+		{"zh guardrail refusal foreground", zhGuardrailRefusal, true, ErrContentPolicy, false},
+		{"zh guardrail refusal recovery", zhGuardrailRefusal, false, ErrContentPolicy, false},
+		{"zh content policy refusal foreground", zhPolicyRefusal, true, ErrContentPolicy, false},
+		{"structural metadata is_error foreground", structuralError, true, ErrNoImageOutput, false},
+		{"structural metadata is_error recovery", structuralError, false, ErrNoImageOutput, false},
+		{"tool call prompt text does not false-positive", toolPromptEchoOnly, true, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				reader := &conversationReader{replies: []conversationReply{{200, tc.snapshot}}}
+				var refs map[string]bool
+				if tc.foreground {
+					refs = map[string]bool{}
+				}
+				start := time.Now()
+				const budget = 2 * time.Minute
+				_, _, err := new(Client).pollForImage(t.Context(), reader, "fixture", "test-conversation", nil, nil, refs, budget)
+				if tc.wantPend {
+					if err == nil || errors.Is(err, ErrContentPolicy) || errors.Is(err, ErrNoImageOutput) || time.Since(start) < budget {
+						t.Fatalf("expected pending until budget, got err=%v elapsed=%s", err, time.Since(start))
+					}
+					return
+				}
+				wrapped := AcceptedFailure("test-conversation", err)
+				if !errors.Is(wrapped, tc.wantErr) || !errors.Is(wrapped, ErrTaskAccepted) || time.Since(start) >= budget {
+					t.Fatalf("want=%v got err=%v elapsed=%s", tc.wantErr, err, time.Since(start))
+				}
+			})
+		})
+	}
+
+	snap := imageSnapshotState(map[string]any{
+		"current_node": "err",
+		"mapping": map[string]any{
+			"err": map[string]any{
+				"message": map[string]any{
+					"author":   map[string]any{"role": "assistant"},
+					"content":  map[string]any{"content_type": "text"},
+					"status":   "finished_successfully",
+					"end_turn": true,
+					"metadata": map[string]any{"is_error": true},
+				},
+			},
+		},
+	})
+	if !strings.Contains(snap, "current_error=true") {
+		t.Fatalf("expected current_error=true in snapshot, got %q", snap)
+	}
+}

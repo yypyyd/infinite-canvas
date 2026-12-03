@@ -1696,6 +1696,8 @@ func (c *Client) pollForImage(ctx context.Context, session tlsclient.HttpClient,
 		sedimentIDs = dropIDs(mergeStrings(sedimentIDs, sediments), exclude)
 	}
 	var observation imagePollError
+	var errNode string
+	var errSince time.Time
 	var textNode string
 	var textSince time.Time
 	consecutiveDenials := 0
@@ -1761,6 +1763,16 @@ func (c *Client) pollForImage(ctx context.Context, session tlsclient.HttpClient,
 		if len(fileIDs) == 0 && len(sedimentIDs) == 0 {
 			if conversationRejected(conv) {
 				return nil, nil, ErrContentPolicy
+			}
+			if id := terminalErrorNode(conv); id != "" {
+				if id != errNode {
+					errNode, errSince = id, time.Now()
+				}
+				if time.Since(errSince) >= 10*time.Second {
+					return nil, nil, ErrNoImageOutput
+				}
+			} else {
+				errNode, errSince = "", time.Time{}
 			}
 			if recovering {
 				id := completedTextNode(conv)

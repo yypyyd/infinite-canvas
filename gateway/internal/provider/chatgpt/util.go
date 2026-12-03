@@ -58,7 +58,16 @@ var (
 	contentPolicyMarkers = []string{
 		"this request may violate our content polic",
 		"this prompt may violate our content polic",
+		"generated image may violate",
+		"image may violate our content polic",
 		"may violate our content policies",
+		"violate our content polic",
+		"violate our guardrails",
+		"didn't follow our content polic",
+		"didn\u2019t follow our content polic",
+		"doesn't follow our content polic",
+		"doesn\u2019t follow our content polic",
+		"against our content polic",
 		"i can't help with",
 		"i can\u2019t help with",
 		"i cannot help with",
@@ -75,6 +84,19 @@ var (
 		"cannot generate images",
 		"unable to create images",
 		"unable to generate images",
+		"生成的图片可能违反",
+		"违反了我们的内容政策",
+		"违反我们的内容政策",
+		"不符合我们的内容政策",
+		"违反了内容政策",
+		"由于内容政策",
+		"内容政策限制",
+		"无法生成此图片",
+		"无法生成该图片",
+		"无法为你生成此图片",
+		"无法为您生成此图片",
+		"不能生成此图片",
+		"不能生成该图片",
 	}
 )
 
@@ -136,6 +158,9 @@ func conversationRejected(conversation map[string]any) bool {
 		if role != "assistant" {
 			continue
 		}
+		if recipient := strings.TrimSpace(stringValue(message["recipient"])); recipient != "" && recipient != "all" {
+			continue
+		}
 		var sb strings.Builder
 		collectText(message["content"], &sb)
 		if detectContentPolicyRejection(sb.String()) {
@@ -143,6 +168,48 @@ func conversationRejected(conversation map[string]any) bool {
 		}
 	}
 	return false
+}
+
+func messageHasError(message map[string]any) bool {
+	if message == nil {
+		return false
+	}
+	if message["error"] != nil {
+		return true
+	}
+	meta, _ := message["metadata"].(map[string]any)
+	isErr, _ := meta["is_error"].(bool)
+	return isErr
+}
+
+// terminalErrorNode detects a closed leaf assistant error turn (e.g. an
+// image_gen failure emitted on channel="commentary" with metadata.is_error=true
+// under the tool-invocation node). Unlike completedTextNode, a prior assistant
+// tool-call node does not suppress detection because this error node IS the
+// terminal outcome of that tool invocation.
+func terminalErrorNode(conv map[string]any) string {
+	mapping, _ := conv["mapping"].(map[string]any)
+	id, _ := conv["current_node"].(string)
+	node, _ := mapping[id].(map[string]any)
+	if children, _ := node["children"].([]any); len(children) > 0 {
+		return ""
+	}
+	m, _ := node["message"].(map[string]any)
+	author, _ := m["author"].(map[string]any)
+	if id == "" || author["role"] != "assistant" {
+		return ""
+	}
+	if recipient := strings.TrimSpace(stringValue(m["recipient"])); recipient != "" && recipient != "all" {
+		return ""
+	}
+	status := stringValue(m["status"])
+	if status == "finished_with_error" {
+		return id
+	}
+	if status == "finished_successfully" && m["end_turn"] == true && messageHasError(m) {
+		return id
+	}
+	return ""
 }
 
 // Only a closed, current assistant text turn establishes that no image was returned.

@@ -97,7 +97,7 @@ func CreateGenerationTaskWithCharge(task model.GenerationTask, log *model.Credit
 	if err != nil {
 		return task, err
 	}
-	err = db.Transaction(func(tx *gorm.DB) error {
+	err = transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
 		if len(agentRunIDs) > 0 && agentRunIDs[0] != "" {
 			var run model.AgentRun
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("organization_id = ? AND user_id = ? AND id = ?", task.OrganizationID, task.UserID, agentRunIDs[0]).First(&run).Error; err != nil {
@@ -367,7 +367,7 @@ func UpdateGenerationTaskRecovery(taskID, upstreamTaskID, resultJSON string, sto
 	if err != nil {
 		return err
 	}
-	return db.Transaction(func(tx *gorm.DB) error {
+	return transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
 		token := ""
 		if len(leaseToken) > 0 {
 			token = leaseToken[0]
@@ -392,7 +392,7 @@ func ClearGenerationTaskRecoveryResults(organizationID, userID string, requestID
 	if err != nil {
 		return err
 	}
-	return db.Transaction(func(tx *gorm.DB) error {
+	return transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
 		var tasks []model.GenerationTask
 		if err := tx.Where("organization_id = ? AND user_id = ? AND request_id IN ? AND status = ?", organizationID, userID, requestIDs, model.GenerationTaskStatusSuccess).Find(&tasks).Error; err != nil {
 			return err
@@ -513,7 +513,8 @@ func FailGenerationTaskAndRefund(task model.GenerationTask, log *model.CreditLog
 		return false, err
 	}
 	refunded := false
-	err = db.Transaction(func(tx *gorm.DB) error {
+	err = transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
+		refunded = false
 		var saved model.GenerationTask
 		if err := generationTaskReconcileScope(tx, task.ReconcileLeaseToken, task.UpdatedAt).Clauses(clause.Locking{Strength: "UPDATE"}).First(&saved, "id = ?", task.ID).Error; err != nil {
 			return err
@@ -871,7 +872,8 @@ func DeliverLateAndRecharge(taskID, resultJSON string, storageKeys []string, upd
 		return false, err
 	}
 	recharged := false
-	err = db.Transaction(func(tx *gorm.DB) error {
+	err = transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
+		recharged = false
 		var saved model.GenerationTask
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&saved, "id = ?", taskID).Error; err != nil {
 			return err

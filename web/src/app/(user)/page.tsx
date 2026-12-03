@@ -1,9 +1,10 @@
 "use client";
 
-import { ArrowUpRight, Film, Layers3, Sparkles } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { ArrowUp, ArrowUpRight, Film, ImagePlus, Layers3, LayoutGrid, Sparkles, Wand2 } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
 import Link from "next/link";
 import NextImage from "next/image";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { App } from "antd";
 
@@ -15,350 +16,279 @@ import { useAssetStore } from "@/stores/use-asset-store";
 import { useUserStore } from "@/stores/use-user-store";
 
 const media = Array.from({ length: 27 }, (_, index) => `/home-gallery/home-v3-${String(index + 1).padStart(2, "0")}.webp`);
-const heroCount = Math.min(6, Math.max(3, Math.ceil(media.length * 0.35)));
-const heroMedia = media.slice(0, heroCount);
-const galleryMedia = media.slice(heroCount);
-const heroColumns = Array.from({ length: 3 }, (_, column) => heroMedia.filter((_, index) => index % 3 === column));
-const galleryColumns = Array.from({ length: 5 }, (_, column) => galleryMedia.filter((_, index) => index % 5 === column));
-const galleryRatios = ["aspect-[3/4]", "aspect-square", "aspect-[4/5]", "aspect-[5/4]", "aspect-[2/3]"];
-const galleryOffsets = ["pt-0", "pt-8", "pt-16", "pt-4", "pt-12"];
-const capabilityNames = ["GPT Image 2", "可灵视频", "参考图编辑", "无限画布", "灵感模板", "开放 API"];
-const heroSpecs = [
-    { index: "01", label: "GPT Image 2", detail: "文生图、图生图与细节精修" },
-    { index: "02", label: "可灵 Kling", detail: "自然运镜与质感短视频" },
-    { index: "03", label: "无限画布", detail: "多节点串联比稿与批量交付" },
-];
-const workflow = [
-    { step: "01", title: "写下一句话", detail: "用自然语言描述想要的画面与光线，或直接拖入参考图。" },
-    { step: "02", title: "挑选模型与比例", detail: "GPT Image 2 出图改图，可灵 Kling 生成视频，注册即可免费体验。" },
-    { step: "03", title: "成片或继续延展", detail: "满意即刻高清下载，也可一键放入无限画布继续串联创作。" },
+const masonryRatios = ["aspect-[3/4]", "aspect-square", "aspect-[4/5]", "aspect-[5/4]", "aspect-[2/3]", "aspect-[4/3]"];
+
+const quickPrompts = [
+    "赛博霓虹雨夜，银发少女手持透明雨伞回眸，电影级景深光影",
+    "极简奢华香水瓶置于水波大理石台面，清晨斜射柔光，商业棚拍",
+    "宫崎骏风格云端空中书店，温暖夕阳与飘浮花瓣，细腻手绘质感",
+    "奶油侘寂风客厅软装，自然亚麻质感与午后百叶窗投影，建筑摄影",
 ];
 
+const studioShortcuts = [
+    { href: "/image", title: "AI 生图", desc: "GPT Image 2 免费出图改图", icon: ImagePlus, accent: "from-violet-500/20 to-indigo-500/10 text-primary" },
+    { href: "/video", title: "AI 视频", desc: "可灵 Kling 质感短视频", icon: Film, accent: "from-fuchsia-500/20 to-violet-500/10 text-primary" },
+    { href: "/canvas", title: "无限画布", desc: "多图节点串联与批量交付", icon: Layers3, accent: "from-indigo-500/20 to-sky-500/10 text-primary" },
+    { href: "/api-docs", title: "模型广场", desc: "兼容 OpenAI SDK 接入", icon: LayoutGrid, accent: "from-purple-500/20 to-pink-500/10 text-primary" },
+];
+
+type FeedTab = "gallery" | "presets" | "prompts";
+type ComposerMode = "image" | "video" | "canvas";
+
 export default function IndexPage() {
+    const router = useRouter();
     const { message } = App.useApp();
     const copyText = useCopyText();
     const user = useUserStore((state) => state.user);
     const addAsset = useAssetStore((state) => state.addAsset);
     const canSaveAsset = Boolean(user && user.role !== "guest");
     const reducedMotion = useReducedMotion();
+    const [feedTab, setFeedTab] = useState<FeedTab>("gallery");
+    const [composerMode, setComposerMode] = useState<ComposerMode>("image");
+    const [draftPrompt, setDraftPrompt] = useState("");
     const [promptShowcase, setPromptShowcase] = useState<Prompt[]>([]);
     const [selectedPrompt, setSelectedPrompt] = useState<Prompt | null>(null);
-    const [activePreset, setActivePreset] = useState(0);
-    const [tickerPaused, setTickerPaused] = useState(false);
 
     useEffect(() => {
-        void fetchPrompts({ pageSize: 6 })
+        void fetchPrompts({ pageSize: 12 })
             .then((data) => setPromptShowcase(data.items))
             .catch((error) => message.error(error instanceof Error ? error.message : "获取灵感案例失败"));
     }, [message]);
 
+    const launchCreate = (customPrompt?: string) => {
+        const text = (customPrompt ?? draftPrompt).trim();
+        if (composerMode === "canvas") {
+            router.push("/canvas");
+            return;
+        }
+        const target = composerMode === "video" ? "/video" : "/image";
+        router.push(text ? `${target}?prompt=${encodeURIComponent(text)}` : target);
+    };
+
     return (
-        <main className="thin-scrollbar h-full overflow-y-auto bg-background text-foreground">
-            <section className="relative overflow-hidden border-b border-border px-5 pb-12 pt-10 sm:px-8 lg:px-12 lg:pb-16 lg:pt-14">
-                <div aria-hidden className="pointer-events-none absolute -top-32 right-[8%] size-[480px] rounded-full bg-[radial-gradient(closest-side,var(--accent-glow),transparent)] blur-3xl" />
-                <div className="relative mx-auto grid max-w-[1380px] items-center gap-10 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:gap-12">
-                    <motion.div initial={reducedMotion ? false : { opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.55 }} className="flex flex-col">
-                        <div className="inline-flex items-center gap-2.5 self-start font-mono text-[11px] uppercase tracking-[0.22em] text-primary">
-                            <span className="size-1.5 rounded-full bg-primary" />
-                            <span>幻图 · 免费 AI 视觉工坊</span>
-                        </div>
-                        <h1 className="mt-5 font-serif text-[40px] font-medium leading-[1.1] tracking-[-0.03em] text-foreground sm:text-[52px] xl:text-[58px]">
-                            免费 AI 生图，
-                            <br />
-                            一句话成画。
-                        </h1>
-                        <p className="mt-5 max-w-md text-[15px] leading-7 text-muted-foreground">用 GPT Image 2 文生图、图生图和改图，用可灵 Kling 生成视频，并在无限画布里串联创作——注册即可免费使用。</p>
+        <main className="thin-scrollbar relative h-full overflow-y-auto bg-background text-foreground">
+            {/* 顶部柔和极光氛围 */}
+            <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 h-[420px] overflow-hidden">
+                <div className="absolute left-[18%] -top-48 size-[460px] rounded-full bg-[radial-gradient(closest-side,var(--accent-glow),transparent)] blur-3xl" />
+                <div className="absolute right-[12%] -top-40 size-[420px] rounded-full bg-[radial-gradient(closest-side,rgba(99,102,241,0.14),transparent)] blur-3xl" />
+            </div>
 
-                        <div className="mt-8 flex flex-col gap-4 sm:max-w-[440px]">
-                            <Link
-                                href="/image"
-                                prefetch={false}
-                                className="group flex min-h-14 items-center gap-3 rounded-full border border-border-strong bg-card pl-5 pr-2 text-sm text-muted-foreground shadow-[var(--shadow-gallery)] transition hover:border-primary/50"
-                            >
-                                <Sparkles className="size-4 shrink-0 text-primary" />
-                                <span className="flex-1 truncate">输入一句话，免费生成第一张图…</span>
-                                <span className="grid size-10 shrink-0 place-items-center rounded-full bg-foreground text-background transition group-hover:bg-primary group-hover:text-primary-foreground">
-                                    <ArrowUpRight className="size-4" />
-                                </span>
-                            </Link>
-                            <div className="flex flex-wrap items-center gap-5 px-1">
-                                <Link href="/canvas" prefetch={false} className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground transition hover:text-primary">
-                                    <Layers3 className="size-4 text-primary" />
-                                    <span>进入无限画布</span>
-                                </Link>
-                                <span className="h-3.5 w-px bg-border" />
-                                <Link href="/video" prefetch={false} className="inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition hover:text-foreground">
-                                    <Film className="size-4" />
-                                    <span>免费生成视频</span>
-                                </Link>
+            <div className="relative mx-auto max-w-[1680px] px-4 pb-44 pt-6 sm:px-6 lg:px-8 lg:pt-8">
+                {/* 紧凑沉浸首屏头 + 快捷入口 Bento */}
+                <header className="flex flex-col gap-5">
+                    <div className="flex flex-col justify-between gap-4 xl:flex-row xl:items-end">
+                        <motion.div initial={reducedMotion ? false : { y: 10 }} animate={{ y: 0 }} transition={{ duration: 0.4 }}>
+                            <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card/70 px-3 py-1 text-[11px] font-medium text-muted-foreground backdrop-blur">
+                                <span className="size-1.5 rounded-full bg-primary shadow-[0_0_8px_var(--primary)]" />
+                                <span>GPT Image 2 · 可灵 Kling · 无限画布</span>
+                                <span className="text-primary">免费使用</span>
                             </div>
-                        </div>
-
-                        <div className="mt-10 grid grid-cols-3 gap-4 border-t border-border pt-6">
-                            {heroSpecs.map((item) => (
-                                <div key={item.index} className="min-w-0">
-                                    <div className="font-mono text-[10px] tabular-nums tracking-[0.18em] text-primary">{item.index}</div>
-                                    <div className="mt-1 text-sm font-medium text-foreground">{item.label}</div>
-                                    <div className="mt-0.5 text-xs leading-5 text-muted-foreground">{item.detail}</div>
-                                </div>
-                            ))}
-                        </div>
-                    </motion.div>
-
-                    <div className="relative h-[420px] overflow-hidden rounded-[22px] border border-border bg-surface-2/80 p-2.5 sm:h-[520px] sm:p-3.5 lg:h-[560px]">
-                        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-14 bg-gradient-to-b from-surface-2 via-surface-2/50 to-transparent" />
-                        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-16 bg-gradient-to-t from-surface-2 via-surface-2/55 to-transparent" />
-                        <div className="grid h-full grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3">
-                            {heroColumns.map((column, columnIndex) => (
-                                <motion.div
-                                    key={columnIndex}
-                                    className="flex min-w-0 flex-col gap-2.5 sm:gap-3"
-                                    animate={reducedMotion ? undefined : { y: columnIndex % 2 ? [-22, 16, -22] : [16, -22, 16] }}
-                                    transition={{ duration: 15 + columnIndex * 1.6, repeat: Infinity, ease: "easeInOut" }}
-                                >
-                                    {column.map((src, index) => (
-                                        <Link key={`${src}-${index}`} href="/image?preset=product-main" prefetch={false} className="group relative block aspect-[4/5] overflow-hidden rounded-[14px] border border-border bg-card p-1">
-                                            <div className="relative size-full overflow-hidden rounded-[10px]">
-                                                <NextImage src={src} alt="AI 生成的图片作品" fill loading="eager" sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 24vw" className="object-cover transition duration-700 group-hover:scale-[1.05]" />
-                                            </div>
-                                        </Link>
-                                    ))}
-                                </motion.div>
-                            ))}
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <section className="group relative overflow-hidden border-b border-border bg-card/75" onMouseEnter={() => setTickerPaused(true)} onMouseLeave={() => setTickerPaused(false)}>
-                <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-24 bg-gradient-to-r from-background to-transparent" />
-                <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-24 bg-gradient-to-l from-background to-transparent" />
-                <motion.div className="flex w-max items-center gap-10 whitespace-nowrap px-4 py-4" animate={tickerPaused || reducedMotion ? undefined : { x: [0, -780] }} transition={{ duration: 26, repeat: Infinity, ease: "linear" }}>
-                    {[...capabilityNames, ...capabilityNames, ...capabilityNames].map((item, index) => (
-                        <span key={`${item}-${index}`} className="inline-flex items-center gap-3 text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground">
-                            <span className="font-mono text-[10px] tabular-nums text-primary">0{(index % capabilityNames.length) + 1}</span>
-                            <span>{item}</span>
-                            <span className="ml-2 text-border-strong">/</span>
-                        </span>
-                    ))}
-                </motion.div>
-            </section>
-
-            <section className="mx-auto max-w-[1380px] px-5 py-20 sm:px-8 lg:px-12 lg:py-24">
-                <div className="mb-10 flex flex-col justify-between gap-4 border-b border-border pb-6 md:flex-row md:items-end">
-                    <div className="max-w-2xl">
-                        <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-primary">EXHIBITION · 精选作品</p>
-                        <h2 className="mt-3 font-serif text-3xl font-medium tracking-[-0.025em] text-foreground sm:text-[42px] sm:leading-[1.14]">看看 AI 生成的真实质感。</h2>
-                    </div>
-                    <div className="flex flex-col items-start gap-3 md:items-end">
-                        <p className="max-w-md text-sm leading-6 text-muted-foreground md:text-right">不同题材与光影语言的成品样本，点击任意一幅即可按同款思路开始创作。</p>
-                        <Link href="/image" prefetch={false} className="inline-flex items-center gap-1 text-xs font-medium text-primary transition hover:opacity-80">
-                            <span>前往 AI 生图工作台</span>
-                            <ArrowUpRight className="size-3.5" />
-                        </Link>
-                    </div>
-                </div>
-                <div className="grid grid-cols-2 items-start gap-3.5 overflow-hidden sm:grid-cols-3 lg:grid-cols-5">
-                    {galleryColumns.map((column, columnIndex) => (
-                        <motion.div
-                            key={columnIndex}
-                            animate={reducedMotion ? undefined : { y: columnIndex % 2 ? [10, -8, 10] : [-8, 10, -8] }}
-                            transition={{ duration: 18 + columnIndex * 1.4, repeat: Infinity, ease: "easeInOut" }}
-                            className={`flex min-w-0 flex-col gap-3.5 ${galleryOffsets[columnIndex]}`}
-                        >
-                            {column.map((src, index) => {
-                                const figNo = String(columnIndex + index * 5 + 1).padStart(2, "0");
-                                return (
-                                    <motion.div
-                                        key={src}
-                                        initial={reducedMotion ? false : { opacity: 0, y: 22 }}
-                                        whileInView={{ opacity: 1, y: 0 }}
-                                        viewport={{ once: true, margin: "80px" }}
-                                        transition={{ delay: (index + columnIndex) * 0.035, duration: 0.45 }}
-                                    >
-                                        <Link
-                                            href="/image?preset=product-main"
-                                            prefetch={false}
-                                            className="group relative block overflow-hidden rounded-[16px] border border-border bg-card p-1.5 transition duration-300 hover:-translate-y-1 hover:border-border-strong hover:shadow-[var(--shadow-gallery)]"
-                                        >
-                                            <div className={`relative overflow-hidden rounded-[11px] bg-surface-2 ${galleryRatios[(index + columnIndex) % galleryRatios.length]}`}>
-                                                <NextImage
-                                                    src={src}
-                                                    alt={`AI 生成的图片作品 ${index + heroCount + 1}`}
-                                                    fill
-                                                    sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
-                                                    className="object-cover transition duration-700 group-hover:scale-[1.045]"
-                                                />
-                                                <div className="absolute inset-x-0 bottom-0 flex translate-y-2 items-center justify-between bg-gradient-to-t from-[#14110e]/85 via-[#14110e]/40 to-transparent p-3 pt-12 text-[#f4efe8] opacity-0 transition duration-300 group-hover:translate-y-0 group-hover:opacity-100">
-                                                    <span className="font-mono text-[10px] tracking-[0.16em] opacity-75">FIG.{figNo}</span>
-                                                    <span className="inline-flex items-center gap-1 text-xs font-medium">
-                                                        使用同款 <ArrowUpRight className="size-3.5" />
-                                                    </span>
-                                                </div>
-                                            </div>
-                                        </Link>
-                                    </motion.div>
-                                );
-                            })}
+                            <h1 className="mt-3 text-3xl font-bold tracking-[-0.04em] text-foreground sm:text-4xl lg:text-[42px] lg:leading-[1.12]">免费 AI 生图，一句话成画。</h1>
                         </motion.div>
-                    ))}
-                </div>
-            </section>
 
-            <motion.section initial={reducedMotion ? false : { opacity: 0, y: 32 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, amount: 0.16 }} transition={{ duration: 0.65 }} className="mx-auto max-w-[1380px] px-5 py-20 sm:px-8 lg:px-12">
-                <div className="mb-10 max-w-2xl">
-                    <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-primary">ATELIER PRESETS · 常用模板</p>
-                    <h2 className="mt-3 font-serif text-3xl font-medium tracking-[-0.025em] sm:text-[42px] sm:leading-[1.14]">选个模板，不必从空白开始。</h2>
-                    <p className="mt-3 max-w-xl text-sm leading-6 text-muted-foreground">白底主图、生活场景、质感模特等高频视觉需求都已打磨好提示词结构。</p>
-                </div>
-                <div className="grid gap-8 lg:grid-cols-[340px_minmax(0,1fr)] lg:gap-10">
-                    <div className="divide-y divide-border border-y border-border">
-                        {commercePresets.map((preset, index) => {
-                            const active = activePreset === index;
+                        {/* 发现流切换胶囊 */}
+                        <div className="flex flex-wrap items-center gap-2">
+                            <div className="inline-flex rounded-full border border-border bg-card/80 p-1 backdrop-blur">
+                                {(
+                                    [
+                                        { key: "gallery", label: "精选展墙" },
+                                        { key: "presets", label: "常用模板" },
+                                        { key: "prompts", label: "灵感提示词" },
+                                    ] as const
+                                ).map((tab) => {
+                                    const active = feedTab === tab.key;
+                                    return (
+                                        <button
+                                            key={tab.key}
+                                            type="button"
+                                            onClick={() => setFeedTab(tab.key)}
+                                            className={`rounded-full px-4 py-1.5 transition ${active ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+                                        >
+                                            <span className="text-xs font-semibold leading-none">{tab.label}</span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                            <Link
+                                href="/prompts"
+                                prefetch={false}
+                                className="inline-flex h-9 items-center gap-1 rounded-full border border-border bg-card/70 px-3.5 text-xs font-medium text-muted-foreground transition hover:border-primary/40 hover:text-foreground"
+                            >
+                                <span>全部灵感</span>
+                                <ArrowUpRight className="size-3.5" />
+                            </Link>
+                        </div>
+                    </div>
+
+                    {/* 四格紧凑创作入口 Bento */}
+                    <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+                        {studioShortcuts.map((item) => {
+                            const Icon = item.icon;
                             return (
-                                <button
-                                    key={preset.id}
-                                    type="button"
-                                    onMouseEnter={() => setActivePreset(index)}
-                                    onFocus={() => setActivePreset(index)}
-                                    onClick={() => setActivePreset(index)}
-                                    className={`flex w-full flex-col gap-1.5 py-4 text-left transition ${active ? "text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                                <Link
+                                    key={item.href}
+                                    href={item.href}
+                                    prefetch={false}
+                                    className="group flex items-center gap-3 rounded-2xl border border-border bg-card/75 px-3.5 py-3 backdrop-blur transition hover:-translate-y-0.5 hover:border-primary/40 hover:bg-card hover:shadow-[var(--shadow-gallery)]"
                                 >
-                                    <span className="flex w-full items-center justify-between gap-3">
-                                        <span className="flex items-center gap-3">
-                                            <span className={`font-mono text-[11px] tabular-nums ${active ? "text-primary" : "text-muted-foreground/60"}`}>0{index + 1}</span>
-                                            <span className={`text-[15px] ${active ? "font-semibold" : "font-medium"}`}>{preset.title}</span>
-                                        </span>
-                                        <ArrowUpRight className={`size-4 transition ${active ? "translate-x-0 text-primary" : "-translate-x-1 opacity-0"}`} />
+                                    <span className={`grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br ${item.accent} ring-1 ring-primary/15 transition group-hover:scale-105`}>
+                                        <Icon className="size-4.5" />
                                     </span>
-                                    {active ? <span className="pl-7 text-xs leading-5 text-muted-foreground">{preset.description}</span> : null}
-                                </button>
+                                    <span className="min-w-0 flex-1">
+                                        <span className="flex items-center gap-1 text-sm font-semibold text-foreground">
+                                            <span className="truncate">{item.title}</span>
+                                            <ArrowUpRight className="size-3.5 opacity-0 transition group-hover:translate-x-0.5 group-hover:opacity-100 text-primary" />
+                                        </span>
+                                        <span className="mt-0.5 block truncate text-xs text-muted-foreground">{item.desc}</span>
+                                    </span>
+                                </Link>
                             );
                         })}
                     </div>
-                    <div className="relative min-h-[380px] overflow-hidden rounded-[22px] border border-border bg-card p-2 shadow-[var(--shadow-gallery)] lg:min-h-[440px]">
-                        <div className="relative size-full min-h-[364px] overflow-hidden rounded-[15px] bg-surface-2 lg:min-h-[424px]">
-                            <AnimatePresence mode="wait">
-                                <motion.div
-                                    key={activePreset}
-                                    initial={reducedMotion ? false : { opacity: 0, scale: 1.03 }}
-                                    animate={{ opacity: 1, scale: 1 }}
-                                    exit={reducedMotion ? undefined : { opacity: 0, scale: 0.99 }}
-                                    transition={{ duration: 0.36 }}
-                                    className="absolute inset-0"
+                </header>
+
+                {/* 主展区：全出血无边框沉浸式瀑布流 / 模板 / 灵感 */}
+                <section className="mt-6">
+                    {feedTab === "gallery" ? (
+                        <div className="columns-2 gap-3 sm:columns-3 lg:columns-4 2xl:columns-5">
+                            {media.map((src, index) => (
+                                <Link
+                                    key={src}
+                                    href="/image?preset=product-main"
+                                    prefetch={false}
+                                    className="group relative mb-3 block break-inside-avoid overflow-hidden rounded-2xl bg-surface-2 transition duration-300 hover:shadow-[var(--shadow-gallery)]"
                                 >
-                                    <NextImage src={media[activePreset]} alt={commercePresets[activePreset]?.title ?? "商品视觉"} fill sizes="(max-width: 1024px) 100vw, 680px" className="object-cover" />
-                                    <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-end justify-between gap-4 bg-gradient-to-t from-[#14110e]/88 via-[#14110e]/45 to-transparent p-6 pt-24 text-[#f4efe8]">
-                                        <div className="max-w-lg">
-                                            <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#e37854]">PRESET 0{activePreset + 1}</span>
-                                            <h3 className="mt-1 font-serif text-2xl font-medium">{commercePresets[activePreset]?.title}</h3>
-                                            <p className="mt-1.5 text-sm leading-6 text-[#f4efe8]/75">{commercePresets[activePreset]?.description}</p>
-                                        </div>
-                                        <Link
-                                            href={`/image?preset=${commercePresets[activePreset]?.id}`}
-                                            prefetch={false}
-                                            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-[#fcfbf8] px-5 text-xs font-semibold text-[#1c1917] transition hover:bg-[#f7e9e3]"
-                                        >
-                                            <span>立即使用模板</span>
-                                            <ArrowUpRight className="size-3.5" />
-                                        </Link>
+                                    <div className={`relative w-full ${masonryRatios[index % masonryRatios.length]}`}>
+                                        <NextImage
+                                            src={src}
+                                            alt={`AI 生成作品 ${index + 1}`}
+                                            fill
+                                            loading={index < 8 ? "eager" : "lazy"}
+                                            sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, (max-width: 1536px) 25vw, 20vw"
+                                            className="object-cover transition duration-700 group-hover:scale-[1.06]"
+                                        />
                                     </div>
-                                </motion.div>
-                            </AnimatePresence>
+                                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent opacity-0 transition duration-300 group-hover:opacity-100" />
+                                    <div className="absolute inset-x-0 bottom-0 flex translate-y-2 items-center justify-between gap-2 p-3.5 text-white opacity-0 transition duration-300 group-hover:translate-y-0 group-hover:opacity-100">
+                                        <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-medium backdrop-blur-md">
+                                            <Wand2 className="size-3.5" />
+                                            使用同款创作
+                                        </span>
+                                        <span className="grid size-8 place-items-center rounded-full bg-white text-black">
+                                            <ArrowUpRight className="size-4" />
+                                        </span>
+                                    </div>
+                                </Link>
+                            ))}
                         </div>
-                    </div>
-                </div>
-            </motion.section>
+                    ) : null}
 
-            <section className="border-y border-border bg-card/70">
-                <motion.div initial={reducedMotion ? false : { opacity: 0, y: 28 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, amount: 0.2 }} transition={{ duration: 0.6 }} className="mx-auto max-w-[1380px] px-5 py-20 sm:px-8 lg:px-12">
-                    <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-primary">WORKFLOW · 使用流程</p>
-                    <h2 className="mt-3 font-serif text-3xl font-medium tracking-[-0.025em] sm:text-[42px] sm:leading-[1.14]">三步，完成一次创作。</h2>
-                    <div className="mt-12 grid divide-y divide-border border-y border-border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-                        {workflow.map((item, index) => (
-                            <motion.div
-                                key={item.step}
-                                initial={reducedMotion ? false : { opacity: 0, y: 16 }}
-                                whileInView={{ opacity: 1, y: 0 }}
-                                viewport={{ once: true }}
-                                transition={{ delay: index * 0.08, duration: 0.45 }}
-                                className="py-8 sm:px-8 sm:first:pl-0 sm:last:pr-0"
-                            >
-                                <span className="font-serif text-4xl font-normal tabular-nums text-primary/85">{item.step}</span>
-                                <h3 className="mt-5 text-lg font-medium text-foreground">{item.title}</h3>
-                                <p className="mt-2.5 max-w-xs text-sm leading-6 text-muted-foreground">{item.detail}</p>
-                            </motion.div>
-                        ))}
-                    </div>
-                </motion.div>
-            </section>
-
-            {promptShowcase.length ? (
-                <motion.section
-                    initial={reducedMotion ? false : { opacity: 0, y: 28 }}
-                    whileInView={{ opacity: 1, y: 0 }}
-                    viewport={{ once: true, amount: 0.12 }}
-                    transition={{ duration: 0.6 }}
-                    className="mx-auto max-w-[1380px] px-5 py-20 sm:px-8 lg:px-12 lg:py-24"
-                >
-                    <div className="mb-10 flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
-                        <div>
-                            <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-primary">PROMPT ARCHIVE · 灵感流</p>
-                            <h2 className="mt-3 font-serif text-3xl font-medium tracking-[-0.025em] sm:text-[42px] sm:leading-[1.14]">看看别人如何起笔。</h2>
+                    {feedTab === "presets" ? (
+                        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                            {commercePresets.map((preset, index) => {
+                                const Icon = preset.icon;
+                                return (
+                                    <Link
+                                        key={preset.id}
+                                        href={`/image?preset=${preset.id}`}
+                                        prefetch={false}
+                                        className="group relative aspect-[4/3] overflow-hidden rounded-3xl bg-surface-2 transition duration-300 hover:-translate-y-1 hover:shadow-[var(--shadow-gallery)]"
+                                    >
+                                        <NextImage src={media[index % media.length]} alt={preset.title} fill sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw" className="object-cover transition duration-700 group-hover:scale-[1.06]" />
+                                        <div className="absolute inset-0 bg-gradient-to-t from-black/88 via-black/30 to-transparent" />
+                                        <div className="absolute left-4 top-4 inline-flex items-center gap-1.5 rounded-full bg-black/45 px-3 py-1 text-xs font-medium text-white/90 backdrop-blur-md">
+                                            <Icon className="size-3.5 text-[#c084fc]" />
+                                            <span>预设模板 0{index + 1}</span>
+                                        </div>
+                                        <div className="absolute inset-x-0 bottom-0 p-5 text-white">
+                                            <h3 className="text-lg font-semibold">{preset.title}</h3>
+                                            <p className="mt-1 line-clamp-2 text-xs leading-5 text-white/75">{preset.description}</p>
+                                            <span className="mt-3 inline-flex items-center gap-1 rounded-full bg-white/15 px-3.5 py-1.5 text-xs font-medium backdrop-blur-md transition group-hover:bg-primary group-hover:text-white">
+                                                立即使用模板
+                                                <ArrowUpRight className="size-3.5" />
+                                            </span>
+                                        </div>
+                                    </Link>
+                                );
+                            })}
                         </div>
-                        <Link href="/prompts" prefetch={false} className="inline-flex items-center gap-1 text-sm font-medium text-muted-foreground transition hover:text-primary">
-                            <span>浏览全部灵感</span>
-                            <ArrowUpRight className="size-4" />
-                        </Link>
-                    </div>
-                    <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-                        {promptShowcase.map((item, index) => (
-                            <motion.button
-                                key={item.id}
+                    ) : null}
+
+                    {feedTab === "prompts" ? (
+                        <div className="columns-2 gap-3.5 sm:columns-3 lg:columns-4">
+                            {promptShowcase.map((item) => (
+                                <button
+                                    key={item.id}
+                                    type="button"
+                                    onClick={() => setSelectedPrompt(item)}
+                                    className="group relative mb-3.5 block w-full break-inside-avoid overflow-hidden rounded-2xl bg-surface-2 text-left transition duration-300 hover:shadow-[var(--shadow-gallery)]"
+                                >
+                                    <img src={item.coverUrl} alt={item.title} loading="lazy" decoding="async" className="aspect-[4/5] w-full object-cover transition duration-700 group-hover:scale-[1.05]" />
+                                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent" />
+                                    <div className="absolute inset-x-0 bottom-0 p-4 text-white">
+                                        <div className="line-clamp-1 text-sm font-semibold">{item.title}</div>
+                                        <div className="mt-1 line-clamp-2 text-xs leading-5 text-white/70">{item.prompt}</div>
+                                    </div>
+                                </button>
+                            ))}
+                        </div>
+                    ) : null}
+                </section>
+            </div>
+
+            {/* 底部常驻悬浮毛玻璃创作舱 */}
+            <div className="pointer-events-none fixed bottom-4 left-0 right-0 z-20 flex justify-center px-4 md:left-[76px]">
+                <div className="studio-glass pointer-events-auto w-full max-w-[760px] rounded-[26px] p-2.5">
+                    <div className="hide-scrollbar mb-2 flex items-center gap-1.5 overflow-x-auto px-1">
+                        <span className="shrink-0 text-[11px] font-medium text-muted-foreground">试试：</span>
+                        {quickPrompts.map((sample) => (
+                            <button
+                                key={sample}
                                 type="button"
-                                initial={reducedMotion ? false : { opacity: 0, y: 20 }}
-                                whileInView={{ opacity: 1, y: 0 }}
-                                viewport={{ once: true }}
-                                transition={{ delay: index * 0.05, duration: 0.45 }}
-                                onClick={() => setSelectedPrompt(item)}
-                                className="group flex flex-col overflow-hidden rounded-[18px] border border-border bg-card p-2 text-left transition duration-300 hover:-translate-y-1 hover:border-border-strong hover:shadow-[var(--shadow-gallery)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                                onClick={() => setDraftPrompt(sample)}
+                                className="shrink-0 rounded-full border border-border bg-card/60 px-2.5 py-1 text-muted-foreground transition hover:border-primary/40 hover:bg-primary/10 hover:text-foreground"
                             >
-                                <span className="relative block aspect-[4/3] w-full overflow-hidden rounded-[12px] bg-surface-2">
-                                    <img src={item.coverUrl} alt={item.title} loading="lazy" decoding="async" className="size-full object-cover transition duration-700 group-hover:scale-[1.04]" />
-                                </span>
-                                <span className="flex items-center justify-between gap-3 px-2.5 pb-2 pt-3.5">
-                                    <span className="min-w-0">
-                                        <span className="block truncate text-sm font-medium text-foreground">{item.title}</span>
-                                        <span className="mt-0.5 block truncate text-xs text-muted-foreground">点击查看完整提示词</span>
-                                    </span>
-                                    <span className="grid size-8 shrink-0 place-items-center rounded-full border border-border text-muted-foreground transition group-hover:border-primary group-hover:bg-primary group-hover:text-primary-foreground">
-                                        <ArrowUpRight className="size-3.5" />
-                                    </span>
-                                </span>
-                            </motion.button>
+                                <span className="block max-w-[170px] truncate text-[11px] leading-none">{sample}</span>
+                            </button>
                         ))}
                     </div>
-                </motion.section>
-            ) : null}
-
-            <motion.section initial={reducedMotion ? false : { opacity: 0, y: 24 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} className="mx-auto max-w-[1380px] px-5 pb-20 pt-4 sm:px-8 lg:px-12 lg:pb-24">
-                <div className="relative overflow-hidden rounded-[28px] border border-border bg-card px-6 py-16 text-center sm:px-12 sm:py-20">
-                    <div aria-hidden className="pointer-events-none absolute -top-24 left-1/2 size-[360px] -translate-x-1/2 rounded-full bg-[radial-gradient(closest-side,var(--accent-glow),transparent)] blur-3xl" />
-                    <p className="relative font-mono text-[11px] uppercase tracking-[0.24em] text-primary">BEGIN YOUR STUDIO</p>
-                    <h2 className="relative mx-auto mt-4 max-w-2xl font-serif text-3xl font-medium tracking-[-0.025em] text-foreground sm:text-[44px] sm:leading-[1.15]">现在就免费生成你的第一幅作品。</h2>
-                    <p className="relative mx-auto mt-4 max-w-md text-sm leading-6 text-muted-foreground">无需繁琐部署，打开浏览器即可使用 GPT Image 2、可灵视频与无限画布。</p>
-                    <div className="relative mt-9 flex flex-wrap items-center justify-center gap-3">
-                        <Link href="/image" prefetch={false} className="inline-flex h-11 items-center gap-2 rounded-full bg-primary px-7 text-sm font-medium text-primary-foreground transition hover:opacity-90">
-                            <span>免费开始生图</span>
-                            <ArrowUpRight className="size-4" />
-                        </Link>
-                        <Link href="/canvas" prefetch={false} className="inline-flex h-11 items-center gap-2 rounded-full border border-border-strong bg-background px-6 text-sm font-medium text-foreground transition hover:bg-muted">
-                            <Layers3 className="size-4 text-primary" />
-                            <span>打开无限画布</span>
-                        </Link>
+                    <div className="flex items-center gap-2 rounded-[20px] bg-surface-2/85 p-1.5 pl-3">
+                        <div className="hidden shrink-0 items-center rounded-full border border-border bg-card/80 p-0.5 sm:inline-flex">
+                            {(
+                                [
+                                    { key: "image", label: "生图" },
+                                    { key: "video", label: "视频" },
+                                    { key: "canvas", label: "画布" },
+                                ] as const
+                            ).map((mode) => (
+                                <button
+                                    key={mode.key}
+                                    type="button"
+                                    onClick={() => setComposerMode(mode.key)}
+                                    className={`rounded-full px-3 py-1 transition ${composerMode === mode.key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                                >
+                                    <span className="text-xs font-medium leading-none">{mode.label}</span>
+                                </button>
+                            ))}
+                        </div>
+                        <input
+                            type="text"
+                            value={draftPrompt}
+                            onChange={(event) => setDraftPrompt(event.target.value)}
+                            onKeyDown={(event) => {
+                                if (event.key === "Enter" && !event.nativeEvent.isComposing) launchCreate();
+                            }}
+                            placeholder={composerMode === "video" ? "描述镜头动作，回车进入 AI 视频创作…" : composerMode === "canvas" ? "进入无限画布自由编排节点…" : "输入一句话描述想要的画面，回车免费生图…"}
+                            className="h-10 min-w-0 flex-1 bg-transparent px-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground"
+                        />
+                        <button type="button" onClick={() => launchCreate()} className="studio-gradient-btn inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-5 transition">
+                            <Sparkles className="size-4" />
+                            <span className="text-sm font-semibold leading-none">{composerMode === "canvas" ? "打开画布" : "立即生成"}</span>
+                            <ArrowUp className="size-3.5" />
+                        </button>
                     </div>
                 </div>
-            </motion.section>
+            </div>
 
             <PromptDetailDialog
                 prompt={selectedPrompt}

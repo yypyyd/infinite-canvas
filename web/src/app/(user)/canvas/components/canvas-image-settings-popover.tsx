@@ -24,9 +24,10 @@ type CanvasImageSettingsPopoverProps = {
     placement?: "topLeft" | "top" | "topRight" | "bottomLeft" | "bottom" | "bottomRight";
     autoAdjustOverflow?: boolean;
     operation?: "generation" | "edit";
+    maxCount?: number;
 };
 
-export function CanvasImageSettingsPopover({ config, model, onConfigChange, onOpenChange, buttonClassName, placement = "topLeft", operation = "generation" }: CanvasImageSettingsPopoverProps) {
+export function CanvasImageSettingsPopover({ config, model, onConfigChange, onOpenChange, buttonClassName, placement = "topLeft", operation = "generation", maxCount }: CanvasImageSettingsPopoverProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const pricingRules = useConfigStore((state) => state.publicSettings?.modelChannel.pricingRules);
     const managedModels = useConfigStore((state) => state.publicSettings?.modelChannel.models);
@@ -36,7 +37,7 @@ export function CanvasImageSettingsPopover({ config, model, onConfigChange, onOp
     const [open, setOpen] = useState(false);
     const [buttonRect, setButtonRect] = useState<DOMRect | null>(null);
     const quality = config.quality || "auto";
-    const count = normalizeImageCount(config.count);
+    const count = normalizeImageCount(config.count, maxCount);
     const activeSize = config.size || "auto";
     const activeModel = model || config.imageModel || config.model;
     const modelDefinition = managedModels?.find((item) => item.id === activeModel);
@@ -86,6 +87,7 @@ export function CanvasImageSettingsPopover({ config, model, onConfigChange, onOp
                 supportedRatios={modelAspectRatios?.[activeModel]}
                 supportedResolutionTiers={modelDefinition?.resolutionTiers}
                 showQuality={showQuality}
+                maxCount={maxCount}
             />
         ) : null;
 
@@ -126,6 +128,7 @@ function ImageSettingsPortal({
     supportedRatios,
     supportedResolutionTiers,
     showQuality,
+    maxCount,
 }: {
     buttonRect: DOMRect;
     panelRef: RefObject<HTMLDivElement | null>;
@@ -139,10 +142,11 @@ function ImageSettingsPortal({
     supportedRatios?: string[];
     supportedResolutionTiers?: string[];
     showQuality: boolean;
+    maxCount?: number;
 }) {
-    const width = 356;
-    const gap = 8;
     const margin = 12;
+    const width = Math.min(356, window.innerWidth - margin * 2);
+    const gap = 8;
     const alignRight = placement?.endsWith("Right");
     const alignCenter = placement === "top" || placement === "bottom";
     const left = alignCenter ? buttonRect.left + buttonRect.width / 2 - width / 2 : alignRight ? buttonRect.right - width : buttonRect.left;
@@ -170,6 +174,7 @@ function ImageSettingsPortal({
                 onConfigChange={(key, value) => onConfigChange(key, value)}
                 theme={theme}
                 className="space-y-4"
+                maxCount={maxCount}
                 pricingRules={pricingRules}
                 model={model}
                 operation={operation}

@@ -160,7 +160,7 @@ export function ImageSettingsPanel({
                     if (document.activeElement instanceof HTMLInputElement && event.currentTarget.contains(document.activeElement)) document.activeElement.blur();
                 }}
             >
-                {showTitle ? <div className="font-serif text-lg font-medium">图像设置</div> : null}
+                {showTitle ? <div className="text-base font-semibold tracking-[-0.01em]">图像设置</div> : null}
                 {showQuality ? (
                     <div className="space-y-2.5">
                         <SettingTitle color={theme.node.muted}>质量</SettingTitle>

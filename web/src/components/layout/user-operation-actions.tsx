@@ -20,7 +20,7 @@ const announcementTypeMeta = {
     error: { label: "重要", color: "red" },
 };
 
-export function UserOperationActions({ variant = "default" }: { variant?: "default" | "canvas" }) {
+export function UserOperationActions({ variant = "default" }: { variant?: "default" | "canvas" | "rail" }) {
     const { message } = App.useApp();
     const theme = useThemeStore((state) => state.theme);
     const publicSettings = useConfigStore((state) => state.publicSettings);
@@ -36,11 +36,15 @@ export function UserOperationActions({ variant = "default" }: { variant?: "defau
     const latestAnnouncementKey = latestAnnouncement ? `${latestAnnouncement.id}:${latestAnnouncement.publishAt}` : "";
     const checkInSetting = publicSettings?.checkIn;
     const canvasTheme = canvasThemes[theme];
+    const isRail = variant === "rail";
+    const tipPlacement = isRail ? "right" : "bottom";
     const iconStyle: CSSProperties | undefined = variant === "canvas" ? { color: canvasTheme.node.text } : undefined;
     const iconClass =
         variant === "canvas"
             ? "inline-flex size-8 shrink-0 items-center justify-center rounded-full opacity-75 transition hover:opacity-100 disabled:cursor-default disabled:opacity-35 [&_svg]:size-4"
-            : "inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:cursor-default disabled:opacity-35 [&_svg]:size-4";
+            : isRail
+              ? "inline-flex size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:cursor-default disabled:opacity-35 [&_svg]:size-[17px]"
+              : "inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:cursor-default disabled:opacity-35 [&_svg]:size-4";
 
     useEffect(() => {
         if (!latestAnnouncementKey) {
@@ -86,7 +90,7 @@ export function UserOperationActions({ variant = "default" }: { variant?: "defau
     return (
         <>
             {announcements.length ? (
-                <Tooltip title="平台公告" placement="bottom">
+                <Tooltip title="平台公告" placement={tipPlacement}>
                     <Badge dot={hasUnreadAnnouncement} offset={[-3, 3]}>
                         <button type="button" className={iconClass} style={iconStyle} onClick={() => setAnnouncementOpen(true)} aria-label="平台公告">
                             <Megaphone />
@@ -95,7 +99,7 @@ export function UserOperationActions({ variant = "default" }: { variant?: "defau
                 </Tooltip>
             ) : null}
             {user && checkInSetting?.enabled ? (
-                <Tooltip title={checkInStatus?.checkedInToday ? "今日已签到" : checkInSetting.reward ? `签到领取 ${checkInSetting.rewardCredits.toLocaleString()} 点` : "每日签到"} placement="bottom">
+                <Tooltip title={checkInStatus?.checkedInToday ? "今日已签到" : checkInSetting.reward ? `签到领取 ${checkInSetting.rewardCredits.toLocaleString()} 点` : "每日签到"} placement={tipPlacement}>
                     <button type="button" className={iconClass} style={iconStyle} disabled={checkingIn || checkInStatus?.checkedInToday} onClick={() => void submitCheckIn()} aria-label="每日签到">
                         <CalendarCheck2 />
                     </button>

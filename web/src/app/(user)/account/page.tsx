@@ -207,17 +207,20 @@ function AccountContent() {
         <main className="thin-scrollbar h-full overflow-y-auto bg-background">
             <div className="mx-auto w-full max-w-7xl px-5 py-7 sm:px-8 sm:py-9">
                 <section className="relative overflow-hidden rounded-2xl border border-border bg-card">
-                    <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 size-72 rounded-full bg-[radial-gradient(closest-side,var(--accent-glow),transparent)] blur-2xl" />
-                    <div className="relative flex flex-col gap-5 px-6 py-6 sm:flex-row sm:items-center sm:px-8 sm:py-8">
-                        <Avatar size={72} src={user.avatarUrl || undefined} className="shrink-0 !border !border-border-strong !bg-foreground !font-serif !text-2xl !font-medium !text-background">
+                    <div
+                        aria-hidden
+                        className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-[radial-gradient(ellipse_60%_80%_at_80%_-20%,rgba(139,92,246,0.22),transparent_70%)] dark:bg-[radial-gradient(ellipse_60%_80%_at_80%_-20%,rgba(192,132,252,0.2),transparent_70%)]"
+                    />
+                    <div className="relative flex flex-col gap-5 px-6 py-6 sm:flex-row sm:items-center sm:px-8 sm:py-7">
+                        <Avatar size={72} src={user.avatarUrl || undefined} className="shrink-0 !border-2 !border-primary/30 !bg-gradient-to-br !from-[#8b5cf6] !to-[#6366f1] !text-2xl !font-bold !text-white">
                             {avatarText}
                         </Avatar>
                         <div className="min-w-0 flex-1">
-                            <div className="mb-2 font-mono text-[11px] uppercase tracking-[0.22em] text-primary">MEMBER STUDIO · 个人工作台</div>
+                            <div className="mb-1.5 font-mono text-[11px] uppercase tracking-[0.2em] text-primary">MEMBER STUDIO · 个人中心</div>
                             <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-                                <h1 className="truncate font-serif text-2xl font-medium tracking-[-0.02em] sm:text-3xl">{userName}</h1>
+                                <h1 className="truncate text-2xl font-bold tracking-[-0.03em] sm:text-3xl">{userName}</h1>
                                 <Tag className="m-0">{user.role === "admin" ? "管理员" : "普通用户"}</Tag>
-                                <Tag className="m-0" color="volcano">
+                                <Tag className="m-0" color="purple">
                                     {user.group || "default"}
                                 </Tag>
                             </div>

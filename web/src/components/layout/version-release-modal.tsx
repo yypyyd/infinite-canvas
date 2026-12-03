@@ -33,7 +33,7 @@ export function VersionReleaseModal({ className, style }: VersionReleaseModalPro
                     {hasNewVersion ? <span className="absolute -right-1.5 -top-1 size-1.5 rounded-full bg-primary" /> : null}
                 </span>
             </button>
-            <Modal title={<span className="font-serif text-lg font-medium">版本更新</span>} open={open} width={680} centered footer={null} onCancel={() => setOpen(false)}>
+            <Modal title={<span className="text-base font-bold tracking-[-0.02em]">版本更新</span>} open={open} width={680} centered footer={null} onCancel={() => setOpen(false)}>
                 <div className="mb-5 grid grid-cols-2 gap-3">
                     <div className="rounded-xl border border-border bg-surface-2/50 p-3.5">
                         <div className="text-xs text-muted-foreground">当前版本</div>

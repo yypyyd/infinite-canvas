@@ -48,11 +48,11 @@ function SafeAreaPreview({ timeline }: { timeline: VideoTimeline }) {
             <div className="font-mono text-xs text-muted-foreground">
                 安全区预览 · {ratio} · {width}×{height}
             </div>
-            <div className="relative overflow-hidden rounded-lg border border-border-strong bg-[#151311]" style={{ width: w, height: h }}>
-                <div className="pointer-events-none absolute inset-[10%] border border-dashed border-[#52a67c]/75" />
-                <div className="pointer-events-none absolute inset-x-[5%] top-[10%] bottom-[10%] border border-dashed border-[#d99b3c]/60" />
+            <div className="relative overflow-hidden rounded-lg border border-border-strong bg-[#09090f]" style={{ width: w, height: h }}>
+                <div className="pointer-events-none absolute inset-[10%] border border-dashed border-emerald-400/75" />
+                <div className="pointer-events-none absolute inset-x-[5%] top-[10%] bottom-[10%] border border-dashed border-amber-400/65" />
                 {timeline.subtitles.map((sub) => (
-                    <div key={sub.id} className="absolute left-1/2 max-w-[90%] -translate-x-1/2 truncate rounded bg-black/65 px-2 py-0.5 text-center text-[10px] text-[#f4efe8]" style={{ top: `${sub.positionY}%` }} title={sub.text}>
+                    <div key={sub.id} className="absolute left-1/2 max-w-[90%] -translate-x-1/2 truncate rounded bg-black/65 px-2 py-0.5 text-center text-[10px] text-white" style={{ top: `${sub.positionY}%` }} title={sub.text}>
                         {sub.text || "字幕"}
                     </div>
                 ))}

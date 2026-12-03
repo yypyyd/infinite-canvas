@@ -22,13 +22,14 @@ export function ImageGenerationPending({ className, label, compact = false }: { 
     return (
         <div className={cn("relative overflow-hidden bg-surface-2", compact ? "min-h-24" : "aspect-[4/3]", className)}>
             <div
-                className="absolute inset-0 opacity-60"
+                className="absolute inset-0 opacity-70"
                 style={{
-                    backgroundImage: "radial-gradient(circle, rgba(120, 112, 102, 0.3) 1.3px, transparent 1.5px)",
+                    backgroundImage: "radial-gradient(circle, rgba(139, 92, 246, 0.32) 1.3px, transparent 1.5px)",
                     backgroundSize: "16px 16px",
-                    maskImage: "radial-gradient(ellipse at 38% 68%, black 0%, black 28%, transparent 60%)",
+                    maskImage: "radial-gradient(ellipse at 38% 68%, black 0%, black 32%, transparent 68%)",
                 }}
             />
+            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,rgba(139,92,246,0.14),transparent_65%)]" />
             <div className="absolute left-4 top-4 flex items-center gap-2 text-[14px] font-medium text-muted-foreground">
                 <LoaderCircle className="size-4 animate-spin text-primary" />
                 <span>{label || pendingMessages[index]}</span>
@@ -39,7 +40,7 @@ export function ImageGenerationPending({ className, label, compact = false }: { 
                     <span>{Math.floor(progress)}%</span>
                 </div>
                 <div className="h-1.5 overflow-hidden rounded-full bg-border">
-                    <div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${progress}%` }} />
+                    <div className="h-full rounded-full bg-gradient-to-r from-[#8b5cf6] to-[#6366f1] transition-[width] duration-500" style={{ width: `${progress}%` }} />
                 </div>
             </div>
         </div>

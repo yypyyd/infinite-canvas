@@ -10,7 +10,7 @@ import { capabilitySummary } from "./model-catalog-editor";
 import { ModelTags } from "./pool-channels";
 
 const modalityLabels: Record<string, string> = { text: "文本", image: "图片", video: "视频", audio: "音频" };
-const modalityTagColors: Record<string, string> = { text: "default", image: "green", video: "volcano", audio: "gold" };
+const modalityTagColors: Record<string, string> = { text: "default", image: "green", video: "purple", audio: "gold" };
 const modalityFilterOrder = ["text", "image", "video", "audio"];
 
 /** Prefer catalog order; only surface modalities that appear in the current list. */

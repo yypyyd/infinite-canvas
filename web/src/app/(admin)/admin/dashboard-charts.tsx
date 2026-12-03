@@ -117,8 +117,8 @@ export function TrendArea({ points }: { points: TrendPoint[] }) {
         <div ref={wrapRef} className="relative h-full w-full" onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
             <svg viewBox={`0 0 ${width} ${height}`} className="h-full w-full" preserveAspectRatio="none">
                 <defs>
-                    <linearGradient id="dash-area-editorial" x1="0" x2="0" y1="0" y2="1">
-                        <stop offset="0%" stopColor={colors.primary} stopOpacity="0.22" />
+                    <linearGradient id="dash-area-studio" x1="0" x2="0" y1="0" y2="1">
+                        <stop offset="0%" stopColor={colors.primary} stopOpacity="0.3" />
                         <stop offset="100%" stopColor={colors.primary} stopOpacity="0.01" />
                     </linearGradient>
                 </defs>
@@ -135,7 +135,7 @@ export function TrendArea({ points }: { points: TrendPoint[] }) {
                 })}
                 {hasData ? (
                     <>
-                        <path d={`${totalPath} L${width - padX},${height - padY} L${padX},${height - padY} Z`} fill="url(#dash-area-editorial)" />
+                        <path d={`${totalPath} L${width - padX},${height - padY} L${padX},${height - padY} Z`} fill="url(#dash-area-studio)" />
                         <path d={successPath} fill="none" stroke={colors.success} strokeWidth="1.4" opacity="0.85" strokeLinecap="round" strokeLinejoin="round" />
                         <path d={totalPath} fill="none" stroke={colors.primary} strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
                     </>

@@ -8,7 +8,7 @@ import { formatPromptDate, type Prompt } from "@/services/api/prompts";
 export function PromptDetailDialog({ prompt, onClose, onCopy, onSaveAsset }: { prompt: Prompt | null; onClose: () => void; onCopy: (prompt: string) => void; onSaveAsset?: (prompt: Prompt) => void }) {
     return (
         <>
-            <Modal title={<span className="font-serif text-lg font-medium">{prompt?.title}</span>} open={Boolean(prompt)} onCancel={onClose} footer={null} width={860}>
+            <Modal title={<span className="text-base font-bold tracking-[-0.02em]">{prompt?.title}</span>} open={Boolean(prompt)} onCancel={onClose} footer={null} width={860}>
                 {prompt ? (
                     <div className="grid gap-6 pt-2 md:grid-cols-[310px_minmax(0,1fr)]">
                         <div className="flex flex-col gap-3">

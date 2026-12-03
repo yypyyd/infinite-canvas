@@ -158,7 +158,7 @@ function PickerCard({ title, kind, cover, loading, onClick }: { title: string; k
                     <Spin size="small" />
                 </div>
             )}
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#14110e]/0 text-sm font-medium text-[#f4efe8] opacity-0 transition group-hover:bg-[#14110e]/55 group-hover:opacity-100">
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/0 text-sm font-medium text-white opacity-0 transition group-hover:bg-black/55 group-hover:opacity-100">
                 <span>插入</span>
             </div>
         </button>

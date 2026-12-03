@@ -21,9 +21,9 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     if (requiresAccount && (!isReady || !userId)) return null;
 
     return (
-        <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
+        <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground md:flex-row">
             <AppTopNav />
-            <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
+            <div className="min-h-0 min-w-0 flex-1 overflow-hidden">{children}</div>
         </div>
     );
 }

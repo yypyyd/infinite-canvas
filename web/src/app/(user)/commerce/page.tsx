@@ -855,7 +855,7 @@ export default function CommercePage() {
                                 {item.logoStorageKey ? (
                                     <Avatar shape="square" size={48} src={workspaceFileUrl(item.logoStorageKey)} />
                                 ) : (
-                                    <div className="grid size-12 shrink-0 place-items-center rounded-xl bg-foreground font-serif text-lg font-medium text-background">{item.name.slice(0, 1)}</div>
+                                    <div className="grid size-12 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#8b5cf6] to-[#6366f1] text-lg font-bold text-white">{item.name.slice(0, 1)}</div>
                                 )}
                                 <div>
                                     <h3 className="text-lg font-semibold">{item.name}</h3>
@@ -1132,7 +1132,7 @@ export default function CommercePage() {
                             <Building2 className="size-3.5" />
                             <span>COMMERCE STUDIO · 企业电商工作区</span>
                         </div>
-                        <h1 className="font-serif text-3xl font-medium tracking-[-0.025em] sm:text-4xl">{workspace?.organization.name || "企业中心"}</h1>
+                        <h1 className="text-2xl font-bold tracking-[-0.03em] sm:text-3xl">{workspace?.organization.name || "企业中心"}</h1>
                         <p className="mt-2.5 max-w-xl text-sm leading-6 text-muted-foreground">品牌资产、商品主数据与视觉生产任务，在一个工作区持续协作。</p>
                     </div>
                     <Button icon={<RefreshCw className="size-4" />} onClick={() => void invalidate()}>

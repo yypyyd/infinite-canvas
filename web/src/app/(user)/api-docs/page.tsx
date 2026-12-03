@@ -119,47 +119,50 @@ export default function ModelSquarePage() {
 
     return (
         <main className="h-full overflow-y-auto bg-background text-foreground">
-            <div className="relative mx-auto min-h-full w-full max-w-[1600px] px-4 pb-10 pt-8 sm:px-6 sm:pt-12 lg:px-8">
-                <div className="pointer-events-none absolute inset-x-0 top-0 h-[440px] overflow-hidden opacity-55 dark:opacity-35" aria-hidden="true">
-                    <div className="absolute left-[8%] top-[-210px] size-[420px] rounded-full bg-primary/15 blur-3xl" />
-                    <div className="absolute right-[12%] top-[-180px] size-[360px] rounded-full bg-primary/10 blur-3xl" />
+            <div className="relative mx-auto min-h-full w-full max-w-[1640px] px-5 pb-10 pt-6 sm:px-8">
+                <div className="pointer-events-none absolute inset-x-0 top-0 h-[360px] overflow-hidden opacity-75 dark:opacity-55" aria-hidden="true">
+                    <div className="absolute left-[10%] top-[-180px] size-[420px] rounded-full bg-primary/18 blur-3xl" />
+                    <div className="absolute right-[12%] top-[-160px] size-[340px] rounded-full bg-indigo-500/15 blur-3xl" />
                 </div>
 
-                <header className="relative mx-auto max-w-3xl text-center">
-                    <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.22em] text-primary">
-                        <span className="size-1.5 rounded-full bg-primary" />
-                        <span>MODEL DIRECTORY · 模型广场</span>
+                <header className="relative flex flex-col gap-5 border-b border-border/70 pb-6 lg:flex-row lg:items-end lg:justify-between">
+                    <div>
+                        <div className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-accent-soft px-3 py-1 font-mono text-[11px] uppercase tracking-[0.16em] text-primary">
+                            <Sparkles className="size-3" />
+                            <span>MODEL DIRECTORY · {models.length} 个开放模型</span>
+                        </div>
+                        <h1 className="mt-3 text-2xl font-bold tracking-[-0.03em] sm:text-3xl">模型广场与 API 目录</h1>
+                        <p className="mt-1.5 max-w-xl text-sm leading-6 text-muted-foreground">探索图片、视频与音频模型实时价格、运行状态与接口示例，统一通过 OpenAI 兼容端点接入。</p>
                     </div>
-                    <h1 className="mt-3 font-serif text-3xl font-medium tracking-[-0.025em] sm:text-[42px] sm:leading-[1.14]">探索开放模型目录。</h1>
-                    <p className="mt-3 text-sm text-muted-foreground sm:text-base">
-                        本站当前共开放 <span className="font-mono font-semibold text-foreground tabular-nums">{models.length}</span> 个模型
-                    </p>
-                    <p className="mx-auto mt-2 max-w-2xl text-xs leading-6 text-muted-foreground/85 sm:text-sm">发现可用的图片、视频与音频模型，比较实时价格和能力，选择适合你的模型。</p>
-                    <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
-                        <Link href="/account?tab=api" className="inline-flex h-10 items-center gap-2 rounded-full bg-foreground px-5 text-sm font-medium text-background transition hover:opacity-90">
-                            <KeyRound className="size-4" />
-                            <span>创建 API Key</span>
-                        </Link>
-                        <Link href="/api-docs/integration" className="inline-flex h-10 items-center gap-2 rounded-full border border-border-strong bg-card px-5 text-sm font-medium text-foreground transition hover:bg-muted">
-                            <BookOpen className="size-4 text-primary" />
-                            <span>对接文档</span>
-                        </Link>
-                    </div>
-                    <div className="relative mx-auto mt-7 max-w-2xl rounded-2xl border border-border bg-card p-1.5 shadow-[var(--shadow-gallery)]">
-                        <Input
-                            ref={searchRef}
-                            size="large"
-                            variant="borderless"
-                            value={keyword}
-                            prefix={<Search className="size-4 text-muted-foreground" />}
-                            suffix={!keyword ? <kbd className="hidden rounded-md border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">Ctrl K</kbd> : null}
-                            allowClear
-                            placeholder="搜索模型名称、ID 或能力..."
-                            onChange={(event) => {
-                                setKeyword(event.target.value);
-                                setPage(1);
-                            }}
-                        />
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                        <div className="w-full sm:w-72">
+                            <Input
+                                ref={searchRef}
+                                value={keyword}
+                                prefix={<Search className="size-4 text-muted-foreground" />}
+                                suffix={!keyword ? <kbd className="hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">Ctrl K</kbd> : null}
+                                allowClear
+                                placeholder="搜索模型名称、ID 或能力..."
+                                className="!rounded-full"
+                                onChange={(event) => {
+                                    setKeyword(event.target.value);
+                                    setPage(1);
+                                }}
+                            />
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                            <Link
+                                href="/api-docs/integration"
+                                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border-strong bg-card px-4 text-xs font-medium text-foreground transition hover:border-primary/45 hover:text-primary"
+                            >
+                                <BookOpen className="size-3.5 text-primary" />
+                                <span>对接文档</span>
+                            </Link>
+                            <Link href="/account?tab=api" className="studio-gradient-btn inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold">
+                                <KeyRound className="size-3.5" />
+                                <span>创建 API Key</span>
+                            </Link>
+                        </div>
                     </div>
                 </header>
 

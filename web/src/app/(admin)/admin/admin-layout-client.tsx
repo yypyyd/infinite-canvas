@@ -127,10 +127,10 @@ export function AdminLayoutClient({ children }: { children: ReactNode }) {
                     <div className="flex h-full flex-col">
                         <div className="flex shrink-0 items-center justify-between px-5" style={{ height: adminLayoutStyle.brandHeight, borderBottom: `1px solid ${antToken.colorBorderSecondary}` }}>
                             <div className="flex items-center gap-2.5">
-                                <img src="/brand-mark.png" alt="" className="size-7 rounded-full object-cover ring-1 ring-border" />
-                                <span className="font-serif text-[18px] font-semibold tracking-[-0.02em] text-foreground">幻图</span>
+                                <img src="/brand-mark.png" alt="" className="size-7 rounded-xl object-cover ring-1 ring-border" />
+                                <span className="text-[17px] font-bold tracking-[-0.02em] text-foreground">幻图</span>
                             </div>
-                            <span className="rounded-full border border-border bg-surface-2 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">ADMIN</span>
+                            <span className="rounded-full border border-primary/25 bg-accent-soft px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">ADMIN</span>
                         </div>
                         <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto">
                             <Menu
@@ -169,7 +169,7 @@ export function AdminLayoutClient({ children }: { children: ReactNode }) {
                         }}
                     >
                         <div className="flex items-baseline gap-3">
-                            <h1 className="m-0 font-serif text-[18px] font-medium leading-none tracking-[-0.015em] text-foreground">{pageTitle}</h1>
+                            <h1 className="m-0 text-[17px] font-bold leading-none tracking-[-0.02em] text-foreground">{pageTitle}</h1>
                             <span className="hidden font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground sm:inline">CONSOLE</span>
                         </div>
                         <Flex align="center" gap={4}>

@@ -15,10 +15,11 @@ type ModelPickerProps = {
     className?: string;
     fullWidth?: boolean;
     placeholder?: string;
+    side?: "top" | "bottom";
     onMissingConfig?: () => void;
 };
 
-export function ModelPicker({ config, value, onChange, capability, className, fullWidth = false, placeholder = "选择模型", onMissingConfig }: ModelPickerProps) {
+export function ModelPicker({ config, value, onChange, capability, className, fullWidth = false, placeholder = "选择模型", side = "bottom", onMissingConfig }: ModelPickerProps) {
     const pickerId = useId();
     const [open, setOpen] = useState(false);
     const managedModels = useConfigStore((state) => state.publicSettings?.modelChannel.models);
@@ -64,7 +65,7 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
                 className="z-[1200] w-80 max-w-[calc(100vw-24px)] rounded-xl border border-border bg-popover p-1 shadow-[var(--shadow-gallery)]"
                 position="popper"
                 align="start"
-                side="bottom"
+                side={side}
                 sideOffset={6}
                 onPointerDown={(event) => event.stopPropagation()}
                 onMouseDown={(event) => event.stopPropagation()}

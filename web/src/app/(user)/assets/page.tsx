@@ -1,8 +1,8 @@
 "use client";
 
-import { Copy, Download, PencilLine, Search, Trash2, Upload } from "lucide-react";
+import { Copy, Download, FileText, PencilLine, Plus, Search, Trash2, Upload, VideoIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { App, Button, Card, Drawer, Empty, Form, Image, Input, Modal, Pagination, Select, Space, Tag, Typography } from "antd";
+import { App, Button, Drawer, Empty, Form, Image, Input, Modal, Pagination, Select, Space, Tag, Tooltip, Typography } from "antd";
 
 import { useCopyText } from "@/hooks/use-copy-text";
 import { useOpenMedia } from "@/hooks/use-open-media";
@@ -48,7 +48,7 @@ export default function AssetsPage() {
     const [keyword, setKeyword] = useState("");
     const [kindFilter, setKindFilter] = useState<AssetKind | "all">("all");
     const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(10);
+    const [pageSize, setPageSize] = useState(12);
     const [editingAsset, setEditingAsset] = useState<Asset | null>(null);
     const [isAssetOpen, setIsAssetOpen] = useState(false);
     const [previewAsset, setPreviewAsset] = useState<Asset | null>(null);
@@ -192,56 +192,16 @@ export default function AssetsPage() {
 
     return (
         <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
-            <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-5 py-10 sm:px-8 lg:px-10 lg:py-14">
-                <div className="pb-10">
-                    <div className="mx-auto max-w-4xl text-center">
-                        <div className="mb-3 inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.22em] text-primary">
-                            <span className="size-1.5 rounded-full bg-primary" />
-                            <span>MY ARCHIVE · 我的素材</span>
-                        </div>
-                        <h1 className="font-serif text-3xl font-medium tracking-[-0.025em] sm:text-[42px] sm:leading-[1.14]">每份素材，随时取用。</h1>
-                        <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-muted-foreground">集中管理参考图、提示词和生成结果，在生图、视频和画布里随时调用。{fileMaxAgeDays ? `图片和视频保留 ${fileMaxAgeDays} 天，请及时下载。` : ""}</p>
-                    </div>
+            <main className="thin-scrollbar relative min-h-0 flex-1 overflow-y-auto">
+                <div className="pointer-events-none absolute inset-x-0 top-0 h-48 bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(139,92,246,0.14),transparent_72%)] dark:bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(192,132,252,0.14),transparent_72%)]" />
 
-                    <div className="mx-auto mt-9 w-full max-w-2xl rounded-2xl border border-border bg-card p-1.5 shadow-[var(--shadow-gallery)]">
-                        <Input.Search
-                            className="w-full"
-                            size="large"
-                            variant="borderless"
-                            allowClear
-                            prefix={<Search className="size-4 text-muted-foreground" />}
-                            value={keyword}
-                            placeholder="搜索标题、内容、标签或来源"
-                            onChange={(event) => {
-                                setPage(1);
-                                setKeyword(event.target.value);
-                            }}
-                            onSearch={(value) => {
-                                setPage(1);
-                                setKeyword(value);
-                            }}
-                        />
-                    </div>
-
-                    <div className="mx-auto mt-7 grid max-w-6xl gap-3 text-left">
-                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                            <div className="grid gap-2 sm:grid-cols-[56px_minmax(0,1fr)] sm:items-center">
-                                <div className="font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">类型</div>
-                                <div className="flex flex-wrap gap-2">
-                                    {kindOptions.map((option) => (
-                                        <Tag.CheckableTag
-                                            key={option.value}
-                                            checked={kindFilter === option.value}
-                                            className={cn("prompt-filter-tag", kindFilter === option.value && "is-active")}
-                                            onChange={() => {
-                                                setPage(1);
-                                                setKindFilter(option.value as AssetKind | "all");
-                                            }}
-                                        >
-                                            {option.label}
-                                        </Tag.CheckableTag>
-                                    ))}
-                                </div>
+                <header className="sticky top-0 z-20 border-b border-border/70 bg-background/85 px-5 py-4 backdrop-blur-xl sm:px-8">
+                    <div className="mx-auto flex max-w-[1680px] flex-col gap-3">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex min-w-0 items-center gap-3">
+                                <h1 className="text-xl font-bold tracking-[-0.03em] sm:text-2xl">我的素材</h1>
+                                <span className="rounded-full border border-border bg-card px-2.5 py-0.5 font-mono text-xs tabular-nums text-muted-foreground">{filteredAssets.length} 项</span>
+                                {fileMaxAgeDays ? <span className="hidden text-xs text-muted-foreground lg:inline">图片和视频保留 {fileMaxAgeDays} 天，请及时下载</span> : null}
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
                                 <Button size="small" onClick={() => void exportAllAssets()}>
@@ -250,16 +210,48 @@ export default function AssetsPage() {
                                 <Button size="small" onClick={() => assetInputRef.current?.click()}>
                                     导入素材
                                 </Button>
-                                <Button size="small" type="primary" onClick={openCreate}>
-                                    新增素材
-                                </Button>
+                                <button type="button" onClick={openCreate} className="studio-gradient-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-4">
+                                    <Plus className="size-3.5" />
+                                    <span className="text-xs font-semibold leading-none">新增素材</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                {kindOptions.map((option) => (
+                                    <Tag.CheckableTag
+                                        key={option.value}
+                                        checked={kindFilter === option.value}
+                                        className={cn("prompt-filter-tag", kindFilter === option.value && "is-active")}
+                                        onChange={() => {
+                                            setPage(1);
+                                            setKindFilter(option.value as AssetKind | "all");
+                                        }}
+                                    >
+                                        {option.label}
+                                    </Tag.CheckableTag>
+                                ))}
+                            </div>
+                            <div className="w-full sm:w-80">
+                                <Input
+                                    allowClear
+                                    prefix={<Search className="size-4 text-muted-foreground" />}
+                                    value={keyword}
+                                    placeholder="搜索标题、内容、标签或来源"
+                                    onChange={(event) => {
+                                        setPage(1);
+                                        setKeyword(event.target.value);
+                                    }}
+                                    className="!rounded-full"
+                                />
                             </div>
                         </div>
                     </div>
-                </div>
+                </header>
 
-                <div className="mx-auto flex max-w-7xl flex-col gap-5">
-                    <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                <div className="mx-auto flex max-w-[1680px] flex-col gap-6 px-5 py-6 sm:px-8">
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
                         {visibleAssets.map((asset) => (
                             <AssetCard key={asset.id} asset={asset} onOpen={() => setPreviewAsset(asset)} onEdit={() => openEdit(asset)} onCopy={copyAssetText} onDownload={downloadImage} onDelete={() => setDeletingAsset(asset)} />
                         ))}
@@ -267,19 +259,21 @@ export default function AssetsPage() {
 
                     {!visibleAssets.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有找到素材" className="py-20" /> : null}
 
-                    <div className="flex justify-center">
-                        <Pagination
-                            current={page}
-                            pageSize={pageSize}
-                            total={filteredAssets.length}
-                            showSizeChanger
-                            pageSizeOptions={[10, 20, 50, 100]}
-                            onChange={(nextPage, nextPageSize) => {
-                                setPage(nextPage);
-                                setPageSize(nextPageSize);
-                            }}
-                        />
-                    </div>
+                    {filteredAssets.length > 0 ? (
+                        <div className="flex justify-center pb-4">
+                            <Pagination
+                                current={page}
+                                pageSize={pageSize}
+                                total={filteredAssets.length}
+                                showSizeChanger
+                                pageSizeOptions={[12, 24, 48, 96]}
+                                onChange={(nextPage, nextPageSize) => {
+                                    setPage(nextPage);
+                                    setPageSize(nextPageSize);
+                                }}
+                            />
+                        </div>
+                    ) : null}
                 </div>
             </main>
 
@@ -402,70 +396,129 @@ export default function AssetsPage() {
 
 function AssetCard({ asset, onOpen, onEdit, onCopy, onDownload, onDelete }: { asset: Asset; onOpen: () => void; onEdit: () => void; onCopy: (asset: Asset) => void; onDownload: (asset: Asset) => void; onDelete: () => void }) {
     const cover = asset.coverUrl || (asset.kind === "image" ? asset.data.dataUrl : "");
-    const summary = assetSummary(asset);
-    return (
-        <Card
-            hoverable
-            className="group overflow-hidden transition duration-200 hover:-translate-y-0.5 hover:shadow-[var(--shadow-gallery)]"
-            styles={{ body: { padding: 0 } }}
-            cover={
-                <button type="button" className="block w-full overflow-hidden bg-surface-2 text-left" onClick={onOpen}>
-                    {cover ? (
-                        <img src={cover} alt={asset.title} className="aspect-[4/3] w-full object-cover transition duration-500 group-hover:scale-[1.03]" />
-                    ) : (
-                        <div className="flex aspect-[4/3] items-center justify-center bg-surface-2 p-5 text-center text-sm leading-6 text-muted-foreground">{asset.kind === "text" ? asset.data.content : "暂无封面"}</div>
-                    )}
-                </button>
-            }
-        >
-            <button type="button" className="block w-full text-left" onClick={onOpen}>
-                <div className="p-4">
-                    <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                            <h2 className="line-clamp-1 text-sm font-semibold text-foreground">{asset.title}</h2>
-                            <Typography.Text type="secondary" className="mt-1 block text-xs">
-                                {asset.source || "未标注来源"}
-                            </Typography.Text>
-                        </div>
-                        <Tag className="m-0 shrink-0 text-[11px]">{asset.kind === "image" ? "图片" : asset.kind === "video" ? "视频" : "文本"}</Tag>
-                    </div>
-                    <Typography.Paragraph type="secondary" ellipsis={{ rows: 3 }} className="!mb-0 !mt-2 !text-xs !leading-5">
-                        {summary}
-                    </Typography.Paragraph>
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                        {(asset.tags || []).slice(0, 3).map((tag) => (
-                            <Tag key={tag} className="m-0 text-[11px]">
-                                {tag}
-                            </Tag>
-                        ))}
-                        {!asset.tags?.length ? <Tag className="m-0 text-[11px]">无标签</Tag> : null}
+    const kindLabel = asset.kind === "image" ? "图片" : asset.kind === "video" ? "视频" : "文本";
+
+    if (cover) {
+        return (
+            <article
+                onClick={onOpen}
+                className="group relative aspect-[4/4.3] cursor-pointer overflow-hidden rounded-2xl border border-border/80 bg-surface-2 transition duration-300 hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-[var(--shadow-gallery)]"
+            >
+                <img src={cover} alt={asset.title} loading="lazy" decoding="async" className="size-full object-cover transition duration-500 group-hover:scale-[1.04]" />
+
+                <div className="absolute inset-x-0 top-0 flex items-center justify-between gap-2 bg-gradient-to-b from-black/55 to-transparent p-3">
+                    <span className="rounded-full bg-black/50 px-2.5 py-1 text-[10px] font-medium text-white backdrop-blur-md">{kindLabel}</span>
+                    <div className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100" onClick={(event) => event.stopPropagation()}>
+                        {asset.kind !== "video" ? (
+                            <Tooltip title="编辑">
+                                <button type="button" onClick={onEdit} className="flex size-7 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-md transition hover:bg-primary" aria-label="编辑">
+                                    <PencilLine className="size-3.5" />
+                                </button>
+                            </Tooltip>
+                        ) : null}
+                        {asset.kind === "text" ? (
+                            <Tooltip title="复制文本">
+                                <button type="button" onClick={() => void onCopy(asset)} className="flex size-7 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-md transition hover:bg-primary" aria-label="复制">
+                                    <Copy className="size-3.5" />
+                                </button>
+                            </Tooltip>
+                        ) : (
+                            <Tooltip title="下载">
+                                <button type="button" onClick={() => onDownload(asset)} className="flex size-7 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-md transition hover:bg-primary" aria-label="下载">
+                                    <Download className="size-3.5" />
+                                </button>
+                            </Tooltip>
+                        )}
+                        <Tooltip title="删除">
+                            <button type="button" onClick={onDelete} className="flex size-7 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-md transition hover:bg-destructive" aria-label="删除">
+                                <Trash2 className="size-3.5" />
+                            </button>
+                        </Tooltip>
                     </div>
                 </div>
-            </button>
-            <div className="flex items-center gap-2 px-4 pb-4">
-                <Button size="small" onClick={onOpen}>
-                    查看
-                </Button>
-                {asset.kind !== "video" ? (
-                    <Button size="small" icon={<PencilLine className="size-3.5" />} onClick={onEdit}>
-                        编辑
-                    </Button>
-                ) : null}
-                {asset.kind === "text" ? (
-                    <Button size="small" icon={<Copy className="size-3.5" />} onClick={() => void onCopy(asset)}>
-                        复制
-                    </Button>
-                ) : null}
-                {asset.kind === "image" || asset.kind === "video" ? (
-                    <Button size="small" icon={<Download className="size-3.5" />} onClick={() => onDownload(asset)}>
-                        下载
-                    </Button>
-                ) : null}
-                <Button size="small" danger icon={<Trash2 className="size-3.5" />} onClick={onDelete}>
-                    删除
-                </Button>
+
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-3.5 pb-3.5 pt-12 text-white">
+                    <h2 className="line-clamp-1 text-sm font-semibold text-white">{asset.title}</h2>
+                    <p className="mt-0.5 truncate font-mono text-[11px] text-white/70">{asset.source || assetSummary(asset)}</p>
+                </div>
+            </article>
+        );
+    }
+
+    return (
+        <article
+            onClick={onOpen}
+            className="group relative flex aspect-[4/4.3] cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-border/80 bg-gradient-to-br from-card via-card to-accent-soft/50 p-4 transition duration-300 hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-[var(--shadow-gallery)]"
+        >
+            <div className="min-h-0 flex-1 overflow-hidden">
+                <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-1 text-[11px] font-medium text-primary">
+                        {asset.kind === "video" ? <VideoIcon className="size-3" /> : <FileText className="size-3" />}
+                        <span>{kindLabel}</span>
+                    </span>
+                    <span className="truncate text-[11px] text-muted-foreground">{asset.source || "未标注来源"}</span>
+                </div>
+                <h2 className="mt-3 line-clamp-1 text-sm font-semibold text-foreground">{asset.title}</h2>
+                <p className="mt-2 line-clamp-5 text-xs leading-5 text-muted-foreground">{assetSummary(asset)}</p>
             </div>
-        </Card>
+
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/60 pt-3" onClick={(event) => event.stopPropagation()}>
+                <div className="flex min-w-0 gap-1 overflow-hidden">
+                    {(asset.tags || []).slice(0, 2).map((tag) => (
+                        <span key={tag} className="truncate rounded-full border border-border bg-background/70 px-2 py-0.5 text-[10px] text-muted-foreground">
+                            {tag}
+                        </span>
+                    ))}
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                    {asset.kind !== "video" ? (
+                        <Tooltip title="编辑">
+                            <button
+                                type="button"
+                                onClick={onEdit}
+                                className="flex size-7 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-2/80 text-muted-foreground transition hover:border-primary/45 hover:text-primary"
+                                aria-label="编辑"
+                            >
+                                <PencilLine className="size-3.5" />
+                            </button>
+                        </Tooltip>
+                    ) : null}
+                    {asset.kind === "text" ? (
+                        <Tooltip title="复制文本">
+                            <button
+                                type="button"
+                                onClick={() => void onCopy(asset)}
+                                className="flex size-7 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-2/80 text-muted-foreground transition hover:border-primary/45 hover:text-primary"
+                                aria-label="复制"
+                            >
+                                <Copy className="size-3.5" />
+                            </button>
+                        </Tooltip>
+                    ) : (
+                        <Tooltip title="下载">
+                            <button
+                                type="button"
+                                onClick={() => onDownload(asset)}
+                                className="flex size-7 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-2/80 text-muted-foreground transition hover:border-primary/45 hover:text-primary"
+                                aria-label="下载"
+                            >
+                                <Download className="size-3.5" />
+                            </button>
+                        </Tooltip>
+                    )}
+                    <Tooltip title="删除">
+                        <button
+                            type="button"
+                            onClick={onDelete}
+                            className="flex size-7 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-2/80 text-muted-foreground transition hover:border-destructive/50 hover:text-destructive"
+                            aria-label="删除"
+                        >
+                            <Trash2 className="size-3.5" />
+                        </button>
+                    </Tooltip>
+                </div>
+            </div>
+        </article>
     );
 }
 

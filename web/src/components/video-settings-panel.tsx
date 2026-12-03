@@ -31,7 +31,7 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
     return (
         <ImageSettingsTheme theme={theme}>
             <div data-canvas-no-zoom className={className} style={{ color: theme.node.text }} onMouseDown={(event) => event.stopPropagation()}>
-                {showTitle ? <div className="font-serif text-lg font-medium">视频设置</div> : null}
+                {showTitle ? <div className="text-base font-semibold tracking-[-0.01em]">视频设置</div> : null}
                 <SettingGroup title="分辨率" color={theme.node.muted}>
                     <div className="grid grid-cols-3 gap-2">
                         {resolutions.map((item) => (

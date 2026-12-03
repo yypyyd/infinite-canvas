@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { Check, Download, Images, Pencil, Trash2, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { Button, Input } from "antd";
+import { Input, Tooltip } from "antd";
 
 import { workspaceImageUrl } from "@/services/api/workspace";
 import { cn } from "@/lib/utils";
@@ -34,7 +34,7 @@ function ProjectCoverImage({ url, eager }: { url: string; eager: boolean }) {
             alt=""
             loading={eager ? "eager" : "lazy"}
             decoding="async"
-            className="size-full object-cover"
+            className="size-full object-cover transition duration-500 group-hover:scale-[1.03]"
             onError={() => {
                 const original = src.replace(/([?&])variant=[^&]*(&|$)/, "$1").replace(/[?&]$/, "");
                 if (original !== src) setSrc(original);
@@ -67,65 +67,97 @@ export function CanvasProjectCard({ project, featured = false }: { project: Canv
     return (
         <article
             className={cn(
-                "group self-start cursor-pointer overflow-hidden rounded-[18px] border border-border bg-card p-1.5 transition duration-200 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-[var(--shadow-gallery)]",
+                "group relative self-start cursor-pointer overflow-hidden rounded-2xl border bg-card transition duration-300 hover:-translate-y-0.5 hover:shadow-[var(--shadow-gallery)]",
+                selected ? "border-primary ring-2 ring-primary/30" : "border-border/80 hover:border-primary/45",
                 featured && "sm:col-span-2",
             )}
             onClick={() => !editing && open()}
         >
-            <div className={cn("relative overflow-hidden rounded-[13px] bg-surface-2", featured ? "aspect-[16/9] sm:aspect-[16/8.2]" : "aspect-[4/3]")}>
+            <div className={cn("relative overflow-hidden bg-surface-2", featured ? "aspect-[16/9] sm:aspect-[16/7.6]" : "aspect-[4/3]")}>
                 {covers.length ? (
-                    <div className={cn("grid h-full gap-px", covers.length > 1 && "grid-cols-2", covers.length > 2 && "grid-rows-2")}>
+                    <div className={cn("grid h-full gap-0.5 bg-background/40", covers.length > 1 && "grid-cols-2", covers.length > 2 && "grid-rows-2")}>
                         {covers.map((url) => (
                             <ProjectCoverImage key={url} url={url} eager={featured} />
                         ))}
                     </div>
                 ) : (
-                    <div className="flex h-full flex-col items-center justify-center gap-2 text-muted-foreground">
-                        <Images className="size-6" />
+                    <div className="flex h-full flex-col items-center justify-center gap-2 bg-[radial-gradient(circle_at_50%_40%,rgba(139,92,246,0.12),transparent_68%)] text-muted-foreground">
+                        <Images className="size-6 opacity-75" />
                         <span className="text-xs">生成图片后自动成为封面</span>
                     </div>
                 )}
+
                 <input
                     type="checkbox"
                     checked={selected}
                     onClick={(event) => event.stopPropagation()}
                     onChange={(event) => toggleSelected(project.id, event.target.checked)}
-                    className="absolute left-3 top-3 z-10 size-[22px] cursor-pointer accent-primary"
+                    className={cn("absolute left-3 top-3 z-10 size-5 cursor-pointer accent-primary transition", selected ? "opacity-100" : "opacity-0 group-hover:opacity-100")}
                     aria-label={`选择 ${project.title}`}
                 />
+
+                {!editing ? (
+                    <div className="absolute right-3 top-3 z-10 flex items-center gap-1 opacity-0 transition group-hover:opacity-100" onClick={(event) => event.stopPropagation()}>
+                        <Tooltip title="导出画布">
+                            <button
+                                type="button"
+                                onClick={() => void exportCanvasProjects([project], project.title || "幻图")}
+                                className="flex size-8 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-md transition hover:bg-primary"
+                                aria-label="导出"
+                            >
+                                <Download className="size-3.5" />
+                            </button>
+                        </Tooltip>
+                        <Tooltip title="重命名">
+                            <button
+                                type="button"
+                                onClick={() => startEditing(project.id, project.title)}
+                                className="flex size-8 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-md transition hover:bg-primary"
+                                aria-label="重命名"
+                            >
+                                <Pencil className="size-3.5" />
+                            </button>
+                        </Tooltip>
+                        <Tooltip title="删除">
+                            <button
+                                type="button"
+                                onClick={() => setDeleteIds([project.id])}
+                                className="flex size-8 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-md transition hover:bg-destructive"
+                                aria-label="删除"
+                            >
+                                <Trash2 className="size-3.5" />
+                            </button>
+                        </Tooltip>
+                    </div>
+                ) : null}
             </div>
-            <div className="flex items-end justify-between gap-3 px-[18px] py-4">
+
+            <div className="flex items-center justify-between gap-3 px-4 py-3">
                 {editing ? (
-                    <Input className="min-w-0" value={editingTitle} onClick={(event) => event.stopPropagation()} onChange={(event) => setEditingTitle(event.target.value)} onKeyDown={(event) => event.key === "Enter" && saveTitle()} autoFocus />
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5" onClick={(event) => event.stopPropagation()}>
+                        <Input size="small" className="min-w-0" value={editingTitle} onChange={(event) => setEditingTitle(event.target.value)} onKeyDown={(event) => event.key === "Enter" && saveTitle()} autoFocus />
+                        <button type="button" onClick={saveTitle} className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground" aria-label="保存名称">
+                            <Check className="size-3.5" />
+                        </button>
+                        <button type="button" onClick={stopEditing} className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border text-muted-foreground hover:text-foreground" aria-label="取消重命名">
+                            <X className="size-3.5" />
+                        </button>
+                    </div>
                 ) : (
                     <button
                         type="button"
-                        className="min-w-0 cursor-pointer text-left"
+                        className="min-w-0 flex-1 cursor-pointer text-left"
                         onClick={(event) => {
                             event.stopPropagation();
                             open();
                         }}
                     >
-                        <h2 className="truncate text-[15.5px] font-semibold tracking-[-.01em]">{project.title}</h2>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                            {project.nodes.length} 个节点 · {project.connections.length} 条连线 · 更新于 {new Date(project.updatedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}
+                        <h2 className="truncate text-sm font-semibold tracking-[-0.01em] text-foreground">{project.title}</h2>
+                        <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                            {project.nodes.length} 节点 · {project.connections.length} 连线 · {new Date(project.updatedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}
                         </p>
                     </button>
                 )}
-                <div className="flex shrink-0 items-center gap-1 opacity-0 transition focus-within:opacity-100 group-hover:opacity-100" onClick={(event) => event.stopPropagation()}>
-                    {editing ? (
-                        <>
-                            <Button type="text" size="small" shape="circle" icon={<Check className="size-4" />} onClick={saveTitle} aria-label="保存名称" />
-                            <Button type="text" size="small" shape="circle" icon={<X className="size-4" />} onClick={stopEditing} aria-label="取消重命名" />
-                        </>
-                    ) : (
-                        <>
-                            <Button type="text" size="small" shape="circle" icon={<Download className="size-4" />} onClick={() => void exportCanvasProjects([project], project.title || "幻图")} aria-label="导出" />
-                            <Button type="text" size="small" shape="circle" icon={<Pencil className="size-4" />} onClick={() => startEditing(project.id, project.title)} aria-label="重命名" />
-                            <Button type="text" size="small" shape="circle" icon={<Trash2 className="size-4" />} onClick={() => setDeleteIds([project.id])} aria-label="删除" />
-                        </>
-                    )}
-                </div>
             </div>
         </article>
     );

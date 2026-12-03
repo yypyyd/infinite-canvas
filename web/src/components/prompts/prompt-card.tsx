@@ -2,7 +2,6 @@
 
 import { Copy } from "lucide-react";
 import type { ReactNode } from "react";
-import { Button, Card, Tag } from "antd";
 
 import { formatPromptDate, type Prompt } from "@/services/api/prompts";
 
@@ -10,7 +9,7 @@ export function PromptCard({
     item,
     onOpen,
     onCopy,
-    actionLabel = "复制",
+    actionLabel = "复制提示词",
     actionIcon = <Copy className="size-3.5" />,
     actionType = "text",
     extraAction,
@@ -24,38 +23,33 @@ export function PromptCard({
     extraAction?: ReactNode;
 }) {
     return (
-        <Card
-            hoverable
-            className="group overflow-hidden transition duration-200 hover:-translate-y-0.5 hover:shadow-[var(--shadow-gallery)]"
-            styles={{ body: { padding: 0 } }}
-            cover={
-                <button type="button" className="block w-full overflow-hidden bg-surface-2 text-left" onClick={onOpen}>
-                    <img src={item.coverUrl} alt={item.title} className="aspect-[4/3] w-full object-cover transition duration-500 group-hover:scale-[1.03]" />
-                </button>
-            }
+        <article
+            onClick={onOpen}
+            className="group relative aspect-[4/4.6] cursor-pointer overflow-hidden rounded-2xl border border-border/75 bg-surface-2 transition duration-300 hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-[var(--shadow-gallery)]"
         >
-            <button type="button" className="block w-full text-left" onClick={onOpen}>
-                <div className="p-4">
-                    <div className="flex items-start justify-between gap-3">
-                        <h2 className="line-clamp-1 text-sm font-semibold text-foreground">{item.title}</h2>
-                        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{formatPromptDate(item.updatedAt)}</span>
-                    </div>
-                    <p className="mt-2 line-clamp-3 text-xs leading-5 text-muted-foreground">{item.prompt}</p>
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                        {item.tags.map((tag) => (
-                            <Tag key={tag} className="m-0 text-[11px]">
-                                {tag}
-                            </Tag>
-                        ))}
-                    </div>
-                </div>
-            </button>
-            <div className="flex items-center gap-2 border-t border-border/60 px-4 py-3">
-                <Button block={actionType === "primary"} type={actionType} size="small" icon={actionIcon} onClick={onCopy}>
-                    {actionLabel}
-                </Button>
-                {extraAction}
+            <img src={item.coverUrl} alt={item.title} loading="lazy" decoding="async" className="size-full object-cover transition duration-500 group-hover:scale-[1.04]" />
+
+            <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 bg-gradient-to-b from-black/55 to-transparent px-3 pt-3 pb-6">
+                <span className="truncate rounded-full bg-black/45 px-2.5 py-1 font-mono text-[10px] font-medium text-white/90 backdrop-blur-md">{formatPromptDate(item.updatedAt)}</span>
+                {item.tags[0] ? <span className="max-w-[110px] truncate rounded-full bg-white/15 px-2.5 py-1 text-[10px] font-medium text-white backdrop-blur-md">{item.tags[0]}</span> : null}
             </div>
-        </Card>
+
+            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/92 via-black/68 to-transparent px-3.5 pb-3.5 pt-14 text-white">
+                <h2 className="line-clamp-1 text-sm font-semibold tracking-[-0.01em] text-white">{item.title}</h2>
+                <p className="mt-1 line-clamp-2 text-xs leading-5 text-white/75">{item.prompt}</p>
+
+                <div className="mt-3 flex items-center gap-2" onClick={(event) => event.stopPropagation()}>
+                    <button
+                        type="button"
+                        onClick={onCopy}
+                        className={`inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 transition ${actionType === "primary" ? "studio-gradient-btn" : "bg-white/15 text-white backdrop-blur-md hover:bg-primary"}`}
+                    >
+                        {actionIcon}
+                        <span className="text-xs font-medium leading-none">{actionLabel}</span>
+                    </button>
+                    {extraAction}
+                </div>
+            </div>
+        </article>
     );
 }

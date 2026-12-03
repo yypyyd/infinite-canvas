@@ -1,22 +1,20 @@
 "use client";
 
-import { ArrowLeft, ArrowRight, BookOpen, CheckSquare, ClipboardPaste, Download, FolderPlus, History, ImagePlus, LoaderCircle, PenLine, Plus, SlidersHorizontal, Sparkles, Trash2, Upload } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, CheckSquare, ClipboardPaste, Download, FolderPlus, History, ImagePlus, LoaderCircle, PenLine, Plus, Sparkles, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { App, Button, Checkbox, Drawer, Image, Input, Modal, Tag, Tooltip, Typography } from "antd";
+import { App, Button, Checkbox, Drawer, Image, Modal, Tag, Tooltip, Typography } from "antd";
 
-import { ImageSettingsPanel } from "@/components/image-settings-panel";
+import { AssetPickerModal, type InsertAssetPayload } from "@/app/(user)/canvas/components/asset-picker-modal";
+import { CanvasImageSettingsPopover } from "@/app/(user)/canvas/components/canvas-image-settings-popover";
 import { flushActiveWorkspaceChanges } from "@/components/layout/workspace-provider";
 import { ModelPicker } from "@/components/model-picker";
 import { PromptSelectDialog } from "@/components/prompts/prompt-select-dialog";
-import { AssetPickerModal, type InsertAssetPayload } from "@/app/(user)/canvas/components/asset-picker-modal";
-import { CreditSymbol, requestCreditQuote, type PricingRule } from "@/constant/credits";
+import { CreditSymbol, requestCreditQuote } from "@/constant/credits";
 import { commercePresets, findCommercePreset } from "@/constant/commerce-presets";
-import { canvasThemes } from "@/lib/canvas-theme";
 import { imageReferenceLabel } from "@/lib/image-reference-prompt";
 import { useOpenMedia } from "@/hooks/use-open-media";
 import { supportsImageQuality, supportsImageReferences, clampImageConfigForModel } from "@/lib/image-model-capabilities";
 import { useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
-import { useThemeStore } from "@/stores/use-theme-store";
 import { nanoid } from "nanoid";
 import { formatBytes, formatDuration, getDataUrlByteSize, normalizeImageCount, readImageMeta } from "@/lib/image-utils";
 import { requestEdit, requestGeneration } from "@/services/api/image";
@@ -72,10 +70,6 @@ type GenerationLog = {
 
 type GenerationLogConfig = Pick<AiConfig, "model" | "imageModel" | "quality" | "size" | "count">;
 
-type UpdateAiConfig = <K extends keyof AiConfig>(key: K, value: AiConfig[K]) => void;
-
-const RESULT_ACTION_BUTTON_CLASS = "min-w-0 px-1.5 [&_.ant-btn-icon]:shrink-0 [&>span:last-child]:min-w-0 [&>span:last-child]:truncate";
-
 function resultsFromLog(log: GenerationLog): GenerationResult[] {
     const images = log.images.map((image) => ({ id: image.id, status: "success" as const, image }));
     if (log.status !== "生成中") return images;
@@ -94,7 +88,6 @@ export default function ImagePage() {
     const pricingRules = useConfigStore((state) => state.publicSettings?.modelChannel.pricingRules);
     const groupRatios = useConfigStore((state) => state.publicSettings?.modelChannel.groupRatios);
     const managedModels = useConfigStore((state) => state.publicSettings?.modelChannel.models);
-    const modelAspectRatios = useConfigStore((state) => state.publicSettings?.modelChannel.modelAspectRatios);
     const fileMaxAgeDays = useConfigStore((state) => state.publicSettings?.fileMaxAgeDays || 0);
     const userGroup = useUserStore((state) => state.user?.group || "default");
     const specPricing = usePricingStore((state) => state.specPricing);
@@ -107,7 +100,6 @@ export default function ImagePage() {
     const [logs, setLogs] = useState<GenerationLog[]>([]);
     const [running, setRunning] = useState(false);
     const [logsOpen, setLogsOpen] = useState(false);
-    const [settingsOpen, setSettingsOpen] = useState(false);
     const [promptDialogOpen, setPromptDialogOpen] = useState(false);
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
     const [startedAt, setStartedAt] = useState(0);
@@ -117,7 +109,6 @@ export default function ImagePage() {
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
     const model = effectiveConfig.imageModel || effectiveConfig.model;
-    const modelDefinition = managedModels?.find((item) => item.id === model);
     const supportsReferences = supportsImageReferences(model, managedModels);
     const supportsQuality = supportsImageQuality(model);
     const imageOperation = supportsReferences && references.length ? "edit" : "generation";
@@ -144,8 +135,11 @@ export default function ImagePage() {
     }, [running, startedAt]);
 
     useEffect(() => {
-        const preset = findCommercePreset(new URLSearchParams(window.location.search).get("preset"));
+        const params = new URLSearchParams(window.location.search);
+        const preset = findCommercePreset(params.get("preset"));
+        const promptParam = params.get("prompt");
         if (preset) setPrompt(preset.prompt);
+        else if (promptParam) setPrompt(promptParam);
     }, []);
 
     useEffect(() => {
@@ -176,8 +170,16 @@ export default function ImagePage() {
         setResults(resultsFromLog(nextLog));
     }, [logs, previewLog?.id]);
 
-    const addReferences = async (files?: FileList | null) => {
+    const handleImageModelChange = (value: string) => {
+        const next = clampImageConfigForModel({ size: effectiveConfig.size, quality: effectiveConfig.quality }, value, managedModels?.find((item) => item.id === value)?.resolutionTiers);
+        updateConfig("imageModel", value);
+        if (next.size !== effectiveConfig.size) updateConfig("size", next.size);
+        if (next.quality !== effectiveConfig.quality) updateConfig("quality", next.quality);
+    };
+
+    const addReferences = async (files?: FileList | File[] | null) => {
         const imageFiles = Array.from(files || []).filter((file) => file.type.startsWith("image/"));
+        if (!imageFiles.length) return;
         const nextReferences = await Promise.all(
             imageFiles.map(async (file) => {
                 const image = await uploadImage(file);
@@ -438,196 +440,300 @@ export default function ImagePage() {
         void runGenerationSlot(index, snapshot).catch(() => {});
     };
 
+    const resultGridClass =
+        results.length === 1 ? "mx-auto grid max-w-xl grid-cols-1 gap-5" : results.length === 2 ? "mx-auto grid max-w-4xl grid-cols-1 gap-5 sm:grid-cols-2" : "mx-auto grid max-w-[1440px] grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4";
+
     return (
-        <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
-            <main className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto bg-background lg:grid-cols-[296px_minmax(0,1fr)] lg:overflow-hidden xl:grid-cols-[312px_minmax(0,1fr)]">
-                <aside className="thin-scrollbar hidden min-h-0 overflow-y-auto border-r border-border bg-sidebar p-5 lg:block">
-                    <LogPanel
-                        logs={logs}
-                        selectedLogIds={selectedLogIds}
-                        activeLogId={previewLog?.id}
-                        onSelectedLogIdsChange={setSelectedLogIds}
-                        onCreateSession={createSession}
-                        onDeleteSelected={() => setDeleteConfirmOpen(true)}
-                        onPreviewLog={(log) => void previewGenerationLog(log)}
-                    />
-                </aside>
+        <div className="flex h-full min-h-0 overflow-hidden bg-background text-foreground">
+            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                <div className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(139,92,246,0.16),transparent_72%)] dark:bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(192,132,252,0.16),transparent_72%)]" />
 
-                <section className="grid lg:min-h-0 lg:overflow-hidden xl:grid-cols-[430px_minmax(0,1fr)]">
-                    <div className="thin-scrollbar flex flex-col bg-card p-5 lg:min-h-0 lg:overflow-y-auto lg:p-6 xl:border-r xl:border-border">
-                        <div>
-                            <div className="flex items-start justify-between gap-3">
-                                <div className="min-w-0">
-                                    <div className="mb-2 font-mono text-[11px] uppercase tracking-[0.2em] text-primary">IMAGE STUDIO · AI 生图</div>
-                                    <h1 className="font-serif text-[28px] font-medium leading-[1.2] tracking-[-0.025em]">一句话，生成好图。</h1>
-                                    <p className="mt-2 text-sm leading-6 text-muted-foreground">输入描述直接出图，也可上传参考图改图、换风格。{fileMaxAgeDays ? `生成的图片保留 ${fileMaxAgeDays} 天，请及时下载。` : ""}</p>
-                                </div>
-                                <div className="flex shrink-0 gap-2 lg:hidden">
-                                    <Button icon={<History className="size-4" />} onClick={() => setLogsOpen(true)}>
-                                        记录
-                                    </Button>
-                                    <Button icon={<SlidersHorizontal className="size-4" />} onClick={() => setSettingsOpen(true)}>
-                                        参数
-                                    </Button>
-                                </div>
-                            </div>
+                <header className="relative z-10 flex shrink-0 items-center justify-between gap-3 border-b border-border/70 bg-background/80 px-4 py-2.5 backdrop-blur-md lg:px-6">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                        <h1 className="shrink-0 text-base font-bold tracking-[-0.02em]">AI 生图</h1>
+                        {previewLog ? (
+                            <span className="hidden truncate rounded-full border border-primary/25 bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-primary sm:inline-flex">历史 · {previewLog.title}</span>
+                        ) : fileMaxAgeDays ? (
+                            <span className="hidden truncate text-xs text-muted-foreground sm:inline">生成图片保留 {fileMaxAgeDays} 天，请及时下载</span>
+                        ) : null}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                        {running ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-accent-soft px-2.5 py-1 font-mono text-xs text-primary">
+                                <LoaderCircle className="size-3.5 animate-spin" />
+                                <span>{formatDuration(elapsedMs)}</span>
+                            </span>
+                        ) : null}
+                        <Button size="small" icon={<Plus className="size-3.5" />} onClick={createSession}>
+                            新会话
+                        </Button>
+                        <Button size="small" icon={<History className="size-3.5" />} onClick={() => setLogsOpen(true)}>
+                            记录 ({logs.length})
+                        </Button>
+                    </div>
+                </header>
+
+                <main className={`thin-scrollbar relative min-h-0 flex-1 overflow-y-auto px-4 pt-5 lg:px-7 ${references.length ? "pb-72" : "pb-56"}`}>
+                    {results.length ? (
+                        <div className={resultGridClass}>
+                            {results.map((result, index) =>
+                                result.status === "success" && result.image ? (
+                                    <ResultImageCard key={result.id} image={result.image} index={index} canEdit={supportsReferences} onEdit={addResultToReferences} onDownload={downloadImage} onSaveAsset={saveResultToAssets} />
+                                ) : result.status === "failed" ? (
+                                    <FailedImageCard key={result.id} error={result.error || "生成失败"} onRetry={() => retryResult(index)} />
+                                ) : (
+                                    <PendingImageCard key={result.id} />
+                                ),
+                            )}
                         </div>
+                    ) : (
+                        <div className="mx-auto flex min-h-[calc(100%-1rem)] max-w-3xl flex-col items-center justify-center py-6 text-center">
+                            <span className="mb-5 flex size-14 items-center justify-center rounded-2xl border border-primary/25 bg-gradient-to-br from-primary/20 via-indigo-500/15 to-transparent text-primary shadow-[0_0_40px_rgba(139,92,246,0.2)]">
+                                <ImagePlus className="size-6" />
+                            </span>
+                            <h2 className="text-2xl font-bold tracking-[-0.03em] sm:text-3xl">一句话，生成惊艳好图</h2>
+                            <p className="mt-2.5 max-w-md text-sm leading-6 text-muted-foreground">在下方悬浮创作舱输入描述或拖入参考图，也可点选下方常用场景立即开始。</p>
 
-                        <div className="mt-6 flex flex-col gap-5">
-                            <div>
-                                <div className="mb-2.5 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">常用模板</div>
-                                <div className="flex flex-wrap gap-2">
-                                    {commercePresets.map((preset) => {
-                                        const Icon = preset.icon;
-                                        return (
-                                            <button
-                                                key={preset.id}
-                                                type="button"
-                                                className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-border bg-background px-3.5 text-muted-foreground transition hover:border-primary/45 hover:bg-accent-soft hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                                                onClick={() => setPrompt(preset.prompt)}
-                                                title={preset.description}
-                                            >
-                                                <Icon className="size-3.5" />
-                                                <span className="text-xs font-medium">{preset.title}</span>
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                            </div>
-                            <div>
-                                <div className="mb-2 flex items-center justify-between gap-3">
-                                    <span className="text-sm font-semibold">提示词</span>
-                                    <div className="flex gap-2">
-                                        <Button size="small" icon={<BookOpen className="size-3.5" />} onClick={() => setPromptDialogOpen(true)}>
-                                            灵感模板
-                                        </Button>
-                                        <Button size="small" icon={<FolderPlus className="size-3.5" />} onClick={() => setAssetPickerOpen(true)}>
-                                            我的素材
-                                        </Button>
-                                    </div>
-                                </div>
-                                <Input.TextArea value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={7} placeholder="描述你想要的画面，比如主体、场景、风格、光线和构图" />
+                            <div className="mt-7 flex flex-wrap justify-center gap-2.5">
+                                {commercePresets.map((preset) => {
+                                    const Icon = preset.icon;
+                                    return (
+                                        <button
+                                            key={preset.id}
+                                            type="button"
+                                            className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-border bg-card/85 px-4 py-2 text-muted-foreground transition hover:-translate-y-0.5 hover:border-primary/45 hover:bg-accent-soft hover:text-primary"
+                                            onClick={() => setPrompt(preset.prompt)}
+                                            title={preset.description}
+                                        >
+                                            <Icon className="size-3.5 shrink-0" />
+                                            <span className="text-xs font-medium leading-none">{preset.title}</span>
+                                        </button>
+                                    );
+                                })}
                             </div>
 
-                            {supportsReferences ? (
-                                <div className="min-w-0">
-                                    <div className="mb-2 flex items-center justify-between gap-3">
-                                        <span className="text-sm font-semibold">参考图</span>
-                                        <div className="flex gap-2">
-                                            <Button size="small" icon={<ClipboardPaste className="size-3.5" />} onClick={() => void addReferencesFromClipboard()}>
-                                                剪切板
-                                            </Button>
-                                            <Button size="small" icon={<Upload className="size-3.5" />} onClick={() => fileInputRef.current?.click()}>
-                                                上传
-                                            </Button>
-                                        </div>
-                                    </div>
-                                    <div
-                                        className="hover-scrollbar hover-scrollbar-hint flex min-h-24 w-full min-w-0 max-w-full gap-2 overflow-x-scroll overflow-y-hidden rounded-xl border border-dashed border-border-strong bg-background/60 p-2 pb-3 overscroll-x-contain"
-                                        onWheel={(event) => {
-                                            if (event.currentTarget.scrollWidth <= event.currentTarget.clientWidth) return;
-                                            event.preventDefault();
-                                            event.currentTarget.scrollLeft += event.deltaY;
-                                        }}
-                                    >
-                                        {references.map((item, index) => (
-                                            <div key={item.id} className="group relative size-20 shrink-0 overflow-hidden rounded-lg border border-border">
-                                                <img src={resolveImageVariantUrl(item.storageKey, item.dataUrl, "thumb")} alt={item.name} loading="lazy" decoding="async" className="size-full object-cover" />
-                                                <span className="absolute left-1 top-1 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[10px] font-medium text-white">{imageReferenceLabel(index)}</span>
-                                                <ReferenceOrderButtons index={index} total={references.length} onMove={(offset) => setReferences((value) => moveListItem(value, index, offset))} />
-                                                <button
-                                                    type="button"
-                                                    className="absolute right-1 top-1 hidden size-6 items-center justify-center rounded bg-black/65 text-white group-hover:flex"
-                                                    onClick={() => setReferences((value) => value.filter((ref) => ref.id !== item.id))}
-                                                    aria-label="移除参考图"
-                                                >
-                                                    <Trash2 className="size-3.5" />
-                                                </button>
-                                            </div>
-                                        ))}
-                                        {!references.length ? <div className="flex min-w-full items-center justify-center text-sm text-muted-foreground">暂无参考图</div> : null}
-                                    </div>
-                                </div>
-                            ) : null}
-
-                            <div className="flex items-center justify-between rounded-xl border border-border bg-background px-3 py-2 text-sm sm:hidden">
-                                <span className="truncate font-mono text-xs text-muted-foreground">
-                                    {model} · {effectiveConfig.size}
-                                    {supportsQuality ? ` · ${effectiveConfig.quality}` : ""}
-                                </span>
-                                <Button size="small" type="text" icon={<SlidersHorizontal className="size-4" />} onClick={() => setSettingsOpen(true)}>
-                                    调整
+                            <div className="mt-5 flex flex-wrap justify-center gap-2">
+                                <Button size="small" type="text" icon={<BookOpen className="size-3.5" />} onClick={() => setPromptDialogOpen(true)}>
+                                    从灵感模板挑选
+                                </Button>
+                                <Button size="small" type="text" icon={<FolderPlus className="size-3.5" />} onClick={() => setAssetPickerOpen(true)}>
+                                    导入我的素材
                                 </Button>
                             </div>
+                        </div>
+                    )}
+                </main>
 
-                            <div className="hidden gap-4 sm:grid sm:grid-cols-2">
-                                <GenerationSettings
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center bg-gradient-to-t from-background via-background/85 to-transparent px-3 pb-3.5 pt-10 sm:px-6 sm:pb-4">
+                    <div className="studio-glass pointer-events-auto w-full max-w-[840px] rounded-[26px] p-3 transition focus-within:border-primary/45">
+                        {supportsReferences && references.length > 0 ? (
+                            <div
+                                className="thin-scrollbar mb-2.5 flex items-center gap-2 overflow-x-auto pb-1"
+                                onWheel={(event) => {
+                                    if (event.currentTarget.scrollWidth <= event.currentTarget.clientWidth) return;
+                                    event.preventDefault();
+                                    event.currentTarget.scrollLeft += event.deltaY;
+                                }}
+                            >
+                                {references.map((item, index) => (
+                                    <div key={item.id} className="group relative size-14 shrink-0 overflow-hidden rounded-xl border border-border bg-surface-2">
+                                        <img src={resolveImageVariantUrl(item.storageKey, item.dataUrl, "thumb")} alt={item.name} loading="lazy" decoding="async" className="size-full object-cover" />
+                                        <span className="absolute left-1 top-1 rounded bg-black/70 px-1 py-0.5 font-mono text-[9px] font-medium leading-none text-white">{imageReferenceLabel(index)}</span>
+                                        <ReferenceOrderButtons index={index} total={references.length} onMove={(offset) => setReferences((value) => moveListItem(value, index, offset))} />
+                                        <button
+                                            type="button"
+                                            className="absolute right-1 top-1 hidden size-5 cursor-pointer items-center justify-center rounded-md bg-black/70 text-white group-hover:flex"
+                                            onClick={() => setReferences((value) => value.filter((ref) => ref.id !== item.id))}
+                                            aria-label="移除参考图"
+                                        >
+                                            <Trash2 className="size-3" />
+                                        </button>
+                                    </div>
+                                ))}
+                                <button
+                                    type="button"
+                                    className="flex size-14 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border-strong bg-surface-2/60 text-muted-foreground transition hover:border-primary/50 hover:text-primary"
+                                    onClick={() => fileInputRef.current?.click()}
+                                    aria-label="添加参考图"
+                                >
+                                    <Plus className="size-4" />
+                                </button>
+                            </div>
+                        ) : null}
+
+                        <textarea
+                            value={prompt}
+                            onChange={(event) => setPrompt(event.target.value)}
+                            onKeyDown={(event) => {
+                                if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && canGenerate && !running) {
+                                    event.preventDefault();
+                                    void generate();
+                                }
+                            }}
+                            onPaste={(event) => {
+                                if (!supportsReferences) return;
+                                const pastedImages = Array.from(event.clipboardData?.files || []).filter((file) => file.type.startsWith("image/"));
+                                if (pastedImages.length) void addReferences(pastedImages);
+                            }}
+                            rows={2}
+                            placeholder="描述你想要的画面：主体、光影、材质与构图（Ctrl + Enter 快速生成，支持直接粘贴图片）"
+                            className="thin-scrollbar max-h-36 w-full resize-none bg-transparent px-1.5 py-1 text-sm leading-6 text-foreground placeholder:text-muted-foreground outline-none"
+                        />
+
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+                            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                {supportsReferences ? (
+                                    <>
+                                        <Tooltip title="上传参考图">
+                                            <button
+                                                type="button"
+                                                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface-2/80 px-2.5 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
+                                                onClick={() => fileInputRef.current?.click()}
+                                            >
+                                                <Upload className="size-3.5" />
+                                                <span className="text-xs font-medium leading-none">{references.length ? `参考图 ${references.length}` : "参考图"}</span>
+                                            </button>
+                                        </Tooltip>
+                                        <Tooltip title="从剪贴板读取参考图">
+                                            <button
+                                                type="button"
+                                                className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-2/80 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
+                                                onClick={() => void addReferencesFromClipboard()}
+                                                aria-label="从剪贴板读取参考图"
+                                            >
+                                                <ClipboardPaste className="size-3.5" />
+                                            </button>
+                                        </Tooltip>
+                                    </>
+                                ) : null}
+                                <Tooltip title="灵感模板">
+                                    <button
+                                        type="button"
+                                        className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-2/80 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
+                                        onClick={() => setPromptDialogOpen(true)}
+                                        aria-label="灵感模板"
+                                    >
+                                        <BookOpen className="size-3.5" />
+                                    </button>
+                                </Tooltip>
+                                <Tooltip title="我的素材">
+                                    <button
+                                        type="button"
+                                        className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-2/80 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
+                                        onClick={() => setAssetPickerOpen(true)}
+                                        aria-label="我的素材"
+                                    >
+                                        <FolderPlus className="size-3.5" />
+                                    </button>
+                                </Tooltip>
+
+                                <span className="mx-0.5 hidden h-4 w-px bg-border sm:inline-block" />
+
+                                <ModelPicker
+                                    config={effectiveConfig}
+                                    value={model}
+                                    onChange={handleImageModelChange}
+                                    capability="image"
+                                    side="top"
+                                    className="!h-8 max-w-[175px] !border-border !bg-surface-2/80 !px-2.5 !text-xs"
+                                    onMissingConfig={() => openConfigDialog(false)}
+                                />
+                                <CanvasImageSettingsPopover
                                     config={effectiveConfig}
                                     model={model}
                                     operation={imageOperation}
-                                    pricingRules={pricingRules}
-                                    supportedRatios={modelAspectRatios?.[model]}
-                                    supportedResolutionTiers={modelDefinition?.resolutionTiers}
-                                    showQuality={supportsQuality}
-                                    updateConfig={updateConfig}
-                                    openConfigDialog={openConfigDialog}
+                                    maxCount={10}
+                                    placement="topLeft"
+                                    onConfigChange={(key, value) => updateConfig(key, value)}
+                                    buttonClassName="!h-8 !max-w-[180px] !justify-start !rounded-full !border !border-border !px-2.5 !text-xs"
                                 />
                             </div>
-                        </div>
 
-                        <div className="mt-auto pt-6">
-                            <Button type="primary" size="large" block icon={<Sparkles className="size-4" />} loading={running} disabled={!canGenerate || running} onClick={() => void generate()}>
-                                <span className="inline-flex items-center justify-center gap-2">
-                                    <span>开始生成</span>
-                                    {creditQuote.matched ? (
-                                        <span className="inline-flex items-center gap-1 font-mono text-sm font-medium tabular-nums opacity-90">
-                                            <span>消耗</span>
-                                            <CreditSymbol />
-                                            {creditQuote.credits.toLocaleString()}
-                                        </span>
-                                    ) : null}
-                                </span>
-                            </Button>
+                            <button
+                                type="button"
+                                disabled={!canGenerate || running}
+                                onClick={() => void generate()}
+                                className="studio-gradient-btn inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full px-5 transition disabled:cursor-not-allowed disabled:opacity-45"
+                            >
+                                {running ? <LoaderCircle className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+                                <span className="text-sm font-semibold leading-none">{running ? "生成中" : "开始生成"}</span>
+                                {creditQuote.matched ? (
+                                    <span className="inline-flex items-center gap-0.5 rounded-full bg-white/18 px-2 py-0.5 font-mono text-[11px] font-medium leading-none tabular-nums">
+                                        <CreditSymbol />
+                                        {creditQuote.credits.toLocaleString()}
+                                    </span>
+                                ) : null}
+                            </button>
                         </div>
                     </div>
+                </div>
+            </div>
 
-                    <div className="thin-scrollbar border-t border-border bg-background p-5 lg:min-h-0 lg:overflow-y-auto lg:p-7 xl:border-t-0">
-                        <div className="mb-6 flex items-end justify-between gap-3 border-b border-border pb-4">
-                            <div>
-                                <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-primary">LIVE GALLERY · 实时结果</div>
-                                <h2 className="mt-1 font-serif text-2xl font-medium tracking-[-0.02em]">作品画廊</h2>
-                            </div>
-                            {running ? <Tag className="m-0 font-mono px-2.5 py-1">等待 {formatDuration(elapsedMs)}</Tag> : null}
-                        </div>
-                        {results.length ? (
-                            <div className="grid gap-5 sm:grid-cols-2 2xl:grid-cols-3">
-                                {results.map((result, index) =>
-                                    result.status === "success" && result.image ? (
-                                        <ResultImageCard key={result.id} image={result.image} index={index} canEdit={supportsReferences} onEdit={addResultToReferences} onDownload={downloadImage} onSaveAsset={saveResultToAssets} />
-                                    ) : result.status === "failed" ? (
-                                        <FailedImageCard key={result.id} error={result.error || "生成失败"} onRetry={() => retryResult(index)} />
+            <aside className="hidden w-[76px] shrink-0 flex-col items-center border-l border-border/80 bg-sidebar/80 py-3 lg:flex">
+                <div className="flex flex-col items-center gap-2">
+                    <Tooltip title="新建会话" placement="left">
+                        <button
+                            type="button"
+                            onClick={createSession}
+                            className="flex size-10 cursor-pointer items-center justify-center rounded-xl border border-border bg-card text-foreground transition hover:border-primary/50 hover:text-primary"
+                            aria-label="新建会话"
+                        >
+                            <Plus className="size-4" />
+                        </button>
+                    </Tooltip>
+                    <Tooltip title={`管理全部记录 (${logs.length})`} placement="left">
+                        <button
+                            type="button"
+                            onClick={() => setLogsOpen(true)}
+                            className="flex size-10 cursor-pointer flex-col items-center justify-center rounded-xl text-muted-foreground transition hover:bg-accent-soft hover:text-primary"
+                            aria-label="全部记录"
+                        >
+                            <History className="size-4" />
+                            <span className="mt-0.5 font-mono text-[10px] leading-none tabular-nums">{logs.length}</span>
+                        </button>
+                    </Tooltip>
+                </div>
+
+                <div className="my-2.5 h-px w-8 bg-border" />
+
+                <div className="thin-scrollbar flex min-h-0 w-full flex-1 flex-col items-center gap-2 overflow-y-auto px-2 pb-4">
+                    {logs.map((log) => {
+                        const active = previewLog?.id === log.id;
+                        const cover = log.thumbnails[0];
+                        return (
+                            <Tooltip
+                                key={log.id}
+                                placement="left"
+                                title={
+                                    <div className="max-w-[220px]">
+                                        <div className="font-medium">{log.title}</div>
+                                        <div className="mt-0.5 text-[11px] opacity-80">
+                                            {log.status} · {log.imageCount} 张 · {log.time}
+                                        </div>
+                                    </div>
+                                }
+                            >
+                                <button
+                                    type="button"
+                                    onClick={() => void previewGenerationLog(log)}
+                                    className={`relative size-[52px] shrink-0 cursor-pointer overflow-hidden rounded-xl border bg-card transition ${
+                                        active ? "border-primary ring-2 ring-primary/40 shadow-[0_0_16px_rgba(139,92,246,0.35)]" : "border-border/80 opacity-85 hover:border-primary/45 hover:opacity-100"
+                                    }`}
+                                >
+                                    {cover ? (
+                                        <img src={cover} alt={log.title} loading="lazy" decoding="async" className="size-full object-cover" />
                                     ) : (
-                                        <PendingImageCard key={result.id} />
-                                    ),
-                                )}
-                            </div>
-                        ) : (
-                            <div className="flex min-h-[340px] flex-col items-center justify-center px-6 text-center lg:min-h-[560px]">
-                                <span className="mb-5 flex size-13 items-center justify-center rounded-2xl border border-border bg-card text-primary">
-                                    <ImagePlus className="size-5" />
-                                </span>
-                                <div className="font-serif text-xl font-medium">结果画廊已就绪</div>
-                                <p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">描述想要的画面或添加参考图，生成作品会在这里逐一展开。</p>
-                                <div className="mt-6 flex flex-wrap justify-center gap-2 font-mono text-xs text-muted-foreground">
-                                    <span className="rounded-full border border-border bg-card px-3.5 py-1.5">01 添加参考图</span>
-                                    <span className="rounded-full border border-border bg-card px-3.5 py-1.5">02 描述画面</span>
-                                    <span className="rounded-full border border-border bg-card px-3.5 py-1.5">03 开始生成</span>
-                                </div>
-                            </div>
-                        )}
-                    </div>
-                </section>
-            </main>
+                                        <span className="flex size-full items-center justify-center text-muted-foreground">{log.status === "生成中" ? <LoaderCircle className="size-4 animate-spin text-primary" /> : <ImagePlus className="size-4" />}</span>
+                                    )}
+                                    {log.imageCount > 1 ? <span className="absolute bottom-0.5 right-0.5 rounded bg-black/70 px-1 py-0.5 font-mono text-[9px] leading-none text-white">×{log.imageCount}</span> : null}
+                                </button>
+                            </Tooltip>
+                        );
+                    })}
+                    {!logs.length ? <span className="px-1 pt-4 text-center text-[10px] leading-4 text-muted-foreground">暂无记录</span> : null}
+                </div>
+            </aside>
+
             <input
                 ref={fileInputRef}
                 type="file"
@@ -639,7 +745,7 @@ export default function ImagePage() {
                     event.target.value = "";
                 }}
             />
-            <Drawer title="生成记录" placement="bottom" size="large" open={logsOpen} onClose={() => setLogsOpen(false)}>
+            <Drawer title="生成记录" placement="right" size="default" open={logsOpen} onClose={() => setLogsOpen(false)}>
                 <LogPanel
                     logs={logs}
                     selectedLogIds={selectedLogIds}
@@ -650,89 +756,12 @@ export default function ImagePage() {
                     onPreviewLog={(log) => void previewGenerationLog(log)}
                 />
             </Drawer>
-            <Drawer title="参数" placement="bottom" size="82vh" open={settingsOpen} onClose={() => setSettingsOpen(false)}>
-                <div className="grid grid-cols-2 gap-3 pb-4">
-                    <GenerationSettings
-                        config={effectiveConfig}
-                        model={model}
-                        operation={imageOperation}
-                        pricingRules={pricingRules}
-                        supportedRatios={modelAspectRatios?.[model]}
-                        supportedResolutionTiers={modelDefinition?.resolutionTiers}
-                        showQuality={supportsQuality}
-                        updateConfig={updateConfig}
-                        openConfigDialog={openConfigDialog}
-                    />
-                </div>
-            </Drawer>
             <PromptSelectDialog open={promptDialogOpen} onOpenChange={setPromptDialogOpen} onSelect={setPrompt} />
             <AssetPickerModal open={assetPickerOpen} defaultTab="my-assets" onInsert={(payload) => void insertPickedAsset(payload)} onClose={() => setAssetPickerOpen(false)} />
             <Modal title="删除生成记录" open={deleteConfirmOpen} onCancel={() => setDeleteConfirmOpen(false)} onOk={deleteSelectedLogs} okText="删除" okButtonProps={{ danger: true }} cancelText="取消">
                 确定删除选中的 {selectedLogIds.length} 条生成记录吗？
             </Modal>
         </div>
-    );
-}
-
-function GenerationSettings({
-    config,
-    model,
-    operation,
-    pricingRules,
-    supportedRatios,
-    supportedResolutionTiers,
-    showQuality,
-    updateConfig,
-    openConfigDialog,
-}: {
-    config: AiConfig;
-    model: string;
-    operation: "generation" | "edit";
-    pricingRules?: PricingRule[];
-    supportedRatios?: string[];
-    supportedResolutionTiers?: string[];
-    showQuality: boolean;
-    updateConfig: UpdateAiConfig;
-    openConfigDialog: (shouldPromptContinue?: boolean) => void;
-}) {
-    const theme = canvasThemes[useThemeStore((state) => state.theme)];
-    const managedModels = useConfigStore((state) => state.publicSettings?.modelChannel.models);
-
-    return (
-        <>
-            <label className="col-span-2 block min-w-0 sm:col-span-1">
-                <span className="mb-1.5 block text-sm font-semibold sm:mb-2 sm:text-base">模型</span>
-                <ModelPicker
-                    config={config}
-                    value={model}
-                    onChange={(value) => {
-                        const next = clampImageConfigForModel({ size: config.size, quality: config.quality }, value, managedModels?.find((item) => item.id === value)?.resolutionTiers);
-                        updateConfig("imageModel", value);
-                        if (next.size !== config.size) updateConfig("size", next.size);
-                        if (next.quality !== config.quality) updateConfig("quality", next.quality);
-                    }}
-                    capability="image"
-                    fullWidth
-                    onMissingConfig={() => openConfigDialog(false)}
-                />
-            </label>
-            <div className="col-span-2">
-                <ImageSettingsPanel
-                    config={config}
-                    onConfigChange={(key, value) => updateConfig(key, value)}
-                    theme={theme}
-                    showTitle={false}
-                    className="space-y-4"
-                    maxCount={10}
-                    pricingRules={pricingRules}
-                    model={model}
-                    operation={operation}
-                    supportedRatios={supportedRatios}
-                    supportedResolutionTiers={supportedResolutionTiers}
-                    showQuality={showQuality}
-                />
-            </div>
-        </>
     );
 }
 
@@ -759,14 +788,14 @@ function ResultImageCard({
     }, [previewSrc]);
 
     return (
-        <div className="overflow-hidden rounded-[16px] border border-border bg-card p-1.5 transition hover:border-border-strong hover:shadow-[var(--shadow-gallery)]">
-            <div className="relative aspect-square overflow-hidden rounded-[11px] bg-surface-2">
+        <div className="group overflow-hidden rounded-2xl border border-border/80 bg-card transition duration-300 hover:border-primary/40 hover:shadow-[var(--shadow-gallery)]">
+            <div className="relative aspect-square overflow-hidden bg-surface-2">
                 {!imageReady ? (
                     <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-surface-2 text-sm text-muted-foreground">
                         <div
-                            className="pointer-events-none absolute inset-0 opacity-55"
+                            className="pointer-events-none absolute inset-0 opacity-65"
                             style={{
-                                backgroundImage: "radial-gradient(circle, rgba(120, 112, 102, 0.3) 1.3px, transparent 1.5px)",
+                                backgroundImage: "radial-gradient(circle, rgba(139, 92, 246, 0.3) 1.3px, transparent 1.5px)",
                                 backgroundSize: "16px 16px",
                             }}
                         />
@@ -786,31 +815,46 @@ function ResultImageCard({
                 />
             </div>
             {imageReady ? (
-                <div className="flex flex-col gap-2 px-2 pb-1.5 pt-2.5">
-                    <div className="flex min-w-0 gap-x-2.5 gap-y-1 font-mono text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+                    <div className="flex min-w-0 gap-x-2 font-mono text-[11px] text-muted-foreground">
                         <span>
                             {image.width}×{image.height}
                         </span>
                         <span>{formatBytes(image.bytes)}</span>
                         <span>{formatDuration(image.durationMs)}</span>
                     </div>
-                    <div className={`grid min-w-0 gap-1.5 ${canEdit ? "grid-cols-3" : "grid-cols-2"}`}>
+                    <div className="flex shrink-0 items-center gap-1">
                         <Tooltip title="添加到素材">
-                            <Button className={RESULT_ACTION_BUTTON_CLASS} size="small" icon={<FolderPlus className="size-3.5" />} onClick={() => void onSaveAsset(image, index)}>
-                                添加到素材
-                            </Button>
+                            <button
+                                type="button"
+                                onClick={() => void onSaveAsset(image, index)}
+                                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-border bg-surface-2/80 px-2.5 text-muted-foreground transition hover:border-primary/45 hover:text-primary"
+                            >
+                                <FolderPlus className="size-3.5" />
+                                <span className="text-[11px] font-medium leading-none">素材</span>
+                            </button>
                         </Tooltip>
                         {canEdit ? (
                             <Tooltip title="加入参考图">
-                                <Button className={RESULT_ACTION_BUTTON_CLASS} size="small" icon={<PenLine className="size-3.5" />} onClick={() => void onEdit(image, index)}>
-                                    加入参考图
-                                </Button>
+                                <button
+                                    type="button"
+                                    onClick={() => void onEdit(image, index)}
+                                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-border bg-surface-2/80 px-2.5 text-muted-foreground transition hover:border-primary/45 hover:text-primary"
+                                >
+                                    <PenLine className="size-3.5" />
+                                    <span className="text-[11px] font-medium leading-none">参考</span>
+                                </button>
                             </Tooltip>
                         ) : null}
-                        <Tooltip title="下载">
-                            <Button className={RESULT_ACTION_BUTTON_CLASS} size="small" icon={<Download className="size-3.5" />} onClick={() => onDownload(image, index)}>
-                                下载
-                            </Button>
+                        <Tooltip title="下载原图">
+                            <button
+                                type="button"
+                                onClick={() => onDownload(image, index)}
+                                className="flex size-7 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-2/80 text-muted-foreground transition hover:border-primary/45 hover:text-primary"
+                                aria-label="下载"
+                            >
+                                <Download className="size-3.5" />
+                            </button>
                         </Tooltip>
                     </div>
                 </div>
@@ -821,17 +865,18 @@ function ResultImageCard({
 
 function PendingImageCard() {
     return (
-        <div className="relative aspect-square overflow-hidden rounded-[16px] border border-dashed border-border-strong bg-card/70">
+        <div className="relative aspect-square overflow-hidden rounded-2xl border border-primary/25 bg-card/80">
             <div
-                className="absolute inset-0 opacity-55"
+                className="absolute inset-0 opacity-65"
                 style={{
-                    backgroundImage: "radial-gradient(circle, rgba(120, 112, 102, 0.28) 1.3px, transparent 1.5px)",
+                    backgroundImage: "radial-gradient(circle, rgba(139, 92, 246, 0.3) 1.3px, transparent 1.5px)",
                     backgroundSize: "16px 16px",
                 }}
             />
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
+            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_45%,rgba(139,92,246,0.16),transparent_65%)]" />
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 text-sm text-muted-foreground">
                 <LoaderCircle className="size-6 animate-spin text-primary" />
-                <span>生成中</span>
+                <span className="font-medium">正在绘制画面...</span>
             </div>
         </div>
     );
@@ -839,9 +884,9 @@ function PendingImageCard() {
 
 function FailedImageCard({ error, onRetry }: { error: string; onRetry: () => void }) {
     return (
-        <div className="overflow-hidden rounded-[16px] border border-destructive/30 bg-destructive/5">
+        <div className="overflow-hidden rounded-2xl border border-destructive/30 bg-destructive/5">
             <div className="flex aspect-square flex-col items-center justify-center gap-3 p-5 text-center">
-                <div className="text-sm font-medium text-destructive">生成失败</div>
+                <div className="text-sm font-semibold text-destructive">生成失败</div>
                 <Typography.Paragraph ellipsis={{ rows: 4 }} className="!mb-0 !text-xs !text-destructive/80">
                     {error}
                 </Typography.Paragraph>
@@ -882,23 +927,20 @@ function LogPanel({
     return (
         <>
             <div className="mb-3 flex items-center justify-between gap-3">
-                <div>
-                    <h2 className="text-base font-semibold">生成记录</h2>
+                <div className="flex flex-wrap gap-2">
+                    <Button size="small" icon={<Plus className="size-3.5" />} onClick={onCreateSession}>
+                        新建
+                    </Button>
+                    <Button size="small" icon={<CheckSquare className="size-3.5" />} disabled={!logs.length} onClick={toggleAll}>
+                        {allSelected ? "取消" : "全选"}
+                    </Button>
+                    <Button size="small" danger icon={<Trash2 className="size-3.5" />} disabled={!selectedLogIds.length} onClick={onDeleteSelected}>
+                        删除
+                    </Button>
                 </div>
-                <span className="text-xs tabular-nums text-muted-foreground">{logs.length}</span>
+                <span className="font-mono text-xs tabular-nums text-muted-foreground">{logs.length} 条</span>
             </div>
-            <div className="mb-4 flex flex-wrap gap-2">
-                <Button size="small" icon={<Plus className="size-3.5" />} onClick={onCreateSession}>
-                    新建
-                </Button>
-                <Button size="small" icon={<CheckSquare className="size-3.5" />} disabled={!logs.length} onClick={toggleAll}>
-                    {allSelected ? "取消" : "全选"}
-                </Button>
-                <Button size="small" danger icon={<Trash2 className="size-3.5" />} disabled={!selectedLogIds.length} onClick={onDeleteSelected}>
-                    删除
-                </Button>
-            </div>
-            <div className="space-y-1">
+            <div className="flex flex-col gap-1.5">
                 {logs.map((log) => (
                     <LogCard
                         key={log.id}
@@ -919,7 +961,7 @@ function LogCard({ log, selected, active, onSelectedChange, onClick }: { log: Ge
     const thumbnails = (log.thumbnails || []).filter(Boolean).slice(0, 4);
 
     return (
-        <button type="button" className={`block w-full rounded-xl border px-2.5 py-2.5 text-left transition ${active ? "border-primary/35 bg-accent/65 text-foreground" : "border-transparent hover:bg-muted/70"}`} onClick={onClick}>
+        <button type="button" className={`block w-full cursor-pointer rounded-xl border px-2.5 py-2.5 text-left transition ${active ? "border-primary/40 bg-accent-soft text-foreground" : "border-transparent hover:bg-muted/70"}`} onClick={onClick}>
             <div className="grid grid-cols-[minmax(128px,1fr)_auto] gap-2">
                 <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2">
                     <Checkbox className="mt-0.5" checked={selected} onClick={(event) => event.stopPropagation()} onChange={(event) => onSelectedChange(event.target.checked)} />
@@ -934,7 +976,7 @@ function LogCard({ log, selected, active, onSelectedChange, onClick }: { log: Ge
                         ) : null}
                     </div>
                 </div>
-                <div className="grid justify-items-end gap-2">
+                <div className="grid justify-items-end gap-1.5">
                     {log.status === "生成中" ? (
                         <Tag icon={<LoaderCircle className="size-3 animate-spin" />} className="m-0 flex h-6 items-center rounded-md px-1.5 text-xs leading-none" color="processing">
                             生成中 {log.successCount + log.failCount}/{log.imageCount}
@@ -953,13 +995,11 @@ function LogCard({ log, selected, active, onSelectedChange, onClick }: { log: Ge
                     )}
                     <div className="flex flex-wrap justify-end gap-1">
                         <Tag className="m-0 flex h-6 items-center rounded-md px-1.5 text-xs leading-none">{log.imageCount} 张</Tag>
-                        <Tag className="m-0 flex h-6 items-center rounded-md px-1.5 text-xs leading-none" color="green">
+                        <Tag className="m-0 flex h-6 items-center rounded-md px-1.5 text-xs leading-none" color="purple">
                             {formatDuration(log.durationMs)}
                         </Tag>
                     </div>
-                    <div className="flex justify-end">
-                        <Tag className="m-0 flex h-6 items-center rounded-md px-1.5 text-xs leading-none">{log.time}</Tag>
-                    </div>
+                    <div className="text-[11px] text-muted-foreground">{log.time}</div>
                 </div>
             </div>
         </button>
@@ -1046,9 +1086,9 @@ function moveListItem<T>(items: T[], index: number, offset: number) {
 function ReferenceOrderButtons({ index, total, onMove }: { index: number; total: number; onMove: (offset: number) => void }) {
     if (total <= 1) return null;
     return (
-        <div className="absolute inset-x-1 bottom-1 flex justify-between">
-            <Button size="small" className="!h-6 !w-6 !min-w-6 !rounded-full !bg-white/85 !p-0 !shadow-sm" icon={<ArrowLeft className="size-3" />} disabled={index <= 0} onClick={() => onMove(-1)} />
-            <Button size="small" className="!h-6 !w-6 !min-w-6 !rounded-full !bg-white/85 !p-0 !shadow-sm" icon={<ArrowRight className="size-3" />} disabled={index >= total - 1} onClick={() => onMove(1)} />
+        <div className="absolute inset-x-0.5 bottom-0.5 hidden justify-between group-hover:flex">
+            <Button size="small" className="!h-5 !w-5 !min-w-5 !rounded-full !bg-white/90 !p-0 !shadow-sm" icon={<ArrowLeft className="size-2.5" />} disabled={index <= 0} onClick={() => onMove(-1)} />
+            <Button size="small" className="!h-5 !w-5 !min-w-5 !rounded-full !bg-white/90 !p-0 !shadow-sm" icon={<ArrowRight className="size-2.5" />} disabled={index >= total - 1} onClick={() => onMove(1)} />
         </div>
     );
 }

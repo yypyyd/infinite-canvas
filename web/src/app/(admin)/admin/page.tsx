@@ -87,11 +87,11 @@ export default function AdminDashboardPage() {
             <div className="mx-auto flex max-w-[1600px] flex-col gap-5">
                 <header className="flex flex-wrap items-end justify-between gap-4 border-b pb-5" style={{ borderColor: token.colorBorderSecondary }}>
                     <div>
-                        <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.2em]" style={{ color: token.colorPrimary }}>
-                            <span className="size-1.5 rounded-full" style={{ background: token.colorSuccess }} />
+                        <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.18em]" style={{ color: token.colorPrimary }}>
+                            <span className="size-2 rounded-full shadow-[0_0_8px_currentColor]" style={{ background: token.colorSuccess, color: token.colorSuccess }} />
                             <span>LIVE TELEMETRY · 今日 24 小时</span>
                         </div>
-                        <h2 className="mt-2 font-serif text-2xl font-medium tracking-[-0.02em]" style={{ color: token.colorText }}>
+                        <h2 className="mt-2 text-2xl font-bold tracking-[-0.03em]" style={{ color: token.colorText }}>
                             今日运营总览
                         </h2>
                     </div>
@@ -196,7 +196,7 @@ export default function AdminDashboardPage() {
 function Panel({ title, subtitle, extra, children, className = "" }: { title?: string; subtitle?: string; extra?: ReactNode; children: ReactNode; className?: string }) {
     const { token } = theme.useToken();
     return (
-        <section className={`flex min-h-0 flex-col overflow-hidden rounded-2xl border ${className}`} style={{ background: token.colorBgContainer, borderColor: token.colorBorderSecondary }}>
+        <section className={`flex min-h-0 flex-col overflow-hidden rounded-2xl border transition hover:border-primary/35 ${className}`} style={{ background: token.colorBgContainer, borderColor: token.colorBorderSecondary }}>
             {title ? (
                 <header className="flex items-baseline justify-between gap-3 border-b px-5 py-3.5" style={{ borderColor: token.colorBorderSecondary }}>
                     <div className="flex items-baseline gap-2.5">

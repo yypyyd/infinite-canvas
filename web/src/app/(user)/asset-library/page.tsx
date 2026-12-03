@@ -1,9 +1,9 @@
 "use client";
 
-import { Copy, FolderPlus, Search } from "lucide-react";
+import { Copy, FileText, FolderPlus, Search } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { App, Button, Card, Drawer, Empty, Image, Input, Pagination, Spin, Tag, Typography } from "antd";
+import { App, Button, Drawer, Empty, Image, Input, Pagination, Spin, Tag, Typography } from "antd";
 import axios from "axios";
 
 import { useCopyText } from "@/hooks/use-copy-text";
@@ -13,7 +13,7 @@ import { fetchAssetLibrary, type AssetLibraryItem } from "@/services/api/assets"
 import { uploadMediaFile } from "@/services/file-storage";
 import { uploadImage } from "@/services/image-storage";
 
-const PAGE_SIZE = 12;
+const PAGE_SIZE = 15;
 const assetTypeLabels: Record<string, string> = { text: "文本", image: "图片", video: "视频", audio: "音频" };
 
 export default function AssetLibraryPage() {
@@ -105,34 +105,34 @@ export default function AssetLibraryPage() {
 
     return (
         <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
-            <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-5 py-10 sm:px-8 lg:px-10 lg:py-14">
-                <div className="pb-10">
-                    <div className="mx-auto max-w-4xl text-center">
-                        <div className="mb-3 inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.22em] text-primary">
-                            <span className="size-1.5 rounded-full bg-primary" />
-                            <span>CURATED LIBRARY · 团队精选</span>
+            <main className="thin-scrollbar relative min-h-0 flex-1 overflow-y-auto">
+                <div className="pointer-events-none absolute inset-x-0 top-0 h-48 bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(139,92,246,0.14),transparent_72%)] dark:bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(192,132,252,0.14),transparent_72%)]" />
+
+                <header className="sticky top-0 z-20 border-b border-border/70 bg-background/85 px-5 py-4 backdrop-blur-xl sm:px-8">
+                    <div className="mx-auto flex max-w-[1680px] flex-col gap-3">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex items-center gap-3">
+                                <h1 className="text-xl font-bold tracking-[-0.03em] sm:text-2xl">精选素材库</h1>
+                                <span className="rounded-full border border-border bg-card px-2.5 py-0.5 font-mono text-xs tabular-nums text-muted-foreground">{total} 项</span>
+                            </div>
+                            <div className="w-full sm:w-80">
+                                <Input
+                                    allowClear
+                                    prefix={<Search className="size-4 text-muted-foreground" />}
+                                    value={keyword}
+                                    placeholder="按标题搜索素材"
+                                    onChange={(event) => {
+                                        setPage(1);
+                                        setKeyword(event.target.value);
+                                    }}
+                                    className="!rounded-full"
+                                />
+                            </div>
                         </div>
-                        <h1 className="font-serif text-3xl font-medium tracking-[-0.025em] sm:text-[42px] sm:leading-[1.14]">好素材，让创作更快开始。</h1>
-                        <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-muted-foreground">挑选团队素材，加入我的素材后继续编辑和使用。</p>
-                    </div>
-                    <div className="mx-auto mt-9 w-full max-w-2xl rounded-2xl border border-border bg-card p-1.5 shadow-[var(--shadow-gallery)]">
-                        <Input
-                            size="large"
-                            variant="borderless"
-                            className="w-full"
-                            prefix={<Search className="size-4 text-muted-foreground" />}
-                            value={keyword}
-                            placeholder="按标题查询"
-                            onChange={(event) => {
-                                setPage(1);
-                                setKeyword(event.target.value);
-                            }}
-                        />
-                    </div>
-                    <div className="mx-auto mt-7 max-w-6xl space-y-3.5">
-                        <div className="grid gap-2 sm:grid-cols-[56px_minmax(0,1fr)] sm:items-start">
-                            <div className="pt-2 font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">类型</div>
-                            <div className="flex flex-wrap gap-2">
+
+                        <div className="flex flex-col gap-2">
+                            <div className="thin-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                                <span className="mr-1 shrink-0 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">类型</span>
                                 {[
                                     { label: "全部", value: "" },
                                     { label: "文本", value: "text" },
@@ -143,7 +143,7 @@ export default function AssetLibraryPage() {
                                     <Tag.CheckableTag
                                         key={item.value || "all"}
                                         checked={selectedType === item.value}
-                                        className={cn("prompt-filter-tag", selectedType === item.value && "is-active")}
+                                        className={cn("prompt-filter-tag shrink-0", selectedType === item.value && "is-active")}
                                         onChange={() => {
                                             setPage(1);
                                             setSelectedType(item.value);
@@ -153,13 +153,11 @@ export default function AssetLibraryPage() {
                                     </Tag.CheckableTag>
                                 ))}
                             </div>
-                        </div>
-                        <div className="grid gap-2 sm:grid-cols-[56px_minmax(0,1fr)] sm:items-start">
-                            <div className="pt-2 font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">标签</div>
-                            <div className="flex flex-wrap gap-2">
+                            <div className="thin-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                                <span className="mr-1 shrink-0 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">标签</span>
                                 <Tag.CheckableTag
                                     checked={selectedTags.length === 0}
-                                    className={cn("prompt-filter-tag", selectedTags.length === 0 && "is-active")}
+                                    className={cn("prompt-filter-tag shrink-0", selectedTags.length === 0 && "is-active")}
                                     onChange={() => {
                                         setPage(1);
                                         setSelectedTags([]);
@@ -171,7 +169,7 @@ export default function AssetLibraryPage() {
                                     <Tag.CheckableTag
                                         key={tag}
                                         checked={selectedTags.includes(tag)}
-                                        className={cn("prompt-filter-tag", selectedTags.includes(tag) && "is-active")}
+                                        className={cn("prompt-filter-tag shrink-0", selectedTags.includes(tag) && "is-active")}
                                         onChange={() => {
                                             setPage(1);
                                             toggleTag(tag);
@@ -183,9 +181,9 @@ export default function AssetLibraryPage() {
                             </div>
                         </div>
                     </div>
-                </div>
+                </header>
 
-                <div className="mx-auto flex max-w-7xl flex-col gap-5">
+                <div className="mx-auto flex max-w-[1680px] flex-col gap-6 px-5 py-6 sm:px-8">
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-5">
                         {items.map((asset) => (
                             <LibraryCard key={asset.id} asset={asset} onOpen={() => setSelectedAsset(asset)} onAdd={() => void saveToMyAssets(asset)} />
@@ -194,9 +192,11 @@ export default function AssetLibraryPage() {
 
                     {!items.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有找到素材" className="py-20" /> : null}
 
-                    <div className="flex justify-center">
-                        <Pagination current={page} pageSize={PAGE_SIZE} total={total} showSizeChanger={false} onChange={(nextPage) => setPage(nextPage)} />
-                    </div>
+                    {total > 0 ? (
+                        <div className="flex justify-center pb-4">
+                            <Pagination current={page} pageSize={PAGE_SIZE} total={total} showSizeChanger={false} onChange={(nextPage) => setPage(nextPage)} />
+                        </div>
+                    ) : null}
                 </div>
             </main>
 
@@ -250,49 +250,64 @@ export default function AssetLibraryPage() {
 
 function LibraryCard({ asset, onOpen, onAdd }: { asset: AssetLibraryItem; onOpen: () => void; onAdd: () => void }) {
     const cover = asset.coverUrl;
-    return (
-        <Card
-            hoverable
-            className="group overflow-hidden transition duration-200 hover:-translate-y-0.5 hover:shadow-[var(--shadow-gallery)]"
-            styles={{ body: { padding: 0 } }}
-            cover={
-                <button type="button" className="block w-full overflow-hidden bg-surface-2 text-left" onClick={onOpen}>
-                    {cover ? (
-                        <img src={cover} alt={asset.title} className="aspect-[4/3] w-full object-cover transition duration-500 group-hover:scale-[1.03]" />
-                    ) : (
-                        <div className="flex aspect-[4/3] items-center justify-center bg-surface-2 p-5 text-center text-sm leading-6 text-muted-foreground">{asset.content || "暂无封面"}</div>
-                    )}
-                </button>
-            }
-        >
-            <button type="button" className="block w-full text-left" onClick={onOpen}>
-                <div className="p-4">
-                    <div className="flex items-start justify-between gap-3">
-                        <h2 className="line-clamp-1 text-sm font-semibold text-foreground">{asset.title}</h2>
-                        <Tag className="m-0 shrink-0 text-[11px]">{typeLabel(asset.type)}</Tag>
-                    </div>
-                    <Typography.Paragraph type="secondary" ellipsis={{ rows: 3 }} className="!mb-0 !mt-2 !text-xs !leading-5">
-                        {asset.type === "text" ? asset.content : asset.url}
-                    </Typography.Paragraph>
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                        {asset.tags.slice(0, 3).map((tag) => (
-                            <Tag key={tag} className="m-0 text-[11px]">
-                                {tag}
-                            </Tag>
-                        ))}
-                        {!asset.tags.length ? <Tag className="m-0 text-[11px]">无标签</Tag> : null}
+    if (cover) {
+        return (
+            <article
+                onClick={onOpen}
+                className="group relative aspect-[4/4.3] cursor-pointer overflow-hidden rounded-2xl border border-border/80 bg-surface-2 transition duration-300 hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-[var(--shadow-gallery)]"
+            >
+                <img src={cover} alt={asset.title} loading="lazy" decoding="async" className="size-full object-cover transition duration-500 group-hover:scale-[1.04]" />
+
+                <div className="absolute inset-x-0 top-0 flex items-center justify-between gap-2 bg-gradient-to-b from-black/55 to-transparent p-3">
+                    <span className="rounded-full bg-black/50 px-2.5 py-1 text-[10px] font-medium text-white backdrop-blur-md">{typeLabel(asset.type)}</span>
+                    {asset.tags[0] ? <span className="max-w-[100px] truncate rounded-full bg-white/15 px-2.5 py-1 text-[10px] font-medium text-white backdrop-blur-md">{asset.tags[0]}</span> : null}
+                </div>
+
+                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/92 via-black/62 to-transparent px-3.5 pb-3.5 pt-12 text-white">
+                    <h2 className="line-clamp-1 text-sm font-semibold text-white">{asset.title}</h2>
+                    <div className="mt-2.5 flex items-center gap-2" onClick={(event) => event.stopPropagation()}>
+                        <button
+                            type="button"
+                            disabled={asset.type === "audio"}
+                            onClick={onAdd}
+                            className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-white/15 px-3 text-white backdrop-blur-md transition hover:bg-primary disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                            <FolderPlus className="size-3.5" />
+                            <span className="text-xs font-medium leading-none">加入我的素材</span>
+                        </button>
                     </div>
                 </div>
-            </button>
-            <div className="flex items-center gap-2 px-4 pb-4">
-                <Button size="small" onClick={onOpen}>
-                    查看
-                </Button>
-                <Button size="small" icon={<FolderPlus className="size-3.5" />} disabled={asset.type === "audio"} onClick={onAdd}>
-                    加入我的素材
-                </Button>
+            </article>
+        );
+    }
+
+    return (
+        <article
+            onClick={onOpen}
+            className="group relative flex aspect-[4/4.3] cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-border/80 bg-gradient-to-br from-card via-card to-accent-soft/50 p-4 transition duration-300 hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-[var(--shadow-gallery)]"
+        >
+            <div className="min-h-0 flex-1 overflow-hidden">
+                <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-1 text-[11px] font-medium text-primary">
+                        <FileText className="size-3" />
+                        <span>{typeLabel(asset.type)}</span>
+                    </span>
+                </div>
+                <h2 className="mt-3 line-clamp-1 text-sm font-semibold text-foreground">{asset.title}</h2>
+                <p className="mt-2 line-clamp-4 text-xs leading-5 text-muted-foreground">{asset.type === "text" ? asset.content : asset.url}</p>
             </div>
-        </Card>
+            <div className="mt-3 flex items-center gap-2 border-t border-border/60 pt-3" onClick={(event) => event.stopPropagation()}>
+                <button
+                    type="button"
+                    disabled={asset.type === "audio"}
+                    onClick={onAdd}
+                    className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-border bg-surface-2/80 px-3 text-foreground transition hover:border-primary/45 hover:text-primary disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                    <FolderPlus className="size-3.5" />
+                    <span className="text-xs font-medium leading-none">加入我的素材</span>
+                </button>
+            </div>
+        </article>
     );
 }
 

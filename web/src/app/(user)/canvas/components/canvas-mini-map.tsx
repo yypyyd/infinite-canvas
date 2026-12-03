@@ -100,7 +100,7 @@ export function Minimap({ nodes, viewportSize, onViewportChange }: { nodes: Canv
         () =>
             nodes.map((node) => {
                 const pos = toMinimap(node.position.x, node.position.y);
-                const color = node.type === CanvasNodeType.Image ? "#2f7a57" : node.type === CanvasNodeType.Video ? "#c24b28" : node.type === CanvasNodeType.Audio ? "#b87a1e" : node.type === CanvasNodeType.Config ? "#787066" : theme.node.muted;
+                const color = node.type === CanvasNodeType.Image ? "#34d399" : node.type === CanvasNodeType.Video ? "#f97316" : node.type === CanvasNodeType.Audio ? "#c084fc" : node.type === CanvasNodeType.Config ? "#60a5fa" : theme.node.muted;
                 return (
                     <div
                         key={node.id}

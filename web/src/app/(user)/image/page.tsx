@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, ArrowRight, BookOpen, CheckSquare, ClipboardPaste, Download, FolderPlus, History, ImagePlus, LoaderCircle, PenLine, Plus, Sparkles, Trash2, Upload } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, CheckSquare, ClipboardPaste, Download, FolderPlus, History, ImagePlus, LoaderCircle, PanelRightClose, PanelRightOpen, PenLine, Plus, Sparkles, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { App, Button, Checkbox, Drawer, Image, Modal, Tag, Tooltip, Typography } from "antd";
 
@@ -101,6 +101,7 @@ export default function ImagePage() {
     const [logs, setLogs] = useState<GenerationLog[]>([]);
     const [running, setRunning] = useState(false);
     const [logsOpen, setLogsOpen] = useState(false);
+    const [historyExpanded, setHistoryExpanded] = useState(true);
     const [promptDialogOpen, setPromptDialogOpen] = useState(false);
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
     const [startedAt, setStartedAt] = useState(0);
@@ -478,10 +479,20 @@ export default function ImagePage() {
                             <Plus className="size-3.5" />
                             <span className="text-xs font-medium leading-none">新会话</span>
                         </button>
-                        <button type="button" onClick={() => setLogsOpen(true)} className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-muted-foreground transition hover:bg-muted hover:text-foreground">
+                        <button type="button" onClick={() => setLogsOpen(true)} className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-muted-foreground transition hover:bg-muted hover:text-foreground lg:hidden">
                             <History className="size-3.5" />
                             <span className="text-xs font-medium leading-none">记录 {logs.length}</span>
                         </button>
+                        {!historyExpanded ? (
+                            <button
+                                type="button"
+                                onClick={() => setHistoryExpanded(true)}
+                                className="hidden h-8 cursor-pointer items-center gap-1.5 rounded-full border border-primary/40 bg-accent-soft px-3 text-primary transition hover:bg-primary hover:text-white lg:inline-flex"
+                            >
+                                <PanelRightOpen className="size-3.5" />
+                                <span className="text-xs font-medium leading-none">展开记录 ({logs.length})</span>
+                            </button>
+                        ) : null}
                     </div>
                 </header>
 
@@ -686,69 +697,111 @@ export default function ImagePage() {
                 </div>
             </div>
 
-            <aside className="hidden w-[72px] shrink-0 flex-col items-center border-l border-border/60 bg-sidebar/80 py-3.5 lg:flex">
-                <div className="flex flex-col items-center gap-2">
-                    <Tooltip title="新建会话" placement="left">
-                        <button
-                            type="button"
-                            onClick={createSession}
-                            className="flex size-10 cursor-pointer items-center justify-center rounded-xl border border-border bg-card text-foreground transition hover:border-primary/50 hover:text-primary"
-                            aria-label="新建会话"
-                        >
-                            <Plus className="size-4" />
-                        </button>
-                    </Tooltip>
-                    <Tooltip title={`管理全部记录 (${logs.length})`} placement="left">
-                        <button
-                            type="button"
-                            onClick={() => setLogsOpen(true)}
-                            className="flex size-10 cursor-pointer flex-col items-center justify-center rounded-xl text-muted-foreground transition hover:bg-accent-soft hover:text-primary"
-                            aria-label="全部记录"
-                        >
-                            <History className="size-4" />
-                            <span className="mt-0.5 font-mono text-[10px] leading-none tabular-nums">{logs.length}</span>
-                        </button>
-                    </Tooltip>
-                </div>
-
-                <div className="my-2.5 h-px w-8 bg-border" />
-
-                <div className="thin-scrollbar flex min-h-0 w-full flex-1 flex-col items-center gap-2 overflow-y-auto px-2 pb-4">
-                    {logs.map((log) => {
-                        const active = previewLog?.id === log.id;
-                        const cover = log.thumbnails[0];
-                        return (
-                            <Tooltip
-                                key={log.id}
-                                placement="left"
-                                title={
-                                    <div className="max-w-[220px]">
-                                        <div className="font-medium">{log.title}</div>
-                                        <div className="mt-0.5 text-[11px] opacity-80">
-                                            {log.status} · {log.imageCount} 张 · {log.time}
-                                        </div>
-                                    </div>
-                                }
-                            >
+            <aside className={`hidden shrink-0 flex-col border-l border-border/65 bg-sidebar/88 transition-[width] duration-200 lg:flex ${historyExpanded ? "w-[304px] xl:w-[340px]" : "w-[52px] items-center py-3"}`}>
+                {historyExpanded ? (
+                    <>
+                        <div className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3.5">
+                            <div className="flex min-w-0 items-center gap-2">
+                                <History className="size-4 shrink-0 text-primary" />
+                                <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground">生成记录</span>
+                                <span className="rounded-full bg-surface-2 px-2 py-0.5 font-mono text-[10.5px] leading-none tabular-nums text-muted-foreground">{logs.length}</span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
                                 <button
                                     type="button"
-                                    onClick={() => void previewGenerationLog(log)}
-                                    className={`relative size-[52px] shrink-0 cursor-pointer overflow-hidden rounded-xl border bg-card transition ${
-                                        active ? "border-primary ring-2 ring-primary/45 shadow-[0_0_20px_rgba(139,92,246,0.45)]" : "border-border/70 opacity-80 hover:border-primary/45 hover:opacity-100"
-                                    }`}
+                                    onClick={() => setLogsOpen(true)}
+                                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-muted-foreground transition hover:bg-surface-2 hover:text-foreground"
+                                    title="批量管理记录"
                                 >
-                                    {cover ? (
-                                        <img src={cover} alt={log.title} loading="lazy" decoding="async" className="size-full object-cover" />
-                                    ) : (
-                                        <span className="flex size-full items-center justify-center text-muted-foreground">{log.status === "生成中" ? <LoaderCircle className="size-4 animate-spin text-primary" /> : <ImagePlus className="size-4" />}</span>
-                                    )}
-                                    {log.imageCount > 1 ? <span className="absolute bottom-0.5 right-0.5 rounded bg-black/70 px-1 py-0.5 font-mono text-[9px] leading-none text-white">×{log.imageCount}</span> : null}
+                                    <CheckSquare className="size-3.5" />
+                                    <span className="text-[11.5px] font-medium leading-none">管理</span>
                                 </button>
-                            </Tooltip>
-                        );
-                    })}
-                    {!logs.length ? <span className="px-1 pt-4 text-center text-[10px] leading-4 text-muted-foreground">暂无记录</span> : null}
-                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setHistoryExpanded(false)}
+                                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-muted-foreground transition hover:bg-surface-2 hover:text-foreground"
+                                    title="收起生成记录"
+                                >
+                                    <PanelRightClose className="size-3.5" />
+                                    <span className="text-[11.5px] font-medium leading-none">收起</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
+                            {logs.map((log) => {
+                                const active = previewLog?.id === log.id;
+                                const thumbs = log.thumbnails.filter(Boolean).slice(0, 4);
+                                return (
+                                    <button
+                                        key={log.id}
+                                        type="button"
+                                        onClick={() => void previewGenerationLog(log)}
+                                        className={`group flex w-full shrink-0 cursor-pointer items-stretch gap-3 rounded-2xl border p-2.5 text-left transition ${
+                                            active ? "border-primary/65 bg-accent-soft/75 shadow-[0_0_24px_-8px_rgba(139,92,246,0.5)]" : "border-border/75 bg-card/75 hover:border-primary/40 hover:bg-card"
+                                        }`}
+                                    >
+                                        <div className="relative size-[72px] shrink-0 overflow-hidden rounded-xl border border-border/70 bg-surface-2">
+                                            {thumbs.length >= 2 ? (
+                                                <div className={`grid size-full gap-[1px] bg-background/80 ${thumbs.length > 2 ? "grid-cols-2 grid-rows-2" : "grid-cols-2"}`}>
+                                                    {thumbs.map((src, idx) => (
+                                                        <img key={`${log.id}-t-${idx}`} src={src} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+                                                    ))}
+                                                </div>
+                                            ) : thumbs[0] ? (
+                                                <img src={thumbs[0]} alt={log.title} loading="lazy" decoding="async" className="size-full object-cover transition duration-300 group-hover:scale-105" />
+                                            ) : (
+                                                <span className="flex size-full items-center justify-center text-muted-foreground">
+                                                    {log.status === "生成中" ? <LoaderCircle className="size-5 animate-spin text-primary" /> : <ImagePlus className="size-5 opacity-70" />}
+                                                </span>
+                                            )}
+                                            {log.imageCount > 1 ? <span className="absolute bottom-1 right-1 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-white backdrop-blur-sm">×{log.imageCount}</span> : null}
+                                        </div>
+
+                                        <div className="flex min-w-0 flex-1 flex-col justify-between py-0.5">
+                                            <span className="line-clamp-2 text-[12.5px] font-medium leading-[1.4] text-foreground">{log.prompt || log.title}</span>
+                                            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+                                                {log.status === "生成中" ? (
+                                                    <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-[10.5px] font-medium leading-none text-primary">
+                                                        <LoaderCircle className="size-2.5 animate-spin" />
+                                                        <span>
+                                                            生成中 {log.successCount + log.failCount}/{log.imageCount}
+                                                        </span>
+                                                    </span>
+                                                ) : log.failCount > 0 && log.successCount === 0 ? (
+                                                    <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-[10.5px] font-medium leading-none text-destructive">失败</span>
+                                                ) : (
+                                                    <span className="font-mono text-[10.5px] leading-none text-muted-foreground">{log.imageCount} 张</span>
+                                                )}
+                                                <span className="truncate font-mono text-[10.5px] leading-none tabular-nums text-muted-foreground/80">{log.time.replace(/^\d{4}\//, "")}</span>
+                                            </div>
+                                        </div>
+                                    </button>
+                                );
+                            })}
+                            {!logs.length ? (
+                                <div className="flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-border/80 p-6 text-center">
+                                    <History className="size-5 text-muted-foreground/60" />
+                                    <span className="mt-2 text-xs font-medium text-muted-foreground">暂无生成记录</span>
+                                    <span className="mt-1 text-[11px] text-muted-foreground/75">生成完成后作品会自动归档于此</span>
+                                </div>
+                            ) : null}
+                        </div>
+                    </>
+                ) : (
+                    <div className="flex flex-col items-center gap-2.5 px-1.5">
+                        <button
+                            type="button"
+                            onClick={() => setHistoryExpanded(true)}
+                            className="flex w-10 cursor-pointer flex-col items-center gap-1.5 rounded-2xl border border-primary/35 bg-accent-soft/80 px-1 py-3 text-primary transition hover:bg-primary hover:text-white"
+                            title="展开生成记录"
+                        >
+                            <PanelRightOpen className="size-4 shrink-0" />
+                            <span className="text-[11px] font-semibold leading-tight tracking-widest [writing-mode:vertical-rl]">展开记录</span>
+                            <span className="rounded-full bg-background/80 px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums text-foreground">{logs.length}</span>
+                        </button>
+                    </div>
+                )}
             </aside>
 
             <input

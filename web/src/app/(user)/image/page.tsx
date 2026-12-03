@@ -512,39 +512,55 @@ export default function ImagePage() {
                             </div>
                         </div>
                     ) : (
-                        <div className="mx-auto flex min-h-[calc(100%-1rem)] max-w-4xl flex-col items-center justify-center py-6 text-center">
-                            <span className="mb-4 flex size-12 items-center justify-center rounded-2xl bg-gradient-to-br from-primary/20 via-indigo-500/15 to-transparent text-primary">
-                                <ImagePlus className="size-5" />
-                            </span>
-                            <h2 className="text-2xl font-bold tracking-[-0.03em] sm:text-3xl">开始你的视觉创作</h2>
-                            <p className="mt-2 max-w-lg text-sm leading-6 text-muted-foreground">在下方暗房创作舱输入描述或直接粘贴参考图，也可点选风格预设快速创作。</p>
+                        <div className="mx-auto flex min-h-[calc(100%-1rem)] max-w-3xl flex-col items-center justify-center py-4 text-center">
+                            <div className="inline-flex items-center gap-1.5 rounded-full border border-primary/25 bg-accent-soft px-3 py-1 font-mono text-[10.5px] uppercase tracking-[0.16em] text-primary">
+                                <Sparkles className="size-3" />
+                                <span>IMAGE DARKROOM</span>
+                            </div>
+                            <h2 className="mt-3.5 text-2xl font-bold tracking-[-0.03em] sm:text-[30px]">开始你的视觉创作</h2>
+                            <p className="mt-2 max-w-lg text-[13.5px] leading-6 text-muted-foreground">在下方暗房创作舱输入描述或直接粘贴参考图，也可点选下方情绪板一键套用风格。</p>
 
-                            <div className="mt-7 grid w-full grid-cols-2 gap-2.5 text-left sm:grid-cols-3">
-                                {creativePresets.map((preset) => (
-                                    <button
-                                        key={preset.id}
-                                        type="button"
-                                        className="group flex cursor-pointer items-center gap-3 overflow-hidden rounded-2xl bg-card/85 p-2 text-left transition hover:-translate-y-0.5 hover:bg-card hover:shadow-[var(--shadow-gallery)]"
-                                        onClick={() => setPrompt(preset.prompt)}
-                                        title={preset.description}
-                                    >
-                                        <img src={preset.thumb} alt="" loading="lazy" decoding="async" className="size-12 shrink-0 rounded-xl object-cover transition duration-500 group-hover:scale-105" />
-                                        <span className="min-w-0 flex-1 pr-1">
-                                            <span className="block truncate text-xs font-semibold text-foreground group-hover:text-primary">{preset.title}</span>
-                                            <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">{preset.description}</span>
-                                        </span>
-                                    </button>
-                                ))}
+                            <div className="mt-6 grid w-full grid-cols-2 gap-3 text-left sm:grid-cols-3">
+                                {creativePresets.map((preset) => {
+                                    const Icon = preset.icon;
+                                    return (
+                                        <button
+                                            key={preset.id}
+                                            type="button"
+                                            className="group relative aspect-[16/10] cursor-pointer overflow-hidden rounded-2xl border border-border/75 bg-surface-2 text-left transition duration-300 hover:-translate-y-0.5 hover:border-primary/55 hover:shadow-[var(--shadow-gallery)]"
+                                            onClick={() => setPrompt(preset.prompt)}
+                                            title={preset.description}
+                                        >
+                                            <img src={preset.thumb} alt={preset.title} loading="lazy" decoding="async" className="size-full object-cover transition duration-700 group-hover:scale-[1.07]" />
+                                            <span className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/35 to-black/15" />
+                                            <span className="pointer-events-none absolute left-2.5 top-2.5 flex size-6 items-center justify-center rounded-lg border border-white/15 bg-black/45 text-[#c084fc] backdrop-blur-md">
+                                                <Icon className="size-3" />
+                                            </span>
+                                            <span className="pointer-events-none absolute inset-x-0 bottom-0 p-3">
+                                                <span className="block truncate text-[13px] font-semibold leading-snug text-white">{preset.title}</span>
+                                                <span className="mt-0.5 block truncate text-[11px] leading-tight text-white/70">{preset.description}</span>
+                                            </span>
+                                        </button>
+                                    );
+                                })}
                             </div>
 
-                            <div className="mt-5 flex flex-wrap justify-center gap-5">
-                                <button type="button" onClick={() => setPromptDialogOpen(true)} className="inline-flex cursor-pointer items-center gap-1.5 bg-transparent text-muted-foreground transition hover:text-primary">
-                                    <BookOpen className="size-3.5" />
-                                    <span className="text-xs font-medium">浏览灵感模板</span>
+                            <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setPromptDialogOpen(true)}
+                                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-card/85 px-3.5 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
+                                >
+                                    <BookOpen className="size-3.5 text-primary" />
+                                    <span className="text-xs font-medium leading-none">浏览灵感模板</span>
                                 </button>
-                                <button type="button" onClick={() => setAssetPickerOpen(true)} className="inline-flex cursor-pointer items-center gap-1.5 bg-transparent text-muted-foreground transition hover:text-primary">
-                                    <FolderPlus className="size-3.5" />
-                                    <span className="text-xs font-medium">导入我的素材</span>
+                                <button
+                                    type="button"
+                                    onClick={() => setAssetPickerOpen(true)}
+                                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-card/85 px-3.5 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
+                                >
+                                    <FolderPlus className="size-3.5 text-primary" />
+                                    <span className="text-xs font-medium leading-none">导入我的素材</span>
                                 </button>
                             </div>
                         </div>
@@ -552,7 +568,7 @@ export default function ImagePage() {
                 </main>
 
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center bg-gradient-to-t from-background via-background/90 to-transparent px-3 pb-4 pt-12 sm:px-6 sm:pb-5">
-                    <div className="studio-glass pointer-events-auto w-full max-w-[780px] rounded-[24px] p-3.5 transition focus-within:border-primary/45">
+                    <div className="studio-glass pointer-events-auto w-full max-w-[780px] rounded-[24px] p-3.5 ring-1 ring-inset ring-white/[0.06] transition focus-within:border-primary/50 focus-within:ring-primary/35">
                         {supportsReferences && references.length > 0 ? (
                             <div
                                 className="thin-scrollbar mb-3 flex items-center gap-2 overflow-x-auto pb-0.5"

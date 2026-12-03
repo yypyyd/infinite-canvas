@@ -71,6 +71,37 @@ type GenerationLog = {
 
 type GenerationLogConfig = Pick<AiConfig, "model" | "videoModel" | "size" | "vquality" | "videoSeconds" | "videoGenerateAudio" | "videoWatermark">;
 
+const videoDirectorPresets = [
+    {
+        id: "cyber-chase",
+        camera: "低机位跟拍",
+        title: "赛博雨夜疾驰",
+        thumb: "/video-bento-cover.jpg",
+        prompt: "低机位电影跟拍镜头，雨夜霓虹街道上流线型黑色跑车疾驰而过，潮湿柏油路面反射紫蓝霓虹光轨，水花飞溅慢动作，电影宽银幕景深与体积雾氛围。",
+    },
+    {
+        id: "starry-drone",
+        camera: "航拍缓推",
+        title: "紫夜星海倒影",
+        thumb: "/home-gallery/home-v3-23.webp",
+        prompt: "史诗感无人机缓慢推进航拍，深邃紫靛蓝银河星空在静谧镜面湖泊中微微荡漾，远山薄雾轻柔流动，星光闪烁，电影级自然延时运镜。",
+    },
+    {
+        id: "concrete-pan",
+        camera: "平稳横移",
+        title: "清水建筑光影",
+        thumb: "/home-gallery/home-v3-26.webp",
+        prompt: "极简建筑大师风格，摄影机平稳缓慢横移穿过清水混凝土几何走廊，午后金色阳光随时间推移在墙面投射出利落光影渐变，空气微尘轻浮。",
+    },
+    {
+        id: "editorial-closeup",
+        camera: "慢动作特写",
+        title: "高定电影人像",
+        thumb: "/home-gallery/editorial-portrait.jpg",
+        prompt: "85mm 电影定焦特写缓慢推近，极简黑衣时尚人物在深色影棚侧逆光中微微转眸，发丝与布料随微风轻柔拂动，胶片质感浅景深。",
+    },
+] as const;
+
 function resultsFromLog(log: GenerationLog): GenerationResult[] {
     if (log.video) return [{ id: log.video.id, status: "success", video: log.video }];
     if (log.status === "生成中") return [{ id: log.id, status: "pending" }];
@@ -520,22 +551,42 @@ export default function VideoPage() {
                             )}
                         </div>
                     ) : (
-                        <div className="mx-auto flex min-h-[calc(100%-1rem)] max-w-2xl flex-col items-center justify-center py-6 text-center">
-                            <span className="mb-5 flex size-14 items-center justify-center rounded-2xl border border-primary/25 bg-gradient-to-br from-primary/20 via-indigo-500/15 to-transparent text-primary shadow-[0_0_40px_rgba(139,92,246,0.2)]">
-                                <VideoIcon className="size-6" />
-                            </span>
-                            <h2 className="text-2xl font-bold tracking-[-0.03em] sm:text-3xl">让静态画面流动起来</h2>
-                            <p className="mt-2.5 max-w-md text-sm leading-6 text-muted-foreground">输入运镜与主体动作描述，支持上传首尾帧、参考图与音视频素材，成片将在此影院放映台呈现。</p>
+                        <div className="mx-auto flex min-h-[calc(100%-1rem)] max-w-4xl flex-col items-center justify-center py-4 text-center">
+                            <div className="inline-flex items-center gap-1.5 rounded-full border border-primary/25 bg-accent-soft px-3 py-1 font-mono text-[10.5px] uppercase tracking-[0.16em] text-primary">
+                                <Film className="size-3" />
+                                <span>CINEMA DIRECTOR STAGE</span>
+                            </div>
+                            <h2 className="mt-3.5 text-2xl font-bold tracking-[-0.03em] sm:text-[30px]">让静态画面流动起来</h2>
+                            <p className="mt-2 max-w-lg text-[13.5px] leading-6 text-muted-foreground">输入运镜与主体动作描述，支持上传首尾帧、参考图与音视频素材，或点选下方导演分镜快速开拍。</p>
 
-                            <div className="mt-6 flex flex-wrap justify-center gap-2.5">
+                            <div className="mt-6 grid w-full grid-cols-2 gap-3 text-left lg:grid-cols-4">
+                                {videoDirectorPresets.map((shot) => (
+                                    <button
+                                        key={shot.id}
+                                        type="button"
+                                        onClick={() => setPrompt(shot.prompt)}
+                                        className="group relative aspect-[16/10] cursor-pointer overflow-hidden rounded-2xl border border-border/75 bg-surface-2 text-left transition duration-300 hover:-translate-y-0.5 hover:border-primary/55 hover:shadow-[var(--shadow-gallery)]"
+                                    >
+                                        <img src={shot.thumb} alt={shot.title} loading="lazy" decoding="async" className="size-full object-cover transition duration-700 group-hover:scale-[1.07]" />
+                                        <span className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-black/15" />
+                                        <span className="pointer-events-none absolute left-2.5 top-2.5 rounded-full border border-white/15 bg-black/50 px-2 py-0.5 font-mono text-[10px] leading-none text-white/90 backdrop-blur-md">{shot.camera}</span>
+                                        <span className="pointer-events-none absolute inset-x-0 bottom-0 p-3">
+                                            <span className="block truncate text-[13px] font-semibold leading-snug text-white">{shot.title}</span>
+                                            <span className="mt-0.5 block truncate text-[11px] leading-tight text-white/70">点击填入导演分镜</span>
+                                        </span>
+                                    </button>
+                                ))}
+                            </div>
+
+                            <div className="mt-5 flex flex-wrap justify-center gap-2.5">
                                 {supportsKeyframes ? (
                                     <button
                                         type="button"
                                         disabled={uploading || imageCount >= imageReferenceLimit}
                                         onClick={() => triggerUpload("keyframes")}
-                                        className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-border bg-card/85 px-4 py-2 text-muted-foreground transition hover:-translate-y-0.5 hover:border-primary/45 hover:bg-accent-soft hover:text-primary disabled:opacity-45"
+                                        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-card/85 px-3.5 text-muted-foreground transition hover:border-primary/45 hover:text-foreground disabled:opacity-45"
                                     >
-                                        <Film className="size-3.5" />
+                                        <Film className="size-3.5 text-primary" />
                                         <span className="text-xs font-medium leading-none">上传首尾关键帧</span>
                                     </button>
                                 ) : null}
@@ -544,26 +595,26 @@ export default function VideoPage() {
                                         type="button"
                                         disabled={uploading}
                                         onClick={() => triggerUpload("references")}
-                                        className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-border bg-card/85 px-4 py-2 text-muted-foreground transition hover:-translate-y-0.5 hover:border-primary/45 hover:bg-accent-soft hover:text-primary disabled:opacity-45"
+                                        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-card/85 px-3.5 text-muted-foreground transition hover:border-primary/45 hover:text-foreground disabled:opacity-45"
                                     >
-                                        <Upload className="size-3.5" />
+                                        <Upload className="size-3.5 text-primary" />
                                         <span className="text-xs font-medium leading-none">上传参考素材</span>
                                     </button>
                                 ) : null}
                                 <button
                                     type="button"
                                     onClick={() => setPromptDialogOpen(true)}
-                                    className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-border bg-card/85 px-4 py-2 text-muted-foreground transition hover:-translate-y-0.5 hover:border-primary/45 hover:bg-accent-soft hover:text-primary"
+                                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-card/85 px-3.5 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
                                 >
-                                    <BookOpen className="size-3.5" />
+                                    <BookOpen className="size-3.5 text-primary" />
                                     <span className="text-xs font-medium leading-none">浏览灵感模板</span>
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => setAssetPickerOpen(true)}
-                                    className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-border bg-card/85 px-4 py-2 text-muted-foreground transition hover:-translate-y-0.5 hover:border-primary/45 hover:bg-accent-soft hover:text-primary"
+                                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-card/85 px-3.5 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
                                 >
-                                    <FolderPlus className="size-3.5" />
+                                    <FolderPlus className="size-3.5 text-primary" />
                                     <span className="text-xs font-medium leading-none">导入我的素材</span>
                                 </button>
                             </div>
@@ -572,7 +623,7 @@ export default function VideoPage() {
                 </main>
 
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center bg-gradient-to-t from-background via-background/85 to-transparent px-3 pb-3.5 pt-10 sm:px-6 sm:pb-4">
-                    <div className="studio-glass pointer-events-auto w-full max-w-[840px] rounded-[26px] p-3 transition focus-within:border-primary/45">
+                    <div className="studio-glass pointer-events-auto w-full max-w-[840px] rounded-[26px] p-3 ring-1 ring-inset ring-white/[0.06] transition focus-within:border-primary/50 focus-within:ring-primary/35">
                         {hasAnyReference ? (
                             <div
                                 className="thin-scrollbar mb-2.5 flex items-center gap-2 overflow-x-auto pb-1"

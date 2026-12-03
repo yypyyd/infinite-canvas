@@ -1,54 +1,87 @@
 "use client";
 
-import { Copy, ExternalLink, FolderPlus } from "lucide-react";
-import { Button, Modal, Space, Tag } from "antd";
+import { Copy, ExternalLink, FolderPlus, Wand2 } from "lucide-react";
+import Link from "next/link";
+import { Modal } from "antd";
 
 import { formatPromptDate, type Prompt } from "@/services/api/prompts";
 
 export function PromptDetailDialog({ prompt, onClose, onCopy, onSaveAsset }: { prompt: Prompt | null; onClose: () => void; onCopy: (prompt: string) => void; onSaveAsset?: (prompt: Prompt) => void }) {
     return (
-        <>
-            <Modal title={<span className="text-base font-bold tracking-[-0.02em]">{prompt?.title}</span>} open={Boolean(prompt)} onCancel={onClose} footer={null} width={860}>
-                {prompt ? (
-                    <div className="grid gap-6 pt-2 md:grid-cols-[310px_minmax(0,1fr)]">
-                        <div className="flex flex-col gap-3">
-                            <img src={prompt.coverUrl} alt={prompt.title} className="aspect-[4/3] w-full rounded-xl border border-border object-cover" />
-                            {prompt.preview ? <pre className="thin-scrollbar max-h-60 overflow-auto whitespace-pre-wrap rounded-xl border border-border bg-surface-2/70 p-3 text-xs leading-5 text-muted-foreground">{prompt.preview}</pre> : null}
+        <Modal title={null} open={Boolean(prompt)} onCancel={onClose} footer={null} width={900} centered>
+            {prompt ? (
+                <div className="grid gap-6 pt-1 md:grid-cols-[340px_minmax(0,1fr)]">
+                    <div className="flex flex-col gap-3">
+                        <div className="overflow-hidden rounded-2xl border border-border/80 bg-surface-2">
+                            <img src={prompt.coverUrl} alt={prompt.title} className="aspect-[4/5] w-full object-cover" />
                         </div>
+                        {prompt.preview ? <pre className="thin-scrollbar max-h-48 overflow-auto whitespace-pre-wrap rounded-xl border border-border/75 bg-surface-2/60 p-3 text-xs leading-5 text-muted-foreground">{prompt.preview}</pre> : null}
+                    </div>
+
+                    <div className="flex min-w-0 flex-col justify-between gap-5 pr-2">
                         <div className="min-w-0">
-                            <div className="flex flex-wrap gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                {prompt.category ? <span className="rounded-full border border-primary/30 bg-accent-soft px-2.5 py-0.5 text-[11px] font-medium text-primary">{prompt.category}</span> : null}
                                 {prompt.tags.map((tag) => (
-                                    <Tag key={tag} className="m-0">
+                                    <span key={tag} className="rounded-full border border-border bg-surface-2/80 px-2.5 py-0.5 text-[11px] text-muted-foreground">
                                         {tag}
-                                    </Tag>
+                                    </span>
                                 ))}
                             </div>
-                            <p className="mt-4 whitespace-pre-wrap text-sm leading-7 text-foreground/90">{prompt.prompt}</p>
-                            <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground">
+
+                            <h2 className="mt-3 text-xl font-bold tracking-[-0.025em] text-foreground">{prompt.title}</h2>
+
+                            <div className="mt-4 overflow-hidden rounded-2xl border border-border/80 bg-surface-2/55">
+                                <div className="flex items-center justify-between border-b border-border/60 px-4 py-2.5">
+                                    <span className="font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">PROMPT</span>
+                                    <button type="button" onClick={() => onCopy(prompt.prompt)} className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-muted-foreground transition hover:bg-card hover:text-foreground">
+                                        <Copy className="size-3" />
+                                        <span className="text-[11px] font-medium leading-none">复制</span>
+                                    </button>
+                                </div>
+                                <p className="thin-scrollbar max-h-72 overflow-y-auto whitespace-pre-wrap px-4 py-3.5 text-[13.5px] leading-6 text-foreground/90">{prompt.prompt}</p>
+                            </div>
+
+                            <div className="mt-3.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-muted-foreground">
                                 <span>
-                                    创建：{formatPromptDate(prompt.createdAt)} · 更新：{formatPromptDate(prompt.updatedAt)}
+                                    创建 {formatPromptDate(prompt.createdAt)} · 更新 {formatPromptDate(prompt.updatedAt)}
                                 </span>
                                 {prompt.githubUrl ? (
-                                    <a href={prompt.githubUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary transition hover:underline">
-                                        GitHub 来源
+                                    <a href={prompt.githubUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 !text-primary transition hover:underline">
+                                        <span>GitHub 来源</span>
                                         <ExternalLink className="size-3" />
                                     </a>
                                 ) : null}
                             </div>
-                            <Space wrap className="mt-5">
-                                <Button type="primary" icon={<Copy className="size-4" />} onClick={() => onCopy(prompt.prompt)}>
-                                    复制提示词
-                                </Button>
-                                {onSaveAsset ? (
-                                    <Button icon={<FolderPlus className="size-4" />} onClick={() => onSaveAsset(prompt)}>
-                                        加入我的素材
-                                    </Button>
-                                ) : null}
-                            </Space>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2.5 border-t border-border/60 pt-4">
+                            <Link href={`/image?prompt=${encodeURIComponent(prompt.prompt)}`} prefetch={false} onClick={onClose} className="studio-gradient-btn inline-flex h-9 items-center gap-1.5 rounded-full px-5 !text-white transition">
+                                <Wand2 className="size-3.5 text-white" />
+                                <span className="text-xs font-semibold leading-none text-white">去 AI 生图</span>
+                            </Link>
+                            <button
+                                type="button"
+                                onClick={() => onCopy(prompt.prompt)}
+                                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-card px-4 text-foreground transition hover:border-primary/45"
+                            >
+                                <Copy className="size-3.5 text-muted-foreground" />
+                                <span className="text-xs font-medium leading-none">复制提示词</span>
+                            </button>
+                            {onSaveAsset ? (
+                                <button
+                                    type="button"
+                                    onClick={() => onSaveAsset(prompt)}
+                                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-card px-4 text-foreground transition hover:border-primary/45"
+                                >
+                                    <FolderPlus className="size-3.5 text-muted-foreground" />
+                                    <span className="text-xs font-medium leading-none">加入我的素材</span>
+                                </button>
+                            ) : null}
                         </div>
                     </div>
-                ) : null}
-            </Modal>
-        </>
+                </div>
+            ) : null}
+        </Modal>
     );
 }

@@ -1,14 +1,15 @@
 "use client";
 
-import { Button, Drawer, Empty, Input, Pagination, Segmented, Skeleton, type InputRef } from "antd";
-import { AudioLines, BookOpen, ChevronRight, Coins, Copy, ImageIcon, KeyRound, LayoutGrid, RefreshCw, RotateCcw, Search, Sparkles, Video } from "lucide-react";
+import { Button, Drawer, Pagination, Segmented, Tooltip } from "antd";
+import { ArrowUpRight, AudioLines, BookOpen, Coins, Copy, Cpu, ImageIcon, KeyRound, RefreshCw, RotateCcw, Search, Terminal, Video, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useCopyText } from "@/hooks/use-copy-text";
 import { hasUserSpecPricing, requestCreditQuote, userSpecPricingRatio, type UserSpecPricingIndex } from "@/constant/credits";
 import { resolveImageResolutionTiers } from "@/lib/image-model-capabilities";
+import { cn } from "@/lib/utils";
 import { videoOutputSize } from "@/lib/video-format";
 import type { AdminManagedModel, AdminPricingRule } from "@/services/api/admin";
 import { fetchModelStatus, type ModelStatusItem } from "@/services/api/model-status";
@@ -23,17 +24,17 @@ type OperationFilter = "all" | ModelOperation;
 type MarketplaceModel = AdminManagedModel & { modality: ModelModality };
 type PricingContext = { specPricing: UserSpecPricingIndex; currentGroupRatio: number | null; groupRatios?: Record<string, number>; userGroup: string };
 
-const pageSize = 12;
-const modalityMeta: Record<ModelModality, { label: string; description: string; icon: LucideIcon }> = {
-    image: { label: "图片", description: "图片生成与参考图编辑", icon: ImageIcon },
-    video: { label: "视频", description: "异步视频生成", icon: Video },
-    audio: { label: "音频", description: "文本转语音", icon: AudioLines },
+const pageSize = 16;
+const modalityMeta: Record<ModelModality, { label: string; description: string; icon: LucideIcon; iconTone: string }> = {
+    image: { label: "图片", description: "图片生成与参考图编辑", icon: ImageIcon, iconTone: "border-primary/25 bg-accent-soft text-primary" },
+    video: { label: "视频", description: "电影级异步视频生成", icon: Video, iconTone: "border-indigo-500/25 bg-indigo-500/12 text-indigo-400" },
+    audio: { label: "音频", description: "自然文本转语音合成", icon: AudioLines, iconTone: "border-emerald-500/25 bg-emerald-500/12 text-emerald-400" },
 };
 const operationMeta: Record<ModelOperation, string> = { generation: "生成", edit: "编辑", speech: "语音合成" };
 
 export default function ModelSquarePage() {
     const copyText = useCopyText();
-    const searchRef = useRef<InputRef>(null);
+    const searchRef = useRef<HTMLInputElement>(null);
     const modelChannel = useConfigStore((state) => state.publicSettings?.modelChannel || null);
     const isLoading = useConfigStore((state) => state.isPublicSettingsLoading);
     const loadPublicSettings = useConfigStore((state) => state.loadPublicSettings);
@@ -105,185 +106,208 @@ export default function ModelSquarePage() {
     const activeOperation = selectedOperations.includes(selectedOperation) ? selectedOperation : selectedOperations[0];
     const selectedRules = selectedModel ? enabledPricingRules(modelChannel?.pricingRules || [], selectedModel, activeOperation) : [];
     const pricingContext = { specPricing, currentGroupRatio, groupRatios: modelChannel?.groupRatios, userGroup };
-    const hasFilters = modality !== "all" || operation !== "all";
+    const hasFilters = Boolean(keyword.trim() || modality !== "all" || operation !== "all");
 
     const chooseModel = (model: MarketplaceModel) => {
         setSelectedModelId(model.id);
         setSelectedOperation(modelOperations(model)[0] || "generation");
     };
     const clearFilters = () => {
+        setKeyword("");
         setModality("all");
         setOperation("all");
         setPage(1);
     };
 
     return (
-        <main className="h-full overflow-y-auto bg-background text-foreground">
-            <div className="relative min-h-full w-full px-5 pb-10 pt-6 sm:px-7">
-                <div className="pointer-events-none absolute inset-x-0 top-0 h-[360px] overflow-hidden opacity-75 dark:opacity-55" aria-hidden="true">
-                    <div className="absolute left-[10%] top-[-180px] size-[420px] rounded-full bg-primary/18 blur-3xl" />
-                    <div className="absolute right-[12%] top-[-160px] size-[340px] rounded-full bg-indigo-500/15 blur-3xl" />
-                </div>
+        <main className="thin-scrollbar relative h-full overflow-y-auto bg-background text-foreground">
+            <div className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-[radial-gradient(ellipse_60%_50%_at_25%_-10%,rgba(139,92,246,0.12),transparent_70%)] dark:bg-[radial-gradient(ellipse_60%_50%_at_25%_-10%,rgba(192,132,252,0.11),transparent_70%)]" />
 
-                <header className="relative flex flex-col gap-5 border-b border-border/70 pb-6 lg:flex-row lg:items-end lg:justify-between">
-                    <div>
-                        <div className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-accent-soft px-3 py-1 font-mono text-[11px] uppercase tracking-[0.16em] text-primary">
-                            <Sparkles className="size-3" />
-                            <span>MODEL DIRECTORY · {models.length} 个开放模型</span>
+            {/* 顶部开发者目录抬眉 + 快捷端点胶囊 */}
+            <div className="relative mx-auto w-full max-w-[1680px] px-5 pt-7 sm:px-8">
+                <header className="flex flex-col gap-5 pb-5 lg:flex-row lg:items-end lg:justify-between">
+                    <div className="min-w-0">
+                        <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.16em] text-primary">
+                            <Cpu className="size-3.5" />
+                            <span>MODEL DIRECTORY</span>
+                            <span className="text-border-strong">·</span>
+                            <span className="tabular-nums text-muted-foreground">{models.length} 个开放模型</span>
                         </div>
-                        <h1 className="mt-3 text-2xl font-bold tracking-[-0.03em] sm:text-3xl">模型广场与 API 目录</h1>
-                        <p className="mt-1.5 max-w-xl text-sm leading-6 text-muted-foreground">探索图片、视频与音频模型实时价格、运行状态与接口示例，统一通过 OpenAI 兼容端点接入。</p>
+                        <h1 className="mt-2.5 text-2xl font-bold tracking-[-0.035em] text-foreground sm:text-[32px] sm:leading-none">模型广场</h1>
+                        <p className="mt-2 max-w-2xl text-[13.5px] leading-6 text-muted-foreground">探索图片、视频与音频模型的实时状态、透明算力定价与接口示例，统一兼容 OpenAI 协议快速接入。</p>
                     </div>
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                        <div className="w-full sm:w-72">
-                            <Input
-                                ref={searchRef}
-                                value={keyword}
-                                prefix={<Search className="size-4 text-muted-foreground" />}
-                                suffix={!keyword ? <kbd className="hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">Ctrl K</kbd> : null}
-                                allowClear
-                                placeholder="搜索模型名称、ID 或能力..."
-                                className="!rounded-full"
-                                onChange={(event) => {
-                                    setKeyword(event.target.value);
-                                    setPage(1);
-                                }}
-                            />
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2">
-                            <Link
-                                href="/api-docs/integration"
-                                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border-strong bg-card px-4 text-xs font-medium text-foreground transition hover:border-primary/45 hover:text-primary"
-                            >
-                                <BookOpen className="size-3.5 text-primary" />
-                                <span>对接文档</span>
-                            </Link>
-                            <Link href="/account?tab=api" className="studio-gradient-btn inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold">
-                                <KeyRound className="size-3.5" />
-                                <span>创建 API Key</span>
-                            </Link>
-                        </div>
+
+                    <div className="flex flex-wrap items-center gap-2.5">
+                        <button
+                            type="button"
+                            onClick={() => copyText(endpoint, "接口地址已复制")}
+                            className="group inline-flex h-9 max-w-full cursor-pointer items-center gap-2 rounded-full border border-border/85 bg-card/90 px-3.5 text-foreground transition hover:border-primary/45"
+                            title="点击复制 API Endpoint"
+                        >
+                            <Terminal className="size-3.5 shrink-0 text-primary" />
+                            <span className="max-w-[200px] truncate font-mono text-[11.5px] leading-none text-muted-foreground group-hover:text-foreground sm:max-w-[260px]">{endpoint}</span>
+                            <Copy className="size-3 shrink-0 text-muted-foreground/70 transition group-hover:text-primary" />
+                        </button>
+
+                        <Link href="/api-docs/integration" prefetch={false} className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border/85 bg-card/85 px-4 !text-foreground transition hover:border-primary/45 hover:bg-surface-2/80">
+                            <BookOpen className="size-3.5 text-primary" />
+                            <span className="text-xs font-medium leading-none">对接文档</span>
+                        </Link>
+                        <Link href="/account?tab=api" prefetch={false} className="studio-gradient-btn inline-flex h-9 items-center gap-1.5 rounded-full px-5 !text-white transition">
+                            <KeyRound className="size-3.5 text-white" />
+                            <span className="text-xs font-semibold leading-none text-white">创建 API Key</span>
+                        </Link>
                     </div>
                 </header>
+            </div>
 
-                <div className="relative mt-8 grid items-start gap-4 lg:grid-cols-[250px_minmax(0,1fr)]">
-                    <aside className="rounded-xl border border-border bg-card p-4 lg:sticky lg:top-4">
-                        <div className="mb-4 flex items-start justify-between gap-3">
-                            <div>
-                                <h2 className="text-sm font-semibold">筛选模型</h2>
-                                <p className="mt-1 text-xs text-muted-foreground">按类型和能力快速查找</p>
-                            </div>
-                            <Button type="text" size="small" icon={<RotateCcw className="size-3.5" />} disabled={!hasFilters} onClick={clearFilters}>
-                                重置
-                            </Button>
-                        </div>
-                        <FilterSection title="模型类型">
-                            <FilterChip
-                                label="全部模型"
-                                count={models.length}
-                                active={modality === "all"}
+            {/* 极简单行吸顶筛选栏（取代 250px 笨重左侧栏） */}
+            <div className="sticky top-0 z-20 border-y border-border/60 bg-background/88 backdrop-blur-xl">
+                <div className="mx-auto flex w-full max-w-[1680px] flex-wrap items-center justify-between gap-3 px-5 py-2.5 sm:px-8">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                        <div className="inline-flex items-center gap-1 rounded-full border border-border/75 bg-surface-2/75 p-1">
+                            <button
+                                type="button"
                                 onClick={() => {
                                     setModality("all");
                                     setPage(1);
                                 }}
-                            />
+                                className={cn("inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 transition", modality === "all" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
+                            >
+                                <span className="text-xs font-medium leading-none">全部</span>
+                                <span className={cn("font-mono text-[10.5px] leading-none tabular-nums", modality === "all" ? "text-primary" : "text-muted-foreground/75")}>{models.length}</span>
+                            </button>
                             {(Object.keys(modalityMeta) as ModelModality[]).map((item) => {
                                 const meta = modalityMeta[item];
+                                const Icon = meta.icon;
+                                const active = modality === item;
+                                const count = models.filter((model) => model.modality === item).length;
                                 return (
-                                    <FilterChip
+                                    <button
                                         key={item}
-                                        label={meta.label}
-                                        count={models.filter((model) => model.modality === item).length}
-                                        icon={meta.icon}
-                                        active={modality === item}
+                                        type="button"
                                         onClick={() => {
                                             setModality(item);
                                             setPage(1);
                                         }}
-                                    />
+                                        className={cn("inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 transition", active ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
+                                    >
+                                        <Icon className="size-3" />
+                                        <span className="text-xs font-medium leading-none">{meta.label}</span>
+                                        <span className={cn("font-mono text-[10.5px] leading-none tabular-nums", active ? "text-primary" : "text-muted-foreground/75")}>{count}</span>
+                                    </button>
                                 );
                             })}
-                        </FilterSection>
-                        <FilterSection title="开放能力" className="mt-5 border-t border-border pt-5">
-                            <FilterChip
-                                label="全部能力"
-                                count={models.length}
-                                active={operation === "all"}
-                                onClick={() => {
-                                    setOperation("all");
+                        </div>
+
+                        <span className="hidden h-4 w-px bg-border sm:inline-block" />
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            {(["all", "generation", "edit", "speech"] as const).map((item) => {
+                                const active = operation === item;
+                                const label = item === "all" ? "全部能力" : operationMeta[item];
+                                return (
+                                    <button
+                                        key={item}
+                                        type="button"
+                                        onClick={() => {
+                                            setOperation(item);
+                                            setPage(1);
+                                        }}
+                                        className={cn(
+                                            "inline-flex h-7 cursor-pointer items-center rounded-full border px-3 transition",
+                                            active ? "border-primary/45 bg-accent-soft text-primary" : "border-border/70 bg-transparent text-muted-foreground hover:border-border-strong hover:text-foreground",
+                                        )}
+                                    >
+                                        <span className="text-[11.5px] font-medium leading-none">{label}</span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+
+                    <div className="flex w-full items-center gap-2 sm:w-auto">
+                        <div className="relative flex h-9 w-full items-center rounded-full border border-border/80 bg-card/85 px-3.5 transition focus-within:border-primary/50 sm:w-72">
+                            <Search className="size-3.5 shrink-0 text-muted-foreground" />
+                            <input
+                                ref={searchRef}
+                                type="text"
+                                value={keyword}
+                                onChange={(event) => {
+                                    setKeyword(event.target.value);
                                     setPage(1);
                                 }}
+                                placeholder="搜索模型名称、ID 或能力..."
+                                className="min-w-0 flex-1 bg-transparent px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground"
                             />
-                            {(Object.keys(operationMeta) as ModelOperation[]).map((item) => (
-                                <FilterChip
-                                    key={item}
-                                    label={operationMeta[item]}
-                                    count={models.filter((model) => modelOperations(model).includes(item)).length}
-                                    active={operation === item}
+                            {keyword ? (
+                                <button
+                                    type="button"
                                     onClick={() => {
-                                        setOperation(item);
+                                        setKeyword("");
                                         setPage(1);
                                     }}
+                                    className="inline-flex size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition hover:text-foreground"
+                                    aria-label="清除搜索"
+                                >
+                                    <X className="size-3" />
+                                </button>
+                            ) : (
+                                <kbd className="hidden rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground sm:inline">Ctrl K</kbd>
+                            )}
+                        </div>
+                        {hasFilters ? (
+                            <button type="button" onClick={clearFilters} className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 rounded-full px-3 text-muted-foreground transition hover:bg-surface-2 hover:text-foreground">
+                                <RotateCcw className="size-3.5" />
+                                <span className="text-xs font-medium leading-none">重置</span>
+                            </button>
+                        ) : null}
+                    </div>
+                </div>
+            </div>
+
+            {/* 全宽卡片展陈 */}
+            <div className="relative mx-auto w-full max-w-[1680px] px-5 py-6 sm:px-8">
+                {isLoading || !modelChannel ? (
+                    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+                        {Array.from({ length: 8 }, (_, index) => (
+                            <div key={index} className="h-[236px] animate-pulse rounded-[20px] border border-border/70 bg-card/70 p-5" />
+                        ))}
+                    </div>
+                ) : pagedModels.length ? (
+                    <>
+                        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+                            {pagedModels.map((model) => (
+                                <ModelCard
+                                    key={model.id}
+                                    model={model}
+                                    status={modelStatusById[model.id]}
+                                    rules={enabledPricingRules(modelChannel.pricingRules || [], model)}
+                                    pricing={pricingContext}
+                                    onDetails={() => chooseModel(model)}
+                                    onCopy={() => copyText(model.id, "模型 ID 已复制")}
                                 />
                             ))}
-                        </FilterSection>
-                    </aside>
-
-                    <section className="min-w-0">
-                        <div className="mb-4 flex min-h-8 flex-wrap items-center justify-between gap-3">
-                            <p className="text-sm text-muted-foreground">
-                                找到 <span className="font-semibold text-foreground tabular-nums">{visibleModels.length}</span> 个模型
-                            </p>
-                            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                                <LayoutGrid className="size-3.5" />
-                                卡片视图
-                            </div>
                         </div>
-                        {isLoading || !modelChannel ? (
-                            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                                {Array.from({ length: 6 }, (_, index) => (
-                                    <div key={index} className="rounded-xl border border-border bg-card p-5">
-                                        <Skeleton active paragraph={{ rows: 4 }} />
-                                    </div>
-                                ))}
+                        {visibleModels.length > pageSize ? (
+                            <div className="mt-8 flex justify-center">
+                                <Pagination current={currentPage} pageSize={pageSize} total={visibleModels.length} showSizeChanger={false} onChange={setPage} />
                             </div>
-                        ) : pagedModels.length ? (
-                            <>
-                                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                                    {pagedModels.map((model) => (
-                                        <ModelCard
-                                            key={model.id}
-                                            model={model}
-                                            status={modelStatusById[model.id]}
-                                            rules={enabledPricingRules(modelChannel.pricingRules || [], model)}
-                                            pricing={pricingContext}
-                                            onDetails={() => chooseModel(model)}
-                                            onCopy={() => copyText(model.id, "模型 ID 已复制")}
-                                        />
-                                    ))}
-                                </div>
-                                {visibleModels.length > pageSize ? (
-                                    <div className="mt-6 flex justify-center">
-                                        <Pagination current={currentPage} pageSize={pageSize} total={visibleModels.length} showSizeChanger={false} onChange={setPage} />
-                                    </div>
-                                ) : null}
-                            </>
-                        ) : (
-                            <div className="rounded-xl border border-dashed border-border bg-card py-20">
-                                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有找到符合条件的模型">
-                                    <Button
-                                        onClick={() => {
-                                            setKeyword("");
-                                            clearFilters();
-                                        }}
-                                    >
-                                        清除筛选
-                                    </Button>
-                                </Empty>
-                            </div>
-                        )}
+                        ) : null}
+                    </>
+                ) : (
+                    <section className="flex min-h-[340px] flex-col items-center justify-center rounded-[24px] border border-dashed border-border-strong bg-card/55 p-8 text-center">
+                        <span className="flex size-12 items-center justify-center rounded-2xl border border-primary/25 bg-accent-soft text-primary">
+                            <Cpu className="size-5" />
+                        </span>
+                        <p className="mt-4 text-sm font-semibold text-foreground">没有找到符合条件的模型</p>
+                        <p className="mt-1 text-xs text-muted-foreground">尝试切换模型类型、开放能力或更换关键词</p>
+                        <button type="button" onClick={clearFilters} className="mt-5 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-card px-4 text-foreground transition hover:border-primary/45">
+                            <RotateCcw className="size-3.5" />
+                            <span className="text-xs font-medium leading-none">清除筛选</span>
+                        </button>
                     </section>
-                </div>
+                )}
             </div>
 
             <Drawer title={null} open={Boolean(selectedModel)} size={680} onClose={() => setSelectedModelId("")} destroyOnHidden>
@@ -307,82 +331,103 @@ export default function ModelSquarePage() {
     );
 }
 
-function FilterSection({ title, className = "", children }: { title: string; className?: string; children: ReactNode }) {
-    return (
-        <div className={className}>
-            <h3 className="mb-2.5 text-xs font-semibold text-muted-foreground">{title}</h3>
-            <div className="flex flex-wrap gap-2">{children}</div>
-        </div>
-    );
-}
-
-function FilterChip({ label, count, active, icon: Icon, onClick }: { label: string; count: number; active: boolean; icon?: LucideIcon; onClick: () => void }) {
-    return (
-        <button
-            type="button"
-            onClick={onClick}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${active ? "border-primary/35 bg-primary/10 text-primary" : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"}`}
-        >
-            {Icon ? <Icon className="size-3.5" /> : null}
-            <span>{label}</span>
-            <span className={`rounded px-1.5 py-0.5 text-[10px] tabular-nums ${active ? "bg-primary/10" : "bg-muted"}`}>{count}</span>
-        </button>
-    );
-}
-
 function ModelCard({ model, status, rules, pricing, onDetails, onCopy }: { model: MarketplaceModel; status?: ModelStatusItem; rules: AdminPricingRule[]; pricing: PricingContext; onDetails: () => void; onCopy: () => void }) {
     const meta = modalityMeta[model.modality];
     const Icon = meta.icon;
     const tags = capabilityTags(model);
+    const hasExclusive = rules.some((rule) => hasUserSpecPricing(pricing.specPricing, rule));
+    const bars = status?.timeline?.length ? [...status.timeline].slice(0, 15).reverse() : [];
+
     return (
-        <article className="group flex min-h-[250px] flex-col rounded-2xl border border-border bg-card p-5 transition duration-200 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-[var(--shadow-gallery)]">
+        <article
+            onClick={onDetails}
+            className="group relative flex min-h-[236px] cursor-pointer flex-col overflow-hidden rounded-[20px] border border-border/80 bg-card/95 p-5 transition duration-300 hover:-translate-y-0.5 hover:border-primary/50 hover:shadow-[var(--shadow-gallery)]"
+        >
+            {/* 头部：图标、名称、状态点与复制 ID */}
             <div className="flex items-start justify-between gap-3">
                 <div className="flex min-w-0 items-start gap-3">
-                    <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/15">
+                    <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-xl border", meta.iconTone)}>
                         <Icon className="size-[18px]" />
                     </span>
                     <div className="min-w-0">
                         <div className="flex min-w-0 items-center gap-2">
-                            <h2 className="truncate font-mono text-[15px] font-semibold" title={model.id}>
+                            <h2 className="truncate text-[15px] font-semibold tracking-[-0.015em] text-foreground" title={model.name || model.id}>
                                 {model.name || model.id}
                             </h2>
-                            <ModelStatusBadge status={status} />
                         </div>
-                        <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground" title={model.id}>
-                            {model.id}
-                        </p>
+                        <div className="mt-1 flex items-center gap-1.5">
+                            <span className="truncate font-mono text-[11px] text-muted-foreground" title={model.id}>
+                                {model.id}
+                            </span>
+                            <Tooltip title="复制模型 ID">
+                                <button
+                                    type="button"
+                                    onClick={(event) => {
+                                        event.stopPropagation();
+                                        onCopy();
+                                    }}
+                                    className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground/60 opacity-0 transition hover:bg-surface-2 hover:text-foreground group-hover:opacity-100"
+                                    aria-label="复制模型 ID"
+                                >
+                                    <Copy className="size-3" />
+                                </button>
+                            </Tooltip>
+                        </div>
                     </div>
                 </div>
-                <button type="button" onClick={onCopy} className="rounded-lg border border-border p-2 text-muted-foreground transition hover:bg-muted hover:text-foreground" title="复制模型 ID">
-                    <Copy className="size-3.5" />
-                </button>
+                <ModelStatusBadge status={status} />
             </div>
-            <div className="mt-5 flex items-end justify-between gap-3 border-b border-border pb-4">
-                <div>
-                    <div className="text-[11px] text-muted-foreground">调用价格</div>
-                    <div className="mt-1 font-mono text-sm font-semibold text-primary">{pricingSummary(rules, pricing)}</div>
-                    {rules.some((rule) => hasUserSpecPricing(pricing.specPricing, rule)) ? <div className="mt-1 text-[10px] font-medium text-primary">含专属规格优惠</div> : null}
-                </div>
-                <span className="rounded-md bg-muted px-2 py-1 text-[11px] font-medium text-muted-foreground">{meta.label}模型</span>
-            </div>
-            <p className="mt-4 line-clamp-2 min-h-10 text-xs leading-5 text-muted-foreground">
-                {meta.description}，支持{" "}
-                {modelOperations(model)
-                    .map((item) => operationMeta[item])
-                    .join("、") || "待配置能力"}
-                。
-            </p>
-            <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1.5">
-                {tags.slice(0, 4).map((tag) => (
-                    <span key={tag} className="text-[11px] text-muted-foreground/75">
+
+            {/* 能力规格矩阵芯片 */}
+            <div className="mt-4 flex flex-wrap gap-1.5">
+                {tags.slice(0, 5).map((tag) => (
+                    <span key={tag} className="rounded-md border border-border/70 bg-surface-2/65 px-2 py-0.5 font-mono text-[10.5px] font-medium text-foreground/80">
                         {tag}
                     </span>
                 ))}
-                {tags.length > 4 ? <span className="text-[11px] text-muted-foreground/50">+{tags.length - 4}</span> : null}
+                {tags.length > 5 ? <span className="rounded-md bg-surface-2/50 px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">+{tags.length - 5}</span> : null}
             </div>
-            <button type="button" onClick={onDetails} className="mt-auto flex items-center justify-between pt-5 text-xs font-medium text-muted-foreground transition group-hover:text-foreground">
-                查看模型详情 <ChevronRight className="size-4 transition group-hover:translate-x-0.5" />
-            </button>
+
+            {/* 近 30 分钟运行状态微缩条 / 描述 */}
+            <div className="mt-4">
+                {bars.length ? (
+                    <div>
+                        <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-muted-foreground">
+                            <span>近 30 分钟运行状态</span>
+                            {typeof status?.latencyMs === "number" ? <span className="tabular-nums">{Math.round(status.latencyMs)} ms</span> : <span>实时</span>}
+                        </div>
+                        <div className="flex h-3.5 items-end gap-[2px] rounded-md bg-surface-2/55 px-1.5 py-1">
+                            {bars.map((bucket, index) => (
+                                <span
+                                    key={`${bucket.at}-${index}`}
+                                    className={cn(
+                                        "min-w-0 flex-1 rounded-[1.5px]",
+                                        bucket.status === "operational" ? "h-full bg-emerald-500/85" : bucket.status === "degraded" ? "h-[65%] bg-amber-500/85" : bucket.status === "unavailable" ? "h-[35%] bg-red-500/85" : "h-[20%] bg-muted-foreground/25",
+                                    )}
+                                />
+                            ))}
+                        </div>
+                    </div>
+                ) : (
+                    <p className="line-clamp-2 text-xs leading-5 text-muted-foreground">{meta.description}</p>
+                )}
+            </div>
+
+            {/* 底部定价与入口 */}
+            <div className="mt-auto flex items-end justify-between gap-3 border-t border-border/60 pt-3.5">
+                <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-[10.5px] text-muted-foreground">
+                        <span>调用价格</span>
+                        {hasExclusive ? <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[9.5px] font-medium text-primary">专属价</span> : null}
+                    </div>
+                    <div className="mt-0.5 truncate font-mono text-[13.5px] font-semibold tabular-nums text-primary">{pricingSummary(rules, pricing)}</div>
+                </div>
+
+                <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground transition group-hover:text-foreground">
+                    <span>示例</span>
+                    <ArrowUpRight className="size-3.5 transition duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary" />
+                </span>
+            </div>
         </article>
     );
 }
@@ -420,14 +465,14 @@ function ModelDetails({
     return (
         <div className="pb-6">
             <div className="flex items-start gap-4 border-b border-border pb-6 pr-8">
-                <span className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/15">
+                <span className={cn("flex size-12 shrink-0 items-center justify-center rounded-xl border", meta.iconTone)}>
                     <Icon className="size-5" />
                 </span>
                 <div className="min-w-0 flex-1">
                     <div className="text-xs font-medium text-primary">{meta.label}模型</div>
-                    <h2 className="mt-1 break-words text-2xl font-semibold tracking-[-.035em]">{model.name || model.id}</h2>
-                    <button type="button" onClick={onCopyModel} className="mt-1 flex max-w-full items-center gap-2 break-all text-left font-mono text-xs text-muted-foreground transition hover:text-primary">
-                        {model.id}
+                    <h2 className="mt-1 break-words text-2xl font-bold tracking-[-0.03em] text-foreground">{model.name || model.id}</h2>
+                    <button type="button" onClick={onCopyModel} className="mt-1 flex max-w-full cursor-pointer items-center gap-2 break-all text-left font-mono text-xs text-muted-foreground transition hover:text-primary">
+                        <span>{model.id}</span>
                         <Copy className="size-3.5 shrink-0" />
                     </button>
                     <p className="mt-3 text-sm leading-6 text-muted-foreground">{meta.description}。以下能力与价格来自后台当前公开配置。</p>
@@ -474,7 +519,7 @@ function ModelDetails({
                 {model.modality === "video" && model.referenceMode === "mixed" ? <MixedVideoReferenceGuide maxImages={model.maxReferenceImages} /> : null}
             </section>
 
-            <section className="mt-7 overflow-hidden rounded-xl border border-border">
+            <section className="mt-7 overflow-hidden rounded-2xl border border-border">
                 <div className="flex flex-col gap-3 border-b border-border bg-muted/35 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                         <h3 className="text-sm font-semibold">{meta.label}调用示例</h3>
@@ -515,7 +560,7 @@ function ModelDetails({
                 )}
             </section>
 
-            <div className="mt-4 rounded-xl bg-primary/[.055] px-3.5 py-3 text-xs leading-5 ring-1 ring-primary/15">
+            <div className="mt-4 rounded-2xl bg-primary/[.055] px-3.5 py-3 text-xs leading-5 ring-1 ring-primary/15">
                 <div className="flex items-start gap-2">
                     <RefreshCw className="mt-0.5 size-3.5 shrink-0 text-primary" />
                     <div>
@@ -523,7 +568,7 @@ function ModelDetails({
                         <p className="mt-1 text-muted-foreground">用原编号调用 GET /generation-tasks/recovery。成功读 data.status；失败看 HTTP 状态码和 error.message。</p>
                     </div>
                 </div>
-                <div className="mt-3 overflow-hidden rounded-lg bg-card ring-1 ring-border">
+                <div className="mt-3 overflow-hidden rounded-xl bg-card ring-1 ring-border">
                     <div className="flex items-center justify-end border-b border-border px-2 py-1">
                         <Button type="text" size="small" icon={<Copy className="size-3.5" />} onClick={() => copyText(recoverySnippet, "恢复请求已复制")}>
                             复制
@@ -533,14 +578,14 @@ function ModelDetails({
                 </div>
             </div>
 
-            <div className="mt-6 flex flex-wrap gap-2">
-                <Link href="/account?tab=api" className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-primary px-3.5 text-sm font-medium text-primary-foreground transition hover:bg-primary/90">
-                    <KeyRound className="size-4" />
-                    创建 API Key
+            <div className="mt-6 flex flex-wrap gap-2.5">
+                <Link href="/account?tab=api" prefetch={false} className="studio-gradient-btn inline-flex h-9 items-center gap-1.5 rounded-full px-5 !text-white transition">
+                    <KeyRound className="size-3.5 text-white" />
+                    <span className="text-xs font-semibold leading-none text-white">创建 API Key</span>
                 </Link>
-                <Link href={`/api-docs/integration/${model.modality}`} className="inline-flex min-h-9 items-center gap-2 rounded-lg px-3.5 text-sm font-medium text-foreground ring-1 ring-border transition hover:bg-muted">
-                    <BookOpen className="size-4" />
-                    {meta.label}对接文档
+                <Link href={`/api-docs/integration/${model.modality}`} prefetch={false} className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border-strong bg-card px-4 !text-foreground transition hover:border-primary/45">
+                    <BookOpen className="size-3.5 text-primary" />
+                    <span className="text-xs font-medium leading-none">{meta.label}对接文档</span>
                 </Link>
             </div>
         </div>
@@ -637,7 +682,7 @@ function ModelStatusBadge({ status }: { status?: ModelStatusItem }) {
     const tone = modelStatusTone[status?.status || "unknown"] || modelStatusTone.unknown;
     const label = status?.label || "暂无数据";
     return (
-        <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full bg-muted/70 px-2 py-0.5 text-[11px] font-medium ${tone.text}`} title="根据近期生成结果与可用容量汇总，不展示渠道细节">
+        <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border/70 bg-surface-2/75 px-2.5 py-0.5 text-[10.5px] font-medium ${tone.text}`} title="根据近期生成结果与可用容量汇总，不展示渠道细节">
             <span className={`size-1.5 rounded-full ${tone.dot}`} />
             {label}
         </span>
@@ -704,11 +749,11 @@ function capabilityTags(model: MarketplaceModel) {
         ...modelOperations(model).map((item) => operationMeta[item]),
         ...model.resolutionTiers.map((item) => item.toUpperCase()),
         ...model.durations.map((item) => `${item} 秒`),
-        ...(model.maxReferenceImages ? [model.referenceMode === "mixed" ? `关键帧与参考图合计 ${model.maxReferenceImages} 张` : `${model.maxReferenceImages} 张参考图`] : []),
-        ...(model.maxReferenceVideos ? [`${model.maxReferenceVideos} 个参考视频`] : []),
-        ...(model.maxReferenceAudios ? [`${model.maxReferenceAudios} 个参考音频`] : []),
-        ...(model.maxReferenceMedia ? [`参考素材合计 ${model.maxReferenceMedia} 个`] : []),
-        ...(model.supportsAudioOutput ? ["支持音频输出"] : []),
+        ...(model.maxReferenceImages ? [model.referenceMode === "mixed" ? `关键帧+参考图 ≤${model.maxReferenceImages}` : `参考图 ≤${model.maxReferenceImages}`] : []),
+        ...(model.maxReferenceVideos ? [`参考视频 ≤${model.maxReferenceVideos}`] : []),
+        ...(model.maxReferenceAudios ? [`参考音频 ≤${model.maxReferenceAudios}`] : []),
+        ...(model.maxReferenceMedia ? [`参考素材 ≤${model.maxReferenceMedia}`] : []),
+        ...(model.supportsAudioOutput ? ["音频输出"] : []),
     ];
 }
 

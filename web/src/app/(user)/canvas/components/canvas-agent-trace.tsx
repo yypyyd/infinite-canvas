@@ -111,7 +111,7 @@ function TraceEntry({ stage }: { stage: CanvasAssistantStage }) {
                     {stage.label}
                     <ChevronDown className={cn("size-3 shrink-0 transition-transform", expanded && "rotate-180")} />
                 </span>
-                <span className={cn("mt-0.5 block whitespace-pre-wrap text-xs leading-5", !expanded && "line-clamp-2")} style={{ color: theme.node.faint }}>
+                <span className={cn("mt-0.5 whitespace-pre-wrap text-xs leading-5", expanded ? "block" : "line-clamp-2")} style={{ color: theme.node.faint }}>
                     {stage.text}
                 </span>
             </button>

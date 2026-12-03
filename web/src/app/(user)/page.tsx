@@ -232,7 +232,7 @@ export default function IndexPage() {
                                             key={src}
                                             href={`/image?preset=${preset.id}`}
                                             prefetch={false}
-                                            className="group relative mb-3 block break-inside-avoid overflow-hidden rounded-2xl bg-surface-2 transition duration-300 hover:shadow-[var(--shadow-gallery)]"
+                                            className="group relative mb-3 block break-inside-avoid overflow-hidden rounded-2xl bg-surface-2 !text-white transition duration-300 hover:shadow-[var(--shadow-gallery)]"
                                         >
                                             <div className={`relative w-full ${masonryRatios[index % masonryRatios.length]}`}>
                                                 <NextImage
@@ -269,7 +269,7 @@ export default function IndexPage() {
                                             key={preset.id}
                                             href={`/image?preset=${preset.id}`}
                                             prefetch={false}
-                                            className="group relative aspect-[4/3] overflow-hidden rounded-2xl bg-surface-2 transition duration-300 hover:-translate-y-0.5 hover:shadow-[var(--shadow-gallery)]"
+                                            className="group relative aspect-[4/3] overflow-hidden rounded-2xl bg-surface-2 !text-white transition duration-300 hover:-translate-y-0.5 hover:shadow-[var(--shadow-gallery)]"
                                         >
                                             <NextImage src={preset.thumb} alt={preset.title} fill sizes="(max-width: 640px) 100vw, (max-width: 1280px) 50vw, 33vw" className="object-cover transition duration-700 group-hover:scale-[1.06]" />
                                             <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
@@ -288,21 +288,33 @@ export default function IndexPage() {
                         ) : null}
 
                         {feedTab === "prompts" ? (
-                            <div className="columns-2 gap-3 sm:columns-3 lg:columns-4 xl:columns-5">
+                            <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
                                 {promptShowcase.map((item) => (
-                                    <button
+                                    <article
                                         key={item.id}
-                                        type="button"
+                                        role="button"
+                                        tabIndex={0}
                                         onClick={() => setSelectedPrompt(item)}
-                                        className="group relative mb-3 block w-full cursor-pointer break-inside-avoid overflow-hidden rounded-2xl bg-surface-2 text-left transition duration-300 hover:shadow-[var(--shadow-gallery)]"
+                                        onKeyDown={(event) => {
+                                            if (event.key === "Enter" || event.key === " ") {
+                                                event.preventDefault();
+                                                setSelectedPrompt(item);
+                                            }
+                                        }}
+                                        className="group relative aspect-[4/5] cursor-pointer overflow-hidden rounded-2xl border border-border/60 bg-surface-2 text-left transition duration-300 hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-[var(--shadow-gallery)]"
                                     >
-                                        <img src={item.coverUrl} alt={item.title} loading="lazy" decoding="async" className="aspect-[4/5] w-full object-cover transition duration-700 group-hover:scale-[1.05]" />
-                                        <div className="absolute inset-0 bg-gradient-to-t from-black/88 via-black/20 to-transparent" />
-                                        <div className="absolute inset-x-0 bottom-0 p-3.5 text-white">
-                                            <span className="block line-clamp-1 text-sm font-semibold">{item.title}</span>
-                                            <span className="mt-1 block line-clamp-2 text-xs leading-5 text-white/70">{item.prompt}</span>
+                                        <img src={item.coverUrl} alt={item.title} loading="lazy" decoding="async" className="size-full object-cover transition duration-700 group-hover:scale-[1.05]" />
+                                        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/88 via-black/25 to-transparent" />
+                                        {item.tags[0] ? (
+                                            <span className="pointer-events-none absolute left-3 top-3 max-w-[70%] truncate rounded-full border border-white/15 bg-black/45 px-2.5 py-1 text-[10px] font-medium text-white/90 backdrop-blur-md">
+                                                {item.tags[0]}
+                                            </span>
+                                        ) : null}
+                                        <div className="pointer-events-none absolute inset-x-0 bottom-0 p-3.5 text-white">
+                                            <h3 className="line-clamp-1 text-sm font-semibold text-white">{item.title}</h3>
+                                            <p className="mt-1 line-clamp-2 text-xs leading-5 text-white/75">{item.prompt}</p>
                                         </div>
-                                    </button>
+                                    </article>
                                 ))}
                             </div>
                         ) : null}

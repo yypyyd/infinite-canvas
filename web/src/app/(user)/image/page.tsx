@@ -448,28 +448,30 @@ export default function ImagePage() {
             <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                 <div className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(139,92,246,0.16),transparent_72%)] dark:bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(192,132,252,0.16),transparent_72%)]" />
 
-                <header className="relative z-10 flex shrink-0 items-center justify-between gap-3 border-b border-border/70 bg-background/80 px-4 py-2.5 backdrop-blur-md lg:px-6">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                        <h1 className="shrink-0 text-base font-bold tracking-[-0.02em]">AI 生图</h1>
+                <header className="relative z-10 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background/80 px-4 backdrop-blur-md lg:px-6">
+                    <div className="flex min-w-0 items-center gap-3">
+                        <h1 className="shrink-0 text-[15px] font-bold tracking-[-0.02em]">AI 生图</h1>
                         {previewLog ? (
-                            <span className="hidden truncate rounded-full border border-primary/25 bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-primary sm:inline-flex">历史 · {previewLog.title}</span>
+                            <span className="hidden truncate rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-primary sm:inline-flex">历史 · {previewLog.title}</span>
                         ) : fileMaxAgeDays ? (
                             <span className="hidden truncate text-xs text-muted-foreground sm:inline">生成图片保留 {fileMaxAgeDays} 天，请及时下载</span>
                         ) : null}
                     </div>
-                    <div className="flex shrink-0 items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-1">
                         {running ? (
-                            <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-accent-soft px-2.5 py-1 font-mono text-xs text-primary">
+                            <span className="mr-1 inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-1 font-mono text-xs text-primary">
                                 <LoaderCircle className="size-3.5 animate-spin" />
                                 <span>{formatDuration(elapsedMs)}</span>
                             </span>
                         ) : null}
-                        <Button size="small" icon={<Plus className="size-3.5" />} onClick={createSession}>
-                            新会话
-                        </Button>
-                        <Button size="small" icon={<History className="size-3.5" />} onClick={() => setLogsOpen(true)}>
-                            记录 ({logs.length})
-                        </Button>
+                        <button type="button" onClick={createSession} className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-muted-foreground transition hover:bg-muted hover:text-foreground">
+                            <Plus className="size-3.5" />
+                            <span className="text-xs font-medium leading-none">新会话</span>
+                        </button>
+                        <button type="button" onClick={() => setLogsOpen(true)} className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-muted-foreground transition hover:bg-muted hover:text-foreground">
+                            <History className="size-3.5" />
+                            <span className="text-xs font-medium leading-none">记录 {logs.length}</span>
+                        </button>
                     </div>
                 </header>
 
@@ -487,38 +489,43 @@ export default function ImagePage() {
                             )}
                         </div>
                     ) : (
-                        <div className="mx-auto flex min-h-[calc(100%-1rem)] max-w-3xl flex-col items-center justify-center py-6 text-center">
-                            <span className="mb-5 flex size-14 items-center justify-center rounded-2xl border border-primary/25 bg-gradient-to-br from-primary/20 via-indigo-500/15 to-transparent text-primary shadow-[0_0_40px_rgba(139,92,246,0.2)]">
-                                <ImagePlus className="size-6" />
+                        <div className="mx-auto flex min-h-[calc(100%-1rem)] max-w-4xl flex-col items-center justify-center py-6 text-center">
+                            <span className="mb-4 flex size-12 items-center justify-center rounded-2xl bg-gradient-to-br from-primary/20 via-indigo-500/15 to-transparent text-primary">
+                                <ImagePlus className="size-5" />
                             </span>
-                            <h2 className="text-2xl font-bold tracking-[-0.03em] sm:text-3xl">一句话，生成惊艳好图</h2>
-                            <p className="mt-2.5 max-w-md text-sm leading-6 text-muted-foreground">在下方悬浮创作舱输入描述或拖入参考图，也可点选下方常用场景立即开始。</p>
+                            <h2 className="text-2xl font-bold tracking-[-0.03em] sm:text-3xl">开始你的视觉创作</h2>
+                            <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">在下方创作舱输入描述或直接粘贴参考图，也可点选场景模板快速开拍。</p>
 
-                            <div className="mt-7 flex flex-wrap justify-center gap-2.5">
-                                {commercePresets.map((preset) => {
-                                    const Icon = preset.icon;
+                            <div className="mt-7 grid w-full grid-cols-2 gap-2.5 text-left sm:grid-cols-3">
+                                {commercePresets.map((preset, idx) => {
+                                    const thumb = `/home-gallery/home-v3-${String((idx % 9) + 4).padStart(2, "0")}.webp`;
                                     return (
                                         <button
                                             key={preset.id}
                                             type="button"
-                                            className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-border bg-card/85 px-4 py-2 text-muted-foreground transition hover:-translate-y-0.5 hover:border-primary/45 hover:bg-accent-soft hover:text-primary"
+                                            className="group flex cursor-pointer items-center gap-3 overflow-hidden rounded-2xl bg-card/85 p-2 text-left transition hover:-translate-y-0.5 hover:bg-card hover:shadow-[var(--shadow-gallery)]"
                                             onClick={() => setPrompt(preset.prompt)}
                                             title={preset.description}
                                         >
-                                            <Icon className="size-3.5 shrink-0" />
-                                            <span className="text-xs font-medium leading-none">{preset.title}</span>
+                                            <img src={thumb} alt="" loading="lazy" decoding="async" className="size-12 shrink-0 rounded-xl object-cover transition duration-500 group-hover:scale-105" />
+                                            <span className="min-w-0 flex-1 pr-1">
+                                                <span className="block truncate text-xs font-semibold text-foreground group-hover:text-primary">{preset.title}</span>
+                                                <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">{preset.description}</span>
+                                            </span>
                                         </button>
                                     );
                                 })}
                             </div>
 
-                            <div className="mt-5 flex flex-wrap justify-center gap-2">
-                                <Button size="small" type="text" icon={<BookOpen className="size-3.5" />} onClick={() => setPromptDialogOpen(true)}>
-                                    从灵感模板挑选
-                                </Button>
-                                <Button size="small" type="text" icon={<FolderPlus className="size-3.5" />} onClick={() => setAssetPickerOpen(true)}>
-                                    导入我的素材
-                                </Button>
+                            <div className="mt-5 flex flex-wrap justify-center gap-5">
+                                <button type="button" onClick={() => setPromptDialogOpen(true)} className="inline-flex cursor-pointer items-center gap-1.5 bg-transparent text-muted-foreground transition hover:text-primary">
+                                    <BookOpen className="size-3.5" />
+                                    <span className="text-xs font-medium">浏览灵感模板</span>
+                                </button>
+                                <button type="button" onClick={() => setAssetPickerOpen(true)} className="inline-flex cursor-pointer items-center gap-1.5 bg-transparent text-muted-foreground transition hover:text-primary">
+                                    <FolderPlus className="size-3.5" />
+                                    <span className="text-xs font-medium">导入我的素材</span>
+                                </button>
                             </div>
                         </div>
                     )}

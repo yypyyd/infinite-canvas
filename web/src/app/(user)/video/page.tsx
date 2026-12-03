@@ -467,28 +467,30 @@ export default function VideoPage() {
             <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                 <div className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(139,92,246,0.16),transparent_72%)] dark:bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(192,132,252,0.16),transparent_72%)]" />
 
-                <header className="relative z-10 flex shrink-0 items-center justify-between gap-3 border-b border-border/70 bg-background/80 px-4 py-2.5 backdrop-blur-md lg:px-6">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                        <h1 className="shrink-0 text-base font-bold tracking-[-0.02em]">AI 视频</h1>
+                <header className="relative z-10 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background/80 px-4 backdrop-blur-md lg:px-6">
+                    <div className="flex min-w-0 items-center gap-3">
+                        <h1 className="shrink-0 text-[15px] font-bold tracking-[-0.02em]">AI 视频</h1>
                         {previewLog ? (
-                            <span className="hidden truncate rounded-full border border-primary/25 bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-primary sm:inline-flex">历史 · {previewLog.title}</span>
+                            <span className="hidden truncate rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-primary sm:inline-flex">历史 · {previewLog.title}</span>
                         ) : (
                             <span className="hidden truncate text-xs text-muted-foreground sm:inline">可灵 Kling 免费使用{fileMaxAgeDays ? ` · 视频保留 ${fileMaxAgeDays} 天，请及时下载` : ""}</span>
                         )}
                     </div>
-                    <div className="flex shrink-0 items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-1">
                         {running ? (
-                            <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-accent-soft px-2.5 py-1 font-mono text-xs text-primary">
+                            <span className="mr-1 inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-1 font-mono text-xs text-primary">
                                 <LoaderCircle className="size-3.5 animate-spin" />
                                 <span>{formatDuration(elapsedMs)}</span>
                             </span>
                         ) : null}
-                        <Button size="small" icon={<Plus className="size-3.5" />} onClick={createSession}>
-                            新会话
-                        </Button>
-                        <Button size="small" icon={<History className="size-3.5" />} onClick={() => setLogsOpen(true)}>
-                            记录 ({logs.length})
-                        </Button>
+                        <button type="button" onClick={createSession} className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-muted-foreground transition hover:bg-muted hover:text-foreground">
+                            <Plus className="size-3.5" />
+                            <span className="text-xs font-medium leading-none">新会话</span>
+                        </button>
+                        <button type="button" onClick={() => setLogsOpen(true)} className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-muted-foreground transition hover:bg-muted hover:text-foreground">
+                            <History className="size-3.5" />
+                            <span className="text-xs font-medium leading-none">记录 {logs.length}</span>
+                        </button>
                     </div>
                 </header>
 

@@ -119,7 +119,7 @@ export default function ModelSquarePage() {
 
     return (
         <main className="h-full overflow-y-auto bg-background text-foreground">
-            <div className="relative mx-auto min-h-full w-full max-w-[1640px] px-5 pb-10 pt-6 sm:px-8">
+            <div className="relative min-h-full w-full px-5 pb-10 pt-6 sm:px-7">
                 <div className="pointer-events-none absolute inset-x-0 top-0 h-[360px] overflow-hidden opacity-75 dark:opacity-55" aria-hidden="true">
                     <div className="absolute left-[10%] top-[-180px] size-[420px] rounded-full bg-primary/18 blur-3xl" />
                     <div className="absolute right-[12%] top-[-160px] size-[340px] rounded-full bg-indigo-500/15 blur-3xl" />

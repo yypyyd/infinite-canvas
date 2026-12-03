@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Dropdown, Select, Tooltip } from "antd";
-import { Building2, Check } from "lucide-react";
+import { Building2, Check, ChevronsUpDown } from "lucide-react";
 import { useState } from "react";
 
 import { flushActiveWorkspaceChanges } from "@/components/layout/workspace-provider";
@@ -10,7 +10,7 @@ import { fetchCommerceWorkspace, switchOrganization } from "@/services/api/comme
 import { commerceQueryKeys } from "@/services/api/commerce-query-keys";
 import { useUserStore } from "@/stores/use-user-store";
 
-export function OrganizationSwitcher({ variant = "default" }: { variant?: "default" | "rail" }) {
+export function OrganizationSwitcher({ variant = "default" }: { variant?: "default" | "rail" | "sidebar" }) {
     const { message } = App.useApp();
     const queryClient = useQueryClient();
     const user = useUserStore((state) => state.user);
@@ -39,38 +39,50 @@ export function OrganizationSwitcher({ variant = "default" }: { variant?: "defau
             .finally(() => setSwitching(false));
     };
 
-    if (variant === "rail") {
-        const currentOrg = query.data.organization;
+    const currentOrg = query.data.organization;
+    const dropdownItems = [
+        { key: "__label", disabled: true, label: <span className="text-[11px] font-medium text-muted-foreground">切换企业空间</span> },
+        { type: "divider" as const },
+        ...query.data.organizations.map((item) => ({
+            key: item.id,
+            label: (
+                <span className="flex min-w-40 items-center justify-between gap-3">
+                    <span className="truncate">{item.name}</span>
+                    {item.id === currentOrg.id ? <Check className="size-3.5 text-primary" /> : null}
+                </span>
+            ),
+            onClick: () => handleSwitch(item.id),
+        })),
+    ];
+
+    if (variant === "sidebar") {
         return (
-            <div className="mt-2.5">
-                <Dropdown
-                    trigger={["click"]}
-                    placement="bottomLeft"
-                    menu={{
-                        items: [
-                            { key: "__label", disabled: true, label: <span className="text-[11px] font-medium text-muted-foreground">当前企业空间</span> },
-                            { type: "divider" },
-                            ...query.data.organizations.map((item) => ({
-                                key: item.id,
-                                label: (
-                                    <span className="flex min-w-36 items-center justify-between gap-3">
-                                        <span className="truncate">{item.name}</span>
-                                        {item.id === currentOrg.id ? <Check className="size-3.5 text-primary" /> : null}
-                                    </span>
-                                ),
-                                onClick: () => handleSwitch(item.id),
-                            })),
-                        ],
-                    }}
-                >
+            <div className="px-3 pb-2">
+                <Dropdown trigger={["click"]} placement="bottomLeft" menu={{ items: dropdownItems }}>
+                    <button
+                        type="button"
+                        disabled={switching}
+                        className="flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-xl bg-surface-2/65 px-2.5 text-left text-muted-foreground transition hover:bg-surface-2 hover:text-foreground"
+                        aria-label="切换企业"
+                    >
+                        <span className="flex min-w-0 items-center gap-2">
+                            <Building2 className="size-3.5 shrink-0 text-primary/85" />
+                            <span className="truncate text-xs font-medium text-foreground">{currentOrg.name}</span>
+                        </span>
+                        <ChevronsUpDown className="size-3.5 shrink-0 opacity-60" />
+                    </button>
+                </Dropdown>
+            </div>
+        );
+    }
+
+    if (variant === "rail") {
+        return (
+            <div className="mb-1 flex justify-center">
+                <Dropdown trigger={["click"]} placement="bottomLeft" menu={{ items: dropdownItems }}>
                     <Tooltip title={`企业空间：${currentOrg.name}`} placement="right">
-                        <button
-                            type="button"
-                            disabled={switching}
-                            className="inline-flex size-9 items-center justify-center rounded-xl border border-border bg-card/70 text-muted-foreground transition hover:border-primary/40 hover:text-foreground"
-                            aria-label="切换企业"
-                        >
-                            <Building2 className="size-4" />
+                        <button type="button" disabled={switching} className="inline-flex size-9 cursor-pointer items-center justify-center rounded-xl text-muted-foreground transition hover:bg-muted hover:text-foreground" aria-label="切换企业">
+                            <Building2 className="size-[18px]" />
                         </button>
                     </Tooltip>
                 </Dropdown>

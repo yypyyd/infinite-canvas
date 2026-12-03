@@ -60,11 +60,11 @@ export default function CanvasPage() {
         <main className="thin-scrollbar relative h-full overflow-auto bg-background text-foreground">
             <div className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(139,92,246,0.14),transparent_72%)] dark:bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(192,132,252,0.14),transparent_72%)]" />
 
-            <header className="sticky top-0 z-20 border-b border-border/70 bg-background/85 px-5 py-4 backdrop-blur-xl sm:px-8">
-                <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-4">
+            <header className="sticky top-0 z-20 border-b border-border/60 bg-background/85 px-5 py-3.5 backdrop-blur-xl sm:px-7">
+                <div className="flex flex-wrap items-center justify-between gap-4">
                     <div className="flex min-w-0 items-center gap-3">
-                        <h1 className="text-xl font-bold tracking-[-0.03em] sm:text-2xl">无限画布</h1>
-                        <span className="rounded-full border border-border bg-card px-2.5 py-0.5 font-mono text-xs tabular-nums text-muted-foreground">{projects.length} 个项目</span>
+                        <h1 className="text-xl font-bold tracking-[-0.03em]">无限画布</h1>
+                        <span className="rounded-full bg-surface-2 px-2.5 py-0.5 font-mono text-xs tabular-nums text-muted-foreground">{projects.length} 个项目</span>
                         <span className="hidden text-xs text-muted-foreground lg:inline">节点式编排参考图、提示词、生图与视频流程</span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -102,14 +102,14 @@ export default function CanvasPage() {
                             onClick={() => createAndEnter()}
                             className="studio-gradient-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-4 transition disabled:cursor-not-allowed disabled:opacity-45"
                         >
-                            <Plus className="size-3.5" />
-                            <span className="text-xs font-semibold leading-none">新建画布</span>
+                            <Plus className="size-3.5 text-white" />
+                            <span className="text-xs font-semibold leading-none text-white">新建画布</span>
                         </button>
                     </div>
                 </div>
             </header>
 
-            <div className="relative mx-auto w-full max-w-[1680px] px-5 py-6 sm:px-8">
+            <div className="relative w-full px-5 py-6 sm:px-7">
                 {!hydrated ? (
                     <section className="flex min-h-[360px] items-center justify-center text-sm text-muted-foreground">正在加载画布...</section>
                 ) : projects.length ? (

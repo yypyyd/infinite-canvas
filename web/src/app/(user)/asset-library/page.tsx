@@ -108,12 +108,12 @@ export default function AssetLibraryPage() {
             <main className="thin-scrollbar relative min-h-0 flex-1 overflow-y-auto">
                 <div className="pointer-events-none absolute inset-x-0 top-0 h-48 bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(139,92,246,0.14),transparent_72%)] dark:bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(192,132,252,0.14),transparent_72%)]" />
 
-                <header className="sticky top-0 z-20 border-b border-border/70 bg-background/85 px-5 py-4 backdrop-blur-xl sm:px-8">
-                    <div className="mx-auto flex max-w-[1680px] flex-col gap-3">
+                <header className="sticky top-0 z-20 border-b border-border/60 bg-background/85 px-5 py-3.5 backdrop-blur-xl sm:px-7">
+                    <div className="flex flex-col gap-3">
                         <div className="flex flex-wrap items-center justify-between gap-3">
                             <div className="flex items-center gap-3">
-                                <h1 className="text-xl font-bold tracking-[-0.03em] sm:text-2xl">精选素材库</h1>
-                                <span className="rounded-full border border-border bg-card px-2.5 py-0.5 font-mono text-xs tabular-nums text-muted-foreground">{total} 项</span>
+                                <h1 className="text-xl font-bold tracking-[-0.03em]">精选素材库</h1>
+                                <span className="rounded-full bg-surface-2 px-2.5 py-0.5 font-mono text-xs tabular-nums text-muted-foreground">{total} 项</span>
                             </div>
                             <div className="w-full sm:w-80">
                                 <Input
@@ -183,8 +183,8 @@ export default function AssetLibraryPage() {
                     </div>
                 </header>
 
-                <div className="mx-auto flex max-w-[1680px] flex-col gap-6 px-5 py-6 sm:px-8">
-                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-5">
+                <div className="flex w-full flex-col gap-6 px-5 py-6 sm:px-7">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-5">
                         {items.map((asset) => (
                             <LibraryCard key={asset.id} asset={asset} onOpen={() => setSelectedAsset(asset)} onAdd={() => void saveToMyAssets(asset)} />
                         ))}

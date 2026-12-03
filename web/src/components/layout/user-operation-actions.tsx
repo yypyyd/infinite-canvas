@@ -20,7 +20,7 @@ const announcementTypeMeta = {
     error: { label: "重要", color: "red" },
 };
 
-export function UserOperationActions({ variant = "default" }: { variant?: "default" | "canvas" | "rail" }) {
+export function UserOperationActions({ variant = "default" }: { variant?: "default" | "canvas" | "rail" | "sidebar" }) {
     const { message } = App.useApp();
     const theme = useThemeStore((state) => state.theme);
     const publicSettings = useConfigStore((state) => state.publicSettings);
@@ -37,14 +37,17 @@ export function UserOperationActions({ variant = "default" }: { variant?: "defau
     const checkInSetting = publicSettings?.checkIn;
     const canvasTheme = canvasThemes[theme];
     const isRail = variant === "rail";
-    const tipPlacement = isRail ? "right" : "bottom";
+    const isSidebar = variant === "sidebar";
+    const tipPlacement = isRail ? "right" : isSidebar ? "top" : "bottom";
     const iconStyle: CSSProperties | undefined = variant === "canvas" ? { color: canvasTheme.node.text } : undefined;
     const iconClass =
         variant === "canvas"
             ? "inline-flex size-8 shrink-0 items-center justify-center rounded-full opacity-75 transition hover:opacity-100 disabled:cursor-default disabled:opacity-35 [&_svg]:size-4"
             : isRail
-              ? "inline-flex size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:cursor-default disabled:opacity-35 [&_svg]:size-[17px]"
-              : "inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:cursor-default disabled:opacity-35 [&_svg]:size-4";
+              ? "inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:cursor-default disabled:opacity-35 [&_svg]:size-[17px]"
+              : isSidebar
+                ? "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:cursor-default disabled:opacity-35 [&_svg]:size-4"
+                : "inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:cursor-default disabled:opacity-35 [&_svg]:size-4";
 
     useEffect(() => {
         if (!latestAnnouncementKey) {

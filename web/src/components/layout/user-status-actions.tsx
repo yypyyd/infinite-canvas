@@ -3,7 +3,7 @@
 import type { CSSProperties, RefObject } from "react";
 import { useEffect, useState } from "react";
 import { App, Avatar, Dropdown, Form, Input, Modal, Tooltip } from "antd";
-import { CircleUserRound, Code2, Gift, HandCoins, History, Keyboard, ListChecks, LogIn, LogOut, ReceiptText, Settings2, Shield, ShoppingCart } from "lucide-react";
+import { ChevronsUpDown, CircleUserRound, Code2, Gift, HandCoins, History, Keyboard, ListChecks, LogIn, LogOut, ReceiptText, Settings2, Shield, ShoppingCart } from "lucide-react";
 import type { ItemType } from "antd/es/menu/interface";
 import Link from "next/link";
 
@@ -19,7 +19,7 @@ import { useUserStore } from "@/stores/use-user-store";
 
 type UserStatusActionsProps = {
     showConfig?: boolean;
-    variant?: "default" | "canvas" | "rail";
+    variant?: "default" | "canvas" | "rail" | "sidebar";
     onOpenShortcuts?: () => void;
     accountOpen?: boolean;
     onAccountOpenChange?: (open: boolean) => void;
@@ -54,12 +54,15 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
     const avatarText = (userName.trim()[0] || "U").toUpperCase();
     const isCanvas = variant === "canvas";
     const isRail = variant === "rail";
-    const tipPlacement = isRail ? "right" : "bottom";
+    const isSidebar = variant === "sidebar";
+    const tipPlacement = isRail ? "right" : isSidebar ? "top" : "bottom";
     const naturalIconClass = isCanvas
         ? "inline-flex size-8 shrink-0 items-center justify-center rounded-full opacity-75 transition hover:opacity-100 [&_svg]:size-4"
         : isRail
-          ? "inline-flex size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-muted hover:text-foreground [&_svg]:size-[17px]"
-          : "inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground [&_svg]:size-4";
+          ? "inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted-foreground transition hover:bg-muted hover:text-foreground [&_svg]:size-[17px]"
+          : isSidebar
+            ? "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition hover:bg-muted hover:text-foreground [&_svg]:size-4"
+            : "inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground [&_svg]:size-4";
     const iconStyle: CSSProperties | undefined = isCanvas ? { color: canvasTheme.node.text } : undefined;
     const creditStyle = iconStyle;
     const creditClass = isCanvas
@@ -150,18 +153,87 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
         { key: "logout", icon: <LogOut className="size-4" />, label: "退出登录", onClick: () => void submitLogout() },
     ];
 
+    if (isSidebar) {
+        return (
+            <>
+                <div className="flex w-full flex-col gap-2">
+                    {user ? (
+                        <Link href="/account?tab=balance" title={`${creditLabel}：${credits.toLocaleString()} 点`} className="flex items-center justify-between gap-2 rounded-xl bg-surface-2/70 px-3 py-2 transition hover:bg-surface-2">
+                            <span className="flex min-w-0 items-center gap-1.5 font-mono text-xs font-semibold tabular-nums text-foreground">
+                                <CreditSymbol className="text-sm leading-none text-primary" />
+                                <span className="truncate">{credits.toLocaleString()}</span>
+                            </span>
+                            <span className="shrink-0 text-[11px] font-medium text-primary">充值</span>
+                        </Link>
+                    ) : null}
+
+                    <div className="flex items-center justify-between gap-1 px-0.5">
+                        <div className="flex items-center gap-0.5">
+                            <UserOperationActions variant="sidebar" />
+                            {showConfig ? (
+                                <Tooltip title="模型与偏好配置" placement="top">
+                                    <button type="button" className={naturalIconClass} onClick={() => openConfigDialog(false)} aria-label="配置">
+                                        <Settings2 className="size-4" />
+                                    </button>
+                                </Tooltip>
+                            ) : null}
+                        </div>
+                        <Tooltip title={theme === "dark" ? "切换到浅色主题" : "切换到深色主题"} placement="top">
+                            <span>
+                                <AnimatedThemeToggler theme={theme} onThemeChange={setTheme} className={naturalIconClass} aria-label={theme === "dark" ? "切换到浅色主题" : "切换到深色主题"} />
+                            </span>
+                        </Tooltip>
+                    </div>
+
+                    {user ? (
+                        <div ref={accountRef}>
+                            <Dropdown open={accountOpen} onOpenChange={onAccountOpenChange} trigger={["click"]} placement="topLeft" getPopupContainer={getPopupContainer} styles={{ root: { minWidth: 224 } }} menu={{ items: menuItems }}>
+                                <button type="button" className="flex h-10 w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl px-2 text-left transition hover:bg-muted/80" aria-label="账户菜单">
+                                    <span className="flex min-w-0 items-center gap-2.5">
+                                        <Avatar
+                                            size={28}
+                                            src={avatarUrl ? <img src={avatarUrl} alt={userName} referrerPolicy="no-referrer" /> : undefined}
+                                            alt={userName}
+                                            className="shrink-0 !bg-gradient-to-br !from-[#8b5cf6] !to-[#6366f1] !text-xs !font-semibold !text-white"
+                                        >
+                                            {avatarText}
+                                        </Avatar>
+                                        <span className="min-w-0">
+                                            <span className="block truncate text-[13px] font-medium leading-tight text-foreground">{userName}</span>
+                                            <span className="block truncate text-[11px] leading-tight text-muted-foreground">@{user.username}</span>
+                                        </span>
+                                    </span>
+                                    <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
+                                </button>
+                            </Dropdown>
+                        </div>
+                    ) : (
+                        <Link href="/login" prefetch={false} className="studio-gradient-btn flex h-9 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition">
+                            <LogIn className="size-3.5" />
+                            <span>登录 / 注册</span>
+                        </Link>
+                    )}
+                </div>
+
+                <Modal title="兑换码" open={redeemOpen} onCancel={() => setRedeemOpen(false)} onOk={() => void submitRedeemCode()} okText="兑换" cancelText="取消" confirmLoading={redeeming} destroyOnHidden>
+                    <Form form={redeemForm} layout="vertical" requiredMark={false}>
+                        <Form.Item name="code" label="兑换码" extra="兑换码会增加个人算力；企业共享模式可在企业中心继续转入共享池。" rules={[{ required: true, message: "请输入兑换码" }]}>
+                            <Input autoFocus placeholder="请输入购买后获得的兑换码" onPressEnter={() => void submitRedeemCode()} />
+                        </Form.Item>
+                    </Form>
+                </Modal>
+            </>
+        );
+    }
+
     return (
         <>
             <div className={isRail ? "flex flex-col items-center gap-1.5" : "inline-flex shrink-0 items-center gap-1"}>
                 {user ? (
                     isRail ? (
                         <Tooltip title={`${creditLabel}：${credits.toLocaleString()} 点（点击充值）`} placement="right">
-                            <Link
-                                href="/account?tab=balance"
-                                className="flex w-14 flex-col items-center justify-center gap-0.5 rounded-xl border border-border bg-card/80 py-1.5 font-mono text-[10px] font-semibold tabular-nums text-foreground transition hover:border-primary/45 hover:text-primary"
-                            >
-                                <CreditSymbol className="text-xs leading-none text-primary" />
-                                <span className="max-w-full truncate px-1">{compactCredits(credits)}</span>
+                            <Link href="/account?tab=balance" className="flex size-9 items-center justify-center rounded-xl bg-surface-2/80 font-mono text-[10px] font-semibold tabular-nums text-primary transition hover:bg-surface-2">
+                                <span className="truncate px-0.5">{compactCredits(credits)}</span>
                             </Link>
                         </Tooltip>
                     ) : (
@@ -202,7 +274,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
                 {!user ? (
                     isRail ? (
                         <Tooltip title="登录 / 注册" placement="right">
-                            <Link href="/login" prefetch={false} className="studio-gradient-btn mt-1 flex size-10 items-center justify-center rounded-2xl transition" aria-label="登录">
+                            <Link href="/login" prefetch={false} className="studio-gradient-btn mt-1 flex size-9 items-center justify-center rounded-xl transition" aria-label="登录">
                                 <LogIn className="size-4" />
                             </Link>
                         </Tooltip>
@@ -230,10 +302,10 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
                         >
                             <button type="button" className="flex size-9 shrink-0 items-center justify-center rounded-full bg-transparent p-0 text-[0] leading-[0] transition" aria-label="账户菜单">
                                 <Avatar
-                                    size={isRail ? 32 : 26}
+                                    size={isRail ? 30 : 26}
                                     src={avatarUrl ? <img src={avatarUrl} alt={userName} referrerPolicy="no-referrer" /> : undefined}
                                     alt={userName}
-                                    className="!flex !items-center !justify-center !border !border-border-strong !bg-surface-2 !text-xs !font-semibold !text-foreground transition hover:!border-primary"
+                                    className="!flex !items-center !justify-center !bg-gradient-to-br !from-[#8b5cf6] !to-[#6366f1] !text-xs !font-semibold !text-white"
                                     style={avatarStyle}
                                 >
                                     {avatarText}

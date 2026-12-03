@@ -1,7 +1,7 @@
 "use client";
 
 import { Tooltip } from "antd";
-import { Home, Menu } from "lucide-react";
+import { ArrowUpRight, Compass, Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
@@ -13,96 +13,177 @@ import { OrganizationSwitcher } from "@/components/layout/organization-switcher"
 import { UserStatusActions } from "@/components/layout/user-status-actions";
 import { cn } from "@/lib/utils";
 
-const railShortLabels: Record<NavigationToolSlug, string> = {
-    commerce: "企业",
-    canvas: "画布",
-    image: "生图",
-    video: "视频",
-    prompts: "灵感",
-    assets: "素材",
-    "api-docs": "模型",
-    newapi: "中转站",
-};
-
-const railOrder: NavigationToolSlug[] = ["image", "video", "canvas", "prompts", "assets", "api-docs", "commerce", "newapi"];
+const sidebarGroups: Array<{ label: string; slugs: NavigationToolSlug[] }> = [
+    { label: "创作", slugs: ["image", "video", "canvas"] },
+    { label: "资产", slugs: ["prompts", "assets"] },
+    { label: "开放平台", slugs: ["api-docs", "commerce", "newapi"] },
+];
 
 export function AppTopNav() {
     const pathname = usePathname();
     const [mobileNavOpen, setMobileNavOpen] = useState(false);
+    const [collapsed, setCollapsed] = useState(false);
     const hideNav = pathname === "/login" || /^\/canvas\/[^/]+/.test(pathname);
     const slug = pathname.split("/").filter(Boolean)[0];
     const activeToolSlug = navigationTools.some((tool) => tool.slug === slug) ? (slug as NavigationToolSlug) : undefined;
     const isHome = pathname === "/";
-    const orderedTools = railOrder.map((key) => navigationTools.find((tool) => tool.slug === key)).filter((tool): tool is (typeof navigationTools)[number] => Boolean(tool));
+
+    const findTool = (toolSlug: NavigationToolSlug) => navigationTools.find((tool) => tool.slug === toolSlug);
 
     return (
         <>
             {!hideNav ? (
                 <>
-                    {/* 桌面端：左侧极简工坊导航栏 */}
-                    <aside className="z-30 hidden h-full w-[76px] shrink-0 flex-col items-center border-r border-border bg-sidebar py-3.5 md:flex">
-                        <Tooltip title="幻图 · 首页" placement="right">
-                            <Link
-                                href="/"
-                                prefetch={false}
-                                className="group relative flex size-11 shrink-0 items-center justify-center rounded-2xl border border-border bg-card shadow-sm transition hover:border-primary/40 hover:shadow-[0_0_24px_-6px_var(--primary)]"
-                            >
-                                <img src="/brand-mark.png" alt="幻图" className="size-7 rounded-xl object-cover transition duration-300 group-hover:scale-105" />
+                    {/* 桌面端：清爽分组工坊侧栏（支持一键折叠为 64px 纯图标栏） */}
+                    <aside className={cn("z-30 hidden h-full shrink-0 flex-col border-r border-border/80 bg-sidebar/95 transition-[width] duration-200 md:flex", collapsed ? "w-[64px]" : "w-[216px]")}>
+                        <div className={cn("flex h-14 shrink-0 items-center", collapsed ? "justify-center px-2" : "justify-between px-4")}>
+                            <Link href="/" prefetch={false} className="group flex min-w-0 items-center gap-2.5">
+                                <img src="/brand-mark.png" alt="幻图" className="size-8 shrink-0 rounded-xl object-cover transition duration-300 group-hover:scale-105" />
+                                {!collapsed ? (
+                                    <span className="flex items-baseline gap-1.5 truncate">
+                                        <span className="text-[16px] font-bold tracking-[-0.03em] text-foreground">幻图</span>
+                                        <span className="font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground/80">STUDIO</span>
+                                    </span>
+                                ) : null}
                             </Link>
-                        </Tooltip>
+                            {!collapsed ? (
+                                <Tooltip title="收起侧栏" placement="right">
+                                    <button
+                                        type="button"
+                                        onClick={() => setCollapsed(true)}
+                                        className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                                        aria-label="收起侧栏"
+                                    >
+                                        <PanelLeftClose className="size-4" />
+                                    </button>
+                                </Tooltip>
+                            ) : null}
+                        </div>
 
-                        <OrganizationSwitcher variant="rail" />
+                        {collapsed ? (
+                            <div className="mb-1 flex justify-center">
+                                <Tooltip title="展开侧栏" placement="right">
+                                    <button
+                                        type="button"
+                                        onClick={() => setCollapsed(false)}
+                                        className="inline-flex size-9 cursor-pointer items-center justify-center rounded-xl text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                                        aria-label="展开侧栏"
+                                    >
+                                        <PanelLeftOpen className="size-4" />
+                                    </button>
+                                </Tooltip>
+                            </div>
+                        ) : null}
 
-                        <nav className="hide-scrollbar mt-4 flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto px-2">
-                            <Tooltip title="首页展墙" placement="right">
-                                <Link
-                                    href="/"
-                                    prefetch={false}
-                                    className={cn(
-                                        "group relative flex w-full flex-col items-center justify-center gap-1 rounded-2xl py-2.5 transition",
-                                        isHome ? "bg-primary/14 text-primary shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--primary)_30%,transparent)]" : "text-muted-foreground hover:bg-muted/80 hover:text-foreground",
-                                    )}
-                                >
-                                    {isHome ? <span className="absolute -left-2 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-primary" /> : null}
-                                    <Home className="size-[18px]" />
-                                    <span className="text-[10px] font-medium leading-none">发现</span>
-                                </Link>
-                            </Tooltip>
+                        <OrganizationSwitcher variant={collapsed ? "rail" : "sidebar"} />
 
-                            {orderedTools.map((tool) => {
-                                const Icon = tool.icon;
-                                const active = tool.slug === activeToolSlug;
-                                const shortLabel = railShortLabels[tool.slug] || tool.label;
-                                const itemClass = cn(
-                                    "group relative flex w-full flex-col items-center justify-center gap-1 rounded-2xl py-2.5 transition",
-                                    active ? "bg-primary/14 text-primary shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--primary)_30%,transparent)]" : "text-muted-foreground hover:bg-muted/80 hover:text-foreground",
-                                );
-
-                                if ("href" in tool && typeof tool.href === "string") {
-                                    return (
-                                        <Tooltip key={tool.slug} title={tool.label} placement="right">
-                                            <a href={tool.href} target="_blank" rel="noreferrer" className={itemClass}>
-                                                <Icon className="size-[18px]" />
-                                                <span className="text-[10px] font-medium leading-none">{shortLabel}</span>
-                                            </a>
-                                        </Tooltip>
-                                    );
-                                }
-
-                                return (
-                                    <Tooltip key={tool.slug} title={tool.label} placement="right">
-                                        <Link href={`/${tool.slug}`} prefetch={false} className={itemClass}>
-                                            {active ? <span className="absolute -left-2 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-primary" /> : null}
-                                            <Icon className="size-[18px]" />
-                                            <span className="text-[10px] font-medium leading-none">{shortLabel}</span>
+                        <nav className={cn("thin-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto py-2", collapsed ? "items-center gap-1 px-2" : "gap-5 px-3")}>
+                            {/* 探索首页 */}
+                            <div className={cn("flex flex-col gap-0.5", collapsed && "w-full items-center")}>
+                                {!collapsed ? <div className="mb-1 px-3 font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground/75">创作</div> : null}
+                                {(() => {
+                                    const link = (
+                                        <Link
+                                            href="/"
+                                            prefetch={false}
+                                            className={cn(
+                                                "group relative flex items-center rounded-xl transition",
+                                                collapsed ? "size-10 justify-center" : "h-9 gap-3 px-3",
+                                                isHome ? "bg-primary/14 font-semibold text-foreground" : "text-muted-foreground hover:bg-muted/75 hover:text-foreground",
+                                            )}
+                                        >
+                                            {isHome ? <span className={cn("absolute top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-primary", collapsed ? "-left-2" : "-left-3")} /> : null}
+                                            <Compass className={cn("size-[17px] shrink-0", isHome ? "text-primary" : "opacity-80 group-hover:opacity-100")} />
+                                            {!collapsed ? <span className="truncate text-[13.5px]">探索发现</span> : null}
                                         </Link>
-                                    </Tooltip>
-                                );
-                            })}
+                                    );
+                                    return collapsed ? (
+                                        <Tooltip title="探索发现" placement="right">
+                                            {link}
+                                        </Tooltip>
+                                    ) : (
+                                        link
+                                    );
+                                })()}
+
+                                {sidebarGroups[0].slugs.map((toolSlug) => {
+                                    const tool = findTool(toolSlug);
+                                    if (!tool) return null;
+                                    const Icon = tool.icon;
+                                    const active = tool.slug === activeToolSlug;
+                                    const link = (
+                                        <Link
+                                            key={tool.slug}
+                                            href={`/${tool.slug}`}
+                                            prefetch={false}
+                                            className={cn(
+                                                "group relative flex items-center rounded-xl transition",
+                                                collapsed ? "size-10 justify-center" : "h-9 gap-3 px-3",
+                                                active ? "bg-primary/14 font-semibold text-foreground" : "text-muted-foreground hover:bg-muted/75 hover:text-foreground",
+                                            )}
+                                        >
+                                            {active ? <span className={cn("absolute top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-primary", collapsed ? "-left-2" : "-left-3")} /> : null}
+                                            <Icon className={cn("size-[17px] shrink-0", active ? "text-primary" : "opacity-80 group-hover:opacity-100")} />
+                                            {!collapsed ? <span className="truncate text-[13.5px]">{tool.label}</span> : null}
+                                        </Link>
+                                    );
+                                    return collapsed ? (
+                                        <Tooltip key={tool.slug} title={tool.label} placement="right">
+                                            {link}
+                                        </Tooltip>
+                                    ) : (
+                                        link
+                                    );
+                                })}
+                            </div>
+
+                            {sidebarGroups.slice(1).map((group) => (
+                                <div key={group.label} className={cn("flex flex-col gap-0.5", collapsed && "w-full items-center border-t border-border/60 pt-2")}>
+                                    {!collapsed ? <div className="mb-1 px-3 font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground/75">{group.label}</div> : null}
+                                    {group.slugs.map((toolSlug) => {
+                                        const tool = findTool(toolSlug);
+                                        if (!tool) return null;
+                                        const Icon = tool.icon;
+                                        const active = tool.slug === activeToolSlug;
+                                        const isExternal = "href" in tool && typeof tool.href === "string";
+                                        const itemClass = cn(
+                                            "group relative flex items-center rounded-xl transition",
+                                            collapsed ? "size-10 justify-center" : "h-9 gap-3 px-3",
+                                            active ? "bg-primary/14 font-semibold text-foreground" : "text-muted-foreground hover:bg-muted/75 hover:text-foreground",
+                                        );
+
+                                        const node = isExternal ? (
+                                            <a key={tool.slug} href={tool.href} target="_blank" rel="noreferrer" className={itemClass}>
+                                                <Icon className="size-[17px] shrink-0 opacity-80 group-hover:opacity-100" />
+                                                {!collapsed ? (
+                                                    <>
+                                                        <span className="min-w-0 flex-1 truncate text-[13.5px]">{tool.label}</span>
+                                                        <ArrowUpRight className="size-3.5 shrink-0 opacity-45 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-90" />
+                                                    </>
+                                                ) : null}
+                                            </a>
+                                        ) : (
+                                            <Link key={tool.slug} href={`/${tool.slug}`} prefetch={false} className={itemClass}>
+                                                {active ? <span className={cn("absolute top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-primary", collapsed ? "-left-2" : "-left-3")} /> : null}
+                                                <Icon className={cn("size-[17px] shrink-0", active ? "text-primary" : "opacity-80 group-hover:opacity-100")} />
+                                                {!collapsed ? <span className="truncate text-[13.5px]">{tool.label}</span> : null}
+                                            </Link>
+                                        );
+
+                                        return collapsed ? (
+                                            <Tooltip key={tool.slug} title={tool.label} placement="right">
+                                                {node}
+                                            </Tooltip>
+                                        ) : (
+                                            node
+                                        );
+                                    })}
+                                </div>
+                            ))}
                         </nav>
 
-                        <div className="mt-2 flex w-full shrink-0 flex-col items-center border-t border-border pt-3">
-                            <UserStatusActions variant="rail" />
+                        <div className={cn("mt-auto shrink-0 border-t border-border/70", collapsed ? "flex flex-col items-center px-2 py-3" : "p-3")}>
+                            <UserStatusActions variant={collapsed ? "rail" : "sidebar"} />
                         </div>
                     </aside>
 
@@ -119,8 +200,8 @@ export function AppTopNav() {
                                 <Menu className="size-4.5" />
                             </button>
                             <Link href="/" prefetch={false} className="flex items-center gap-2 text-foreground">
-                                <img src="/brand-mark.png" alt="" className="size-6 shrink-0 rounded-full object-cover ring-1 ring-border" />
-                                <span className="text-[15px] font-semibold tracking-[-0.02em]">幻图</span>
+                                <img src="/brand-mark.png" alt="" className="size-6 shrink-0 rounded-lg object-cover" />
+                                <span className="text-[15px] font-bold tracking-[-0.02em]">幻图</span>
                             </Link>
                         </div>
                         <div className="flex items-center gap-1">

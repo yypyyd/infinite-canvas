@@ -50,12 +50,12 @@ export default function PromptsPage() {
             <main className="thin-scrollbar relative min-h-0 flex-1 overflow-y-auto" onScroll={handleListScroll}>
                 <div className="pointer-events-none absolute inset-x-0 top-0 h-48 bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(139,92,246,0.14),transparent_72%)] dark:bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(192,132,252,0.14),transparent_72%)]" />
 
-                <header className="sticky top-0 z-20 border-b border-border/70 bg-background/85 px-5 py-4 backdrop-blur-xl sm:px-8">
-                    <div className="mx-auto flex max-w-[1680px] flex-col gap-3">
+                <header className="sticky top-0 z-20 border-b border-border/60 bg-background/85 px-5 py-3.5 backdrop-blur-xl sm:px-7">
+                    <div className="flex flex-col gap-3">
                         <div className="flex flex-wrap items-center justify-between gap-3">
                             <div className="flex items-center gap-3">
-                                <h1 className="text-xl font-bold tracking-[-0.03em] sm:text-2xl">灵感库</h1>
-                                <span className="rounded-full border border-border bg-card px-2.5 py-0.5 font-mono text-xs tabular-nums text-muted-foreground">{totalPrompts} 条模板</span>
+                                <h1 className="text-xl font-bold tracking-[-0.03em]">灵感库</h1>
+                                <span className="rounded-full bg-surface-2 px-2.5 py-0.5 font-mono text-xs tabular-nums text-muted-foreground">{totalPrompts} 条模板</span>
                             </div>
                             <div className="w-full sm:w-80">
                                 <Input
@@ -95,14 +95,14 @@ export default function PromptsPage() {
                     </div>
                 </header>
 
-                <div className="mx-auto max-w-[1680px] px-5 py-6 sm:px-8">
+                <div className="w-full px-5 py-6 sm:px-7">
                     {query.isLoading ? (
                         <div className="flex h-60 items-center justify-center">
                             <Spin />
                         </div>
                     ) : (
                         <>
-                            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+                            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
                                 {promptItems.map((item) => (
                                     <PromptCard
                                         key={item.id}

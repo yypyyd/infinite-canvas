@@ -773,114 +773,99 @@ export default function VideoPage() {
                 </div>
             </div>
 
-            <aside className={`hidden shrink-0 flex-col border-l border-border/65 bg-sidebar/88 transition-[width] duration-200 lg:flex ${historyExpanded ? "w-[316px] xl:w-[356px]" : "w-[52px] items-center py-3"}`}>
-                {historyExpanded ? (
-                    <>
-                        <div className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3.5">
-                            <div className="flex min-w-0 items-center gap-2">
-                                <History className="size-4 shrink-0 text-primary" />
-                                <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground">生成记录</span>
-                                <span className="rounded-full bg-surface-2 px-2 py-0.5 font-mono text-[10.5px] leading-none tabular-nums text-muted-foreground">{logs.length}</span>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1">
-                                <button
-                                    type="button"
-                                    onClick={() => setLogsOpen(true)}
-                                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-muted-foreground transition hover:bg-surface-2 hover:text-foreground"
-                                    title="批量管理记录"
-                                >
-                                    <CheckSquare className="size-3.5" />
-                                    <span className="text-[11.5px] font-medium leading-none">管理</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setHistoryExpanded(false)}
-                                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-muted-foreground transition hover:bg-surface-2 hover:text-foreground"
-                                    title="收起生成记录"
-                                >
-                                    <PanelRightClose className="size-3.5" />
-                                    <span className="text-[11.5px] font-medium leading-none">收起</span>
-                                </button>
-                            </div>
+            {historyExpanded ? (
+                <aside className="hidden w-[316px] shrink-0 flex-col border-l border-border/65 bg-sidebar/88 lg:flex xl:w-[356px]">
+                    <div className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3.5">
+                        <div className="flex min-w-0 items-center gap-2">
+                            <History className="size-4 shrink-0 text-primary" />
+                            <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground">生成记录</span>
+                            <span className="rounded-full bg-surface-2 px-2 py-0.5 font-mono text-[10.5px] leading-none tabular-nums text-muted-foreground">{logs.length}</span>
                         </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                            <button
+                                type="button"
+                                onClick={() => setLogsOpen(true)}
+                                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-muted-foreground transition hover:bg-surface-2 hover:text-foreground"
+                                title="批量管理记录"
+                            >
+                                <CheckSquare className="size-3.5" />
+                                <span className="text-[11.5px] font-medium leading-none">管理</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setHistoryExpanded(false)}
+                                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-muted-foreground transition hover:bg-surface-2 hover:text-foreground"
+                                title="收起生成记录"
+                            >
+                                <PanelRightClose className="size-3.5" />
+                                <span className="text-[11.5px] font-medium leading-none">收起</span>
+                            </button>
+                        </div>
+                    </div>
 
-                        <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
-                            {logs.map((log) => {
-                                const active = previewLog?.id === log.id;
-                                const coverRef = log.keyframes[0] || log.references[0];
-                                return (
-                                    <button
-                                        key={log.id}
-                                        type="button"
-                                        onClick={() => previewGenerationLog(log)}
-                                        className={`group flex w-full shrink-0 cursor-pointer items-stretch gap-3 rounded-2xl border p-2.5 text-left transition ${
-                                            active ? "border-primary/65 bg-accent-soft/75 shadow-[0_0_24px_-8px_rgba(139,92,246,0.5)]" : "border-border/75 bg-card/75 hover:border-primary/40 hover:bg-card"
-                                        }`}
-                                    >
-                                        <div className="relative h-[64px] w-[96px] shrink-0 overflow-hidden rounded-xl border border-border/70 bg-surface-2">
-                                            {coverRef?.dataUrl ? (
-                                                <img
-                                                    src={resolveImageVariantUrl(coverRef.storageKey, coverRef.dataUrl, "thumb")}
-                                                    alt={log.title}
-                                                    loading="lazy"
-                                                    decoding="async"
-                                                    className="size-full object-cover transition duration-300 group-hover:scale-105"
-                                                />
-                                            ) : log.video?.url ? (
-                                                <video src={log.video.url} muted playsInline preload="metadata" className="pointer-events-none size-full object-cover" />
+                    <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
+                        {logs.map((log) => {
+                            const active = previewLog?.id === log.id;
+                            const coverRef = log.keyframes[0] || log.references[0];
+                            return (
+                                <button
+                                    key={log.id}
+                                    type="button"
+                                    onClick={() => previewGenerationLog(log)}
+                                    className={`group flex w-full shrink-0 cursor-pointer items-stretch gap-3 rounded-2xl border p-2.5 text-left transition ${
+                                        active ? "border-primary/65 bg-accent-soft/75 shadow-[0_0_24px_-8px_rgba(139,92,246,0.5)]" : "border-border/75 bg-card/75 hover:border-primary/40 hover:bg-card"
+                                    }`}
+                                >
+                                    <div className="relative h-[64px] w-[96px] shrink-0 overflow-hidden rounded-xl border border-border/70 bg-surface-2">
+                                        {coverRef?.dataUrl ? (
+                                            <img
+                                                src={resolveImageVariantUrl(coverRef.storageKey, coverRef.dataUrl, "thumb")}
+                                                alt={log.title}
+                                                loading="lazy"
+                                                decoding="async"
+                                                className="size-full object-cover transition duration-300 group-hover:scale-105"
+                                            />
+                                        ) : log.video?.url ? (
+                                            <video src={log.video.url} muted playsInline preload="metadata" className="pointer-events-none size-full object-cover" />
+                                        ) : (
+                                            <span className="flex size-full items-center justify-center bg-gradient-to-br from-surface-2 to-accent-soft/40 text-muted-foreground">
+                                                {log.status === "生成中" ? <LoaderCircle className="size-5 animate-spin text-primary" /> : <VideoIcon className="size-5 text-primary/75" />}
+                                            </span>
+                                        )}
+                                        <span className="absolute bottom-1 right-1 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-white backdrop-blur-sm">{log.seconds}s</span>
+                                    </div>
+
+                                    <div className="flex min-w-0 flex-1 flex-col justify-between py-0.5">
+                                        <span className="line-clamp-2 text-[12.5px] font-medium leading-[1.4] text-foreground">{log.prompt || log.title}</span>
+                                        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+                                            {log.status === "生成中" ? (
+                                                <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-[10.5px] font-medium leading-none text-primary">
+                                                    <LoaderCircle className="size-2.5 animate-spin" />
+                                                    <span>生成中</span>
+                                                </span>
+                                            ) : log.status !== "成功" ? (
+                                                <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-[10.5px] font-medium leading-none text-destructive">{log.status}</span>
                                             ) : (
-                                                <span className="flex size-full items-center justify-center bg-gradient-to-br from-surface-2 to-accent-soft/40 text-muted-foreground">
-                                                    {log.status === "生成中" ? <LoaderCircle className="size-5 animate-spin text-primary" /> : <VideoIcon className="size-5 text-primary/75" />}
+                                                <span className="font-mono text-[10.5px] leading-none text-muted-foreground">
+                                                    {log.resolution}p · {log.size}
                                                 </span>
                                             )}
-                                            <span className="absolute bottom-1 right-1 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-white backdrop-blur-sm">{log.seconds}s</span>
+                                            <span className="truncate font-mono text-[10.5px] leading-none tabular-nums text-muted-foreground/80">{log.time.replace(/^\d{4}\//, "")}</span>
                                         </div>
-
-                                        <div className="flex min-w-0 flex-1 flex-col justify-between py-0.5">
-                                            <span className="line-clamp-2 text-[12.5px] font-medium leading-[1.4] text-foreground">{log.prompt || log.title}</span>
-                                            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-                                                {log.status === "生成中" ? (
-                                                    <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-[10.5px] font-medium leading-none text-primary">
-                                                        <LoaderCircle className="size-2.5 animate-spin" />
-                                                        <span>生成中</span>
-                                                    </span>
-                                                ) : log.status !== "成功" ? (
-                                                    <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-[10.5px] font-medium leading-none text-destructive">{log.status}</span>
-                                                ) : (
-                                                    <span className="font-mono text-[10.5px] leading-none text-muted-foreground">
-                                                        {log.resolution}p · {log.size}
-                                                    </span>
-                                                )}
-                                                <span className="truncate font-mono text-[10.5px] leading-none tabular-nums text-muted-foreground/80">{log.time.replace(/^\d{4}\//, "")}</span>
-                                            </div>
-                                        </div>
-                                    </button>
-                                );
-                            })}
-                            {!logs.length ? (
-                                <div className="flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-border/80 p-6 text-center">
-                                    <Film className="size-5 text-muted-foreground/60" />
-                                    <span className="mt-2 text-xs font-medium text-muted-foreground">暂无视频记录</span>
-                                    <span className="mt-1 text-[11px] text-muted-foreground/75">生成完成后成片会自动归档于此</span>
-                                </div>
-                            ) : null}
-                        </div>
-                    </>
-                ) : (
-                    <div className="flex flex-col items-center gap-2.5 px-1.5">
-                        <button
-                            type="button"
-                            onClick={() => setHistoryExpanded(true)}
-                            className="flex w-10 cursor-pointer flex-col items-center gap-1.5 rounded-2xl border border-primary/35 bg-accent-soft/80 px-1 py-3 text-primary transition hover:bg-primary hover:text-white"
-                            title="展开生成记录"
-                        >
-                            <PanelRightOpen className="size-4 shrink-0" />
-                            <span className="text-[11px] font-semibold leading-tight tracking-widest [writing-mode:vertical-rl]">展开记录</span>
-                            <span className="rounded-full bg-background/80 px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums text-foreground">{logs.length}</span>
-                        </button>
+                                    </div>
+                                </button>
+                            );
+                        })}
+                        {!logs.length ? (
+                            <div className="flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-border/80 p-6 text-center">
+                                <Film className="size-5 text-muted-foreground/60" />
+                                <span className="mt-2 text-xs font-medium text-muted-foreground">暂无视频记录</span>
+                                <span className="mt-1 text-[11px] text-muted-foreground/75">生成完成后成片会自动归档于此</span>
+                            </div>
+                        ) : null}
                     </div>
-                )}
-            </aside>
+                </aside>
+            ) : null}
 
             <input
                 ref={fileInputRef}

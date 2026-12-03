@@ -40,7 +40,7 @@ export default function ApiIntegrationIndexPage() {
                     ),
                     code: (
                         <Sample
-                            code={`curl ${endpoint}/images/generations \\\n  -H "Authorization: Bearer ic_live_..." \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "model": "模型广场里的 ID",\n    "prompt": "白色背景的运动鞋主图",\n    "size": "1024x1024"\n  }'`}
+                            code={`curl ${endpoint}/images/generations \\\n  -H "Authorization: Bearer ic_live_..." \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "model": "模型广场里的 ID",\n    "prompt": "清晨薄雾中的极简玻璃建筑，柔和自然光影",\n    "size": "1024x1024"\n  }'`}
                         />
                     ),
                 },

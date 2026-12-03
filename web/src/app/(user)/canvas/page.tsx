@@ -29,7 +29,7 @@ export default function CanvasPage() {
     const enterProject = (id: string) => {
         router.push(`/canvas/${id}`);
     };
-    const createAndEnter = (title = `商品项目 ${projects.length + 1}`) => enterProject(createProject(title));
+    const createAndEnter = (title = `画布项目 ${projects.length + 1}`) => enterProject(createProject(title));
     const importCanvas = async (file?: File) => {
         if (!file) return;
         try {

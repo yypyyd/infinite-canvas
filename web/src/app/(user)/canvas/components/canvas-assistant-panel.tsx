@@ -2282,10 +2282,10 @@ function agentConfirmationDetail(confirmation: NonNullable<CanvasAssistantMessag
 function buildCanvasSuggestions(nodes: CanvasNodeData[], connections: CanvasConnection[]): CanvasSuggestion[] {
     if (!nodes.length) {
         return [
-            { id: "starter-main-image", title: "商品主图", description: "生成适合电商首屏的商品视觉", prompt: "为商品策划并生成一张干净、有明确视觉焦点的电商主图。" },
-            { id: "starter-scene", title: "场景图", description: "把商品放进真实使用场景", prompt: "为商品生成一张真实自然的使用场景图，突出用途和氛围。" },
-            { id: "starter-detail", title: "详情页文案", description: "梳理卖点和详情页内容结构", prompt: "规划一套中文电商详情页文案，包含核心卖点、功能说明和购买理由。" },
-            { id: "starter-video", title: "短视频脚本", description: "输出可直接拍摄的带货脚本", prompt: "创作一份 30 秒中文商品短视频脚本，包含开场钩子、卖点展示和行动引导。" },
+            { id: "starter-main-image", title: "概念视觉海报", description: "策划并生成一张高质感主题视觉图", prompt: "策划并生成一张干净、有强烈视觉焦点与电影级光影的概念艺术主视觉。" },
+            { id: "starter-scene", title: "氛围场景延展", description: "将主体自然融入更具故事感的空间环境", prompt: "生成一张具有自然光影层次与故事氛围的沉浸式场景视觉图。" },
+            { id: "starter-detail", title: "视觉叙事文案", description: "梳理画面主题、创意亮点与多屏叙事结构", prompt: "围绕当前创意主题规划一套简洁有力的中文视觉叙事文案与分屏结构。" },
+            { id: "starter-video", title: "分镜视频脚本", description: "输出可直接用于 AI 视频生成的镜头脚本", prompt: "创作一份 30 秒电影感短视频分镜脚本，包含开场运镜、情绪推进与画面节奏。" },
         ];
     }
     const suggestions: CanvasSuggestion[] = [];
@@ -2295,17 +2295,17 @@ function buildCanvasSuggestions(nodes: CanvasNodeData[], connections: CanvasConn
     if (imageNodes.length >= 2 && imageNodes.length <= 20 && textNodes.length === 0) {
         suggestions.push({
             id: "add-copy",
-            title: "为图片补充文案",
-            description: `当前有 ${imageNodes.length} 张图片但还没有文案节点，我可以为每张图片生成一句卖点。`,
-            prompt: "为画布上的每张图片生成一句贴合画面、简短有力的中文卖点文案，并放在对应图片的右侧。",
+            title: "为图片补充配文",
+            description: `当前有 ${imageNodes.length} 张图片但还没有文案节点，我可以为每张图片生成一句凝练配文。`,
+            prompt: "为画布上的每张图片生成一句贴合画面氛围、简短有力的中文创意配文，并放在对应图片的右侧。",
         });
     }
     if (imageNodes.length > 0) {
         suggestions.push({
             id: "scene-extension",
-            title: "扩展商品场景",
-            description: "基于画布图片继续生成不同使用场景。",
-            prompt: "参考画布上的商品图片，再生成一张真实自然的使用场景图，保持商品主体一致。",
+            title: "延展同风格场景",
+            description: "基于画布图片继续生成不同视角与光影场景。",
+            prompt: "参考画布上的图片，再生成一张保持主体与美术风格一致的新场景延展视觉图。",
         });
     }
     if (videoNodes.length > 0 && textNodes.length === 0) {
@@ -2319,9 +2319,9 @@ function buildCanvasSuggestions(nodes: CanvasNodeData[], connections: CanvasConn
     if (imageNodes.length >= 2 && nodes.length <= 20 && connections.length < 2) {
         suggestions.push({
             id: "detail-structure",
-            title: "规划详情页结构",
-            description: "把现有图片组织成完整的详情页叙事。",
-            prompt: "分析画布上的图片，为它们规划一套电商详情页结构，并补充每一屏需要的中文标题和卖点文案。",
+            title: "编排故事板结构",
+            description: "把现有图片串联成完整的视觉叙事故事板。",
+            prompt: "分析画布上的图片，为它们编排一套连贯的视觉故事板结构，并补充每一幕的中文标题与旁白说明。",
         });
     }
     return suggestions.slice(0, 3);

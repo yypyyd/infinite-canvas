@@ -467,14 +467,15 @@ export default function VideoPage() {
             <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                 <div className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(139,92,246,0.16),transparent_72%)] dark:bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(192,132,252,0.16),transparent_72%)]" />
 
-                <header className="relative z-10 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background/80 px-4 backdrop-blur-md lg:px-6">
+                <header className="relative z-10 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-border/50 bg-background/80 px-5 backdrop-blur-md lg:px-7">
                     <div className="flex min-w-0 items-center gap-3">
-                        <h1 className="shrink-0 text-[15px] font-bold tracking-[-0.02em]">AI 视频</h1>
+                        <h1 className="shrink-0 text-[16px] font-bold tracking-[-0.02em]">AI 视频</h1>
+                        {model ? <span className="hidden truncate rounded-md bg-surface-2/90 px-2 py-0.5 font-mono text-[11px] text-muted-foreground sm:inline-flex">{modelDefinition?.name || model}</span> : null}
                         {previewLog ? (
-                            <span className="hidden truncate rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-primary sm:inline-flex">历史 · {previewLog.title}</span>
-                        ) : (
-                            <span className="hidden truncate text-xs text-muted-foreground sm:inline">可灵 Kling 免费使用{fileMaxAgeDays ? ` · 视频保留 ${fileMaxAgeDays} 天，请及时下载` : ""}</span>
-                        )}
+                            <span className="hidden truncate rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-primary md:inline-flex">历史 · {previewLog.title}</span>
+                        ) : fileMaxAgeDays ? (
+                            <span className="hidden truncate text-xs text-muted-foreground lg:inline">视频保留 {fileMaxAgeDays} 天，请及时下载</span>
+                        ) : null}
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
                         {running ? (
@@ -636,33 +637,51 @@ export default function VideoPage() {
                             </div>
                         ) : null}
 
-                        <textarea
-                            value={prompt}
-                            onChange={(event) => setPrompt(event.target.value)}
-                            onKeyDown={(event) => {
-                                if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && canGenerate && !running) {
-                                    event.preventDefault();
-                                    void generate();
-                                }
-                            }}
-                            onPaste={(event) => {
-                                if (!referenceCapabilities.image) return;
-                                const pastedImages = Array.from(event.clipboardData?.files || []).filter((file) => file.type.startsWith("image/"));
-                                if (pastedImages.length) void addReferences(pastedImages, "references");
-                            }}
-                            rows={2}
-                            placeholder="描述镜头运动、主体动作、场景氛围与光影风格（Ctrl + Enter 快速生成）"
-                            className="thin-scrollbar max-h-36 w-full resize-none bg-transparent px-1.5 py-1 text-sm leading-6 text-foreground placeholder:text-muted-foreground outline-none"
-                        />
+                        <div className="rounded-xl border border-border/70 bg-background/45 px-3.5 py-2 transition focus-within:border-primary/45">
+                            <textarea
+                                value={prompt}
+                                onChange={(event) => setPrompt(event.target.value)}
+                                onKeyDown={(event) => {
+                                    if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && canGenerate && !running) {
+                                        event.preventDefault();
+                                        void generate();
+                                    }
+                                }}
+                                onPaste={(event) => {
+                                    if (!referenceCapabilities.image) return;
+                                    const pastedImages = Array.from(event.clipboardData?.files || []).filter((file) => file.type.startsWith("image/"));
+                                    if (pastedImages.length) void addReferences(pastedImages, "references");
+                                }}
+                                rows={2}
+                                placeholder="描述镜头运动、主体动作、场景氛围与光影风格（Ctrl + Enter 快速生成）"
+                                className="thin-scrollbar max-h-32 w-full resize-none bg-transparent text-sm leading-6 text-foreground placeholder:text-muted-foreground/75 outline-none"
+                            />
+                        </div>
 
-                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
                             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                <ModelPicker
+                                    config={effectiveConfig}
+                                    value={model}
+                                    onChange={handleVideoModelChange}
+                                    capability="video"
+                                    side="top"
+                                    className="!h-8 max-w-[175px] !rounded-xl !border-border/80 !bg-surface-2/80 !px-2.5 !text-xs"
+                                    onMissingConfig={() => openConfigDialog(false)}
+                                />
+                                <CanvasVideoSettingsPopover
+                                    config={popoverConfig}
+                                    placement="topLeft"
+                                    onConfigChange={(key, value) => updateConfig(key, value)}
+                                    buttonClassName="!h-8 !max-w-[170px] !justify-start !rounded-xl !border !border-border/80 !px-2.5 !text-xs"
+                                />
+
                                 {supportsKeyframes ? (
                                     <Tooltip title={`上传首帧、中间帧或尾帧（与参考图合计 ${imageCount}/${imageReferenceLimit}）`}>
                                         <button
                                             type="button"
                                             disabled={uploading || imageCount >= imageReferenceLimit}
-                                            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface-2/80 px-2.5 text-muted-foreground transition hover:border-primary/45 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
+                                            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-border/80 bg-surface-2/75 px-2.5 text-muted-foreground transition hover:border-primary/45 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
                                             onClick={() => triggerUpload("keyframes")}
                                         >
                                             <Film className="size-3.5" />
@@ -676,12 +695,12 @@ export default function VideoPage() {
                                         <button
                                             type="button"
                                             disabled={uploading}
-                                            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface-2/80 px-2.5 text-muted-foreground transition hover:border-primary/45 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
+                                            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-border/80 bg-surface-2/75 px-2.5 text-muted-foreground transition hover:border-primary/45 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
                                             onClick={() => triggerUpload("references")}
                                         >
                                             {uploading ? <LoaderCircle className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
                                             <span className="text-xs font-medium leading-none">
-                                                {references.length + videoReferences.length + audioReferences.length ? `参考 ${references.length + videoReferences.length + audioReferences.length}` : "参考素材"}
+                                                {references.length + videoReferences.length + audioReferences.length ? `参考 ${references.length + videoReferences.length + audioReferences.length}` : "参考"}
                                             </span>
                                         </button>
                                     </Tooltip>
@@ -692,7 +711,7 @@ export default function VideoPage() {
                                         <button
                                             type="button"
                                             disabled={uploading || imageCount >= imageReferenceLimit}
-                                            className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-2/80 text-muted-foreground transition hover:border-primary/45 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
+                                            className="flex size-8 cursor-pointer items-center justify-center rounded-xl border border-border/80 bg-surface-2/75 text-muted-foreground transition hover:border-primary/45 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
                                             onClick={() => void addReferencesFromClipboard("references")}
                                             aria-label="从剪贴板读取参考图"
                                         >
@@ -704,7 +723,7 @@ export default function VideoPage() {
                                 <Tooltip title="灵感模板">
                                     <button
                                         type="button"
-                                        className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-2/80 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
+                                        className="flex size-8 cursor-pointer items-center justify-center rounded-xl border border-border/80 bg-surface-2/75 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
                                         onClick={() => setPromptDialogOpen(true)}
                                         aria-label="灵感模板"
                                     >
@@ -714,43 +733,25 @@ export default function VideoPage() {
                                 <Tooltip title="我的素材">
                                     <button
                                         type="button"
-                                        className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-2/80 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
+                                        className="flex size-8 cursor-pointer items-center justify-center rounded-xl border border-border/80 bg-surface-2/75 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
                                         onClick={() => setAssetPickerOpen(true)}
                                         aria-label="我的素材"
                                     >
                                         <FolderPlus className="size-3.5" />
                                     </button>
                                 </Tooltip>
-
-                                <span className="mx-0.5 hidden h-4 w-px bg-border sm:inline-block" />
-
-                                <ModelPicker
-                                    config={effectiveConfig}
-                                    value={model}
-                                    onChange={handleVideoModelChange}
-                                    capability="video"
-                                    side="top"
-                                    className="!h-8 max-w-[175px] !border-border !bg-surface-2/80 !px-2.5 !text-xs"
-                                    onMissingConfig={() => openConfigDialog(false)}
-                                />
-                                <CanvasVideoSettingsPopover
-                                    config={popoverConfig}
-                                    placement="topLeft"
-                                    onConfigChange={(key, value) => updateConfig(key, value)}
-                                    buttonClassName="!h-8 !max-w-[170px] !justify-start !rounded-full !border !border-border !px-2.5 !text-xs"
-                                />
                             </div>
 
                             <button
                                 type="button"
                                 disabled={!canGenerate || running}
                                 onClick={() => void generate()}
-                                className="studio-gradient-btn inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full px-5 transition disabled:cursor-not-allowed disabled:opacity-45"
+                                className="studio-gradient-btn inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl px-5 transition disabled:cursor-not-allowed disabled:opacity-45"
                             >
                                 {running ? <LoaderCircle className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
-                                <span className="text-sm font-semibold leading-none">{running ? "生成中" : "开始生成"}</span>
+                                <span className="text-xs font-semibold leading-none text-white">{running ? "生成中" : "开始生成"}</span>
                                 {creditQuote.matched ? (
-                                    <span className="inline-flex items-center gap-0.5 rounded-full bg-white/18 px-2 py-0.5 font-mono text-[11px] font-medium leading-none tabular-nums">
+                                    <span className="inline-flex items-center gap-0.5 rounded-full bg-white/18 px-2 py-0.5 font-mono text-[11px] font-medium leading-none tabular-nums text-white">
                                         <CreditSymbol />
                                         {creditQuote.credits.toLocaleString()}
                                     </span>
@@ -761,7 +762,7 @@ export default function VideoPage() {
                 </div>
             </div>
 
-            <aside className="hidden w-[76px] shrink-0 flex-col items-center border-l border-border/80 bg-sidebar/80 py-3 lg:flex">
+            <aside className="hidden w-[72px] shrink-0 flex-col items-center border-l border-border/60 bg-sidebar/80 py-3.5 lg:flex">
                 <div className="flex flex-col items-center gap-2">
                     <Tooltip title="新建会话" placement="left">
                         <button

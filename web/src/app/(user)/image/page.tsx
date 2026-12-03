@@ -10,7 +10,8 @@ import { flushActiveWorkspaceChanges } from "@/components/layout/workspace-provi
 import { ModelPicker } from "@/components/model-picker";
 import { PromptSelectDialog } from "@/components/prompts/prompt-select-dialog";
 import { CreditSymbol, requestCreditQuote } from "@/constant/credits";
-import { commercePresets, findCommercePreset } from "@/constant/commerce-presets";
+import { findCommercePreset } from "@/constant/commerce-presets";
+import { creativePresets, findCreativePreset } from "@/constant/creative-presets";
 import { imageReferenceLabel } from "@/lib/image-reference-prompt";
 import { useOpenMedia } from "@/hooks/use-open-media";
 import { supportsImageQuality, supportsImageReferences, clampImageConfigForModel } from "@/lib/image-model-capabilities";
@@ -109,6 +110,7 @@ export default function ImagePage() {
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
     const model = effectiveConfig.imageModel || effectiveConfig.model;
+    const modelDefinition = managedModels?.find((item) => item.id === model);
     const supportsReferences = supportsImageReferences(model, managedModels);
     const supportsQuality = supportsImageQuality(model);
     const imageOperation = supportsReferences && references.length ? "edit" : "generation";
@@ -136,7 +138,8 @@ export default function ImagePage() {
 
     useEffect(() => {
         const params = new URLSearchParams(window.location.search);
-        const preset = findCommercePreset(params.get("preset"));
+        const presetId = params.get("preset");
+        const preset = findCreativePreset(presetId) || findCommercePreset(presetId);
         const promptParam = params.get("prompt");
         if (preset) setPrompt(preset.prompt);
         else if (promptParam) setPrompt(promptParam);
@@ -441,20 +444,27 @@ export default function ImagePage() {
     };
 
     const resultGridClass =
-        results.length === 1 ? "mx-auto grid max-w-xl grid-cols-1 gap-5" : results.length === 2 ? "mx-auto grid max-w-4xl grid-cols-1 gap-5 sm:grid-cols-2" : "mx-auto grid max-w-[1440px] grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4";
+        results.length === 1
+            ? "mx-auto grid max-w-xl grid-cols-1 gap-5"
+            : results.length === 2
+              ? "mx-auto grid max-w-4xl grid-cols-1 gap-5 sm:grid-cols-2"
+              : results.length === 3
+                ? "mx-auto grid max-w-6xl grid-cols-1 gap-4 sm:grid-cols-3"
+                : "mx-auto grid max-w-[1440px] grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4";
 
     return (
         <div className="flex h-full min-h-0 overflow-hidden bg-background text-foreground">
             <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                 <div className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(139,92,246,0.16),transparent_72%)] dark:bg-[radial-gradient(ellipse_65%_55%_at_50%_-20%,rgba(192,132,252,0.16),transparent_72%)]" />
 
-                <header className="relative z-10 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background/80 px-4 backdrop-blur-md lg:px-6">
+                <header className="relative z-10 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-border/50 bg-background/80 px-5 backdrop-blur-md lg:px-7">
                     <div className="flex min-w-0 items-center gap-3">
-                        <h1 className="shrink-0 text-[15px] font-bold tracking-[-0.02em]">AI 生图</h1>
+                        <h1 className="shrink-0 text-[16px] font-bold tracking-[-0.02em]">AI 生图</h1>
+                        {model ? <span className="hidden truncate rounded-md bg-surface-2/90 px-2 py-0.5 font-mono text-[11px] text-muted-foreground sm:inline-flex">{modelDefinition?.name || model}</span> : null}
                         {previewLog ? (
-                            <span className="hidden truncate rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-primary sm:inline-flex">历史 · {previewLog.title}</span>
+                            <span className="hidden truncate rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-primary md:inline-flex">历史 · {previewLog.title}</span>
                         ) : fileMaxAgeDays ? (
-                            <span className="hidden truncate text-xs text-muted-foreground sm:inline">生成图片保留 {fileMaxAgeDays} 天，请及时下载</span>
+                            <span className="hidden truncate text-xs text-muted-foreground lg:inline">图片保留 {fileMaxAgeDays} 天，请及时下载</span>
                         ) : null}
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
@@ -475,18 +485,20 @@ export default function ImagePage() {
                     </div>
                 </header>
 
-                <main className={`thin-scrollbar relative min-h-0 flex-1 overflow-y-auto px-4 pt-5 lg:px-7 ${references.length ? "pb-72" : "pb-56"}`}>
+                <main className={`thin-scrollbar relative min-h-0 flex-1 overflow-y-auto px-5 pt-6 lg:px-8 ${references.length ? "pb-72" : "pb-56"}`}>
                     {results.length ? (
-                        <div className={resultGridClass}>
-                            {results.map((result, index) =>
-                                result.status === "success" && result.image ? (
-                                    <ResultImageCard key={result.id} image={result.image} index={index} canEdit={supportsReferences} onEdit={addResultToReferences} onDownload={downloadImage} onSaveAsset={saveResultToAssets} />
-                                ) : result.status === "failed" ? (
-                                    <FailedImageCard key={result.id} error={result.error || "生成失败"} onRetry={() => retryResult(index)} />
-                                ) : (
-                                    <PendingImageCard key={result.id} />
-                                ),
-                            )}
+                        <div className="flex min-h-[calc(100%-2rem)] items-center">
+                            <div className={`w-full ${resultGridClass}`}>
+                                {results.map((result, index) =>
+                                    result.status === "success" && result.image ? (
+                                        <ResultImageCard key={result.id} image={result.image} index={index} canEdit={supportsReferences} onEdit={addResultToReferences} onDownload={downloadImage} onSaveAsset={saveResultToAssets} />
+                                    ) : result.status === "failed" ? (
+                                        <FailedImageCard key={result.id} error={result.error || "生成失败"} onRetry={() => retryResult(index)} />
+                                    ) : (
+                                        <PendingImageCard key={result.id} />
+                                    ),
+                                )}
+                            </div>
                         </div>
                     ) : (
                         <div className="mx-auto flex min-h-[calc(100%-1rem)] max-w-4xl flex-col items-center justify-center py-6 text-center">
@@ -494,27 +506,24 @@ export default function ImagePage() {
                                 <ImagePlus className="size-5" />
                             </span>
                             <h2 className="text-2xl font-bold tracking-[-0.03em] sm:text-3xl">开始你的视觉创作</h2>
-                            <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">在下方创作舱输入描述或直接粘贴参考图，也可点选场景模板快速开拍。</p>
+                            <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">在下方暗房创作舱输入描述或直接粘贴参考图，也可点选风格预设快速开拍。</p>
 
                             <div className="mt-7 grid w-full grid-cols-2 gap-2.5 text-left sm:grid-cols-3">
-                                {commercePresets.map((preset, idx) => {
-                                    const thumb = `/home-gallery/home-v3-${String((idx % 9) + 4).padStart(2, "0")}.webp`;
-                                    return (
-                                        <button
-                                            key={preset.id}
-                                            type="button"
-                                            className="group flex cursor-pointer items-center gap-3 overflow-hidden rounded-2xl bg-card/85 p-2 text-left transition hover:-translate-y-0.5 hover:bg-card hover:shadow-[var(--shadow-gallery)]"
-                                            onClick={() => setPrompt(preset.prompt)}
-                                            title={preset.description}
-                                        >
-                                            <img src={thumb} alt="" loading="lazy" decoding="async" className="size-12 shrink-0 rounded-xl object-cover transition duration-500 group-hover:scale-105" />
-                                            <span className="min-w-0 flex-1 pr-1">
-                                                <span className="block truncate text-xs font-semibold text-foreground group-hover:text-primary">{preset.title}</span>
-                                                <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">{preset.description}</span>
-                                            </span>
-                                        </button>
-                                    );
-                                })}
+                                {creativePresets.map((preset) => (
+                                    <button
+                                        key={preset.id}
+                                        type="button"
+                                        className="group flex cursor-pointer items-center gap-3 overflow-hidden rounded-2xl bg-card/85 p-2 text-left transition hover:-translate-y-0.5 hover:bg-card hover:shadow-[var(--shadow-gallery)]"
+                                        onClick={() => setPrompt(preset.prompt)}
+                                        title={preset.description}
+                                    >
+                                        <img src={preset.thumb} alt="" loading="lazy" decoding="async" className="size-12 shrink-0 rounded-xl object-cover transition duration-500 group-hover:scale-105" />
+                                        <span className="min-w-0 flex-1 pr-1">
+                                            <span className="block truncate text-xs font-semibold text-foreground group-hover:text-primary">{preset.title}</span>
+                                            <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">{preset.description}</span>
+                                        </span>
+                                    </button>
+                                ))}
                             </div>
 
                             <div className="mt-5 flex flex-wrap justify-center gap-5">
@@ -531,11 +540,11 @@ export default function ImagePage() {
                     )}
                 </main>
 
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center bg-gradient-to-t from-background via-background/85 to-transparent px-3 pb-3.5 pt-10 sm:px-6 sm:pb-4">
-                    <div className="studio-glass pointer-events-auto w-full max-w-[840px] rounded-[26px] p-3 transition focus-within:border-primary/45">
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center bg-gradient-to-t from-background via-background/90 to-transparent px-3 pb-4 pt-12 sm:px-6 sm:pb-5">
+                    <div className="studio-glass pointer-events-auto w-full max-w-[780px] rounded-[24px] p-3.5 transition focus-within:border-primary/45">
                         {supportsReferences && references.length > 0 ? (
                             <div
-                                className="thin-scrollbar mb-2.5 flex items-center gap-2 overflow-x-auto pb-1"
+                                className="thin-scrollbar mb-3 flex items-center gap-2 overflow-x-auto pb-0.5"
                                 onWheel={(event) => {
                                     if (event.currentTarget.scrollWidth <= event.currentTarget.clientWidth) return;
                                     event.preventDefault();
@@ -545,11 +554,11 @@ export default function ImagePage() {
                                 {references.map((item, index) => (
                                     <div key={item.id} className="group relative size-14 shrink-0 overflow-hidden rounded-xl border border-border bg-surface-2">
                                         <img src={resolveImageVariantUrl(item.storageKey, item.dataUrl, "thumb")} alt={item.name} loading="lazy" decoding="async" className="size-full object-cover" />
-                                        <span className="absolute left-1 top-1 rounded bg-black/70 px-1 py-0.5 font-mono text-[9px] font-medium leading-none text-white">{imageReferenceLabel(index)}</span>
+                                        <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1 py-0.5 font-mono text-[9px] font-medium leading-none text-white backdrop-blur-sm">{imageReferenceLabel(index)}</span>
                                         <ReferenceOrderButtons index={index} total={references.length} onMove={(offset) => setReferences((value) => moveListItem(value, index, offset))} />
                                         <button
                                             type="button"
-                                            className="absolute right-1 top-1 hidden size-5 cursor-pointer items-center justify-center rounded-md bg-black/70 text-white group-hover:flex"
+                                            className="absolute right-1 top-1 hidden size-5 cursor-pointer items-center justify-center rounded-md bg-black/75 text-white group-hover:flex"
                                             onClick={() => setReferences((value) => value.filter((ref) => ref.id !== item.id))}
                                             aria-label="移除参考图"
                                         >
@@ -568,43 +577,65 @@ export default function ImagePage() {
                             </div>
                         ) : null}
 
-                        <textarea
-                            value={prompt}
-                            onChange={(event) => setPrompt(event.target.value)}
-                            onKeyDown={(event) => {
-                                if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && canGenerate && !running) {
-                                    event.preventDefault();
-                                    void generate();
-                                }
-                            }}
-                            onPaste={(event) => {
-                                if (!supportsReferences) return;
-                                const pastedImages = Array.from(event.clipboardData?.files || []).filter((file) => file.type.startsWith("image/"));
-                                if (pastedImages.length) void addReferences(pastedImages);
-                            }}
-                            rows={2}
-                            placeholder="描述你想要的画面：主体、光影、材质与构图（Ctrl + Enter 快速生成，支持直接粘贴图片）"
-                            className="thin-scrollbar max-h-36 w-full resize-none bg-transparent px-1.5 py-1 text-sm leading-6 text-foreground placeholder:text-muted-foreground outline-none"
-                        />
+                        <div className="rounded-xl border border-border/70 bg-background/45 px-3.5 py-2 transition focus-within:border-primary/45">
+                            <textarea
+                                value={prompt}
+                                onChange={(event) => setPrompt(event.target.value)}
+                                onKeyDown={(event) => {
+                                    if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && canGenerate && !running) {
+                                        event.preventDefault();
+                                        void generate();
+                                    }
+                                }}
+                                onPaste={(event) => {
+                                    if (!supportsReferences) return;
+                                    const pastedImages = Array.from(event.clipboardData?.files || []).filter((file) => file.type.startsWith("image/"));
+                                    if (pastedImages.length) void addReferences(pastedImages);
+                                }}
+                                rows={2}
+                                placeholder="描述你想要的画面：主体、光影、材质与构图（Ctrl + Enter 快速生成，支持直接粘贴图片）"
+                                className="thin-scrollbar max-h-32 w-full resize-none bg-transparent text-sm leading-6 text-foreground placeholder:text-muted-foreground/75 outline-none"
+                            />
+                        </div>
 
-                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
                             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                <ModelPicker
+                                    config={effectiveConfig}
+                                    value={model}
+                                    onChange={handleImageModelChange}
+                                    capability="image"
+                                    side="top"
+                                    className="!h-8 max-w-[175px] !rounded-xl !border-border/80 !bg-surface-2/80 !px-2.5 !text-xs"
+                                    onMissingConfig={() => openConfigDialog(false)}
+                                />
+                                <CanvasImageSettingsPopover
+                                    config={effectiveConfig}
+                                    model={model}
+                                    operation={imageOperation}
+                                    maxCount={10}
+                                    placement="topLeft"
+                                    onConfigChange={(key, value) => updateConfig(key, value)}
+                                    buttonClassName="!h-8 !max-w-[180px] !justify-start !rounded-xl !border !border-border/80 !px-2.5 !text-xs"
+                                />
+
                                 {supportsReferences ? (
                                     <>
                                         <Tooltip title="上传参考图">
                                             <button
                                                 type="button"
-                                                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface-2/80 px-2.5 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
+                                                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-border/80 bg-surface-2/75 px-2.5 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
                                                 onClick={() => fileInputRef.current?.click()}
+                                                aria-label="上传参考图"
                                             >
                                                 <Upload className="size-3.5" />
-                                                <span className="text-xs font-medium leading-none">{references.length ? `参考图 ${references.length}` : "参考图"}</span>
+                                                {references.length > 0 ? <span className="font-mono text-[11px] font-medium leading-none">{references.length}</span> : null}
                                             </button>
                                         </Tooltip>
                                         <Tooltip title="从剪贴板读取参考图">
                                             <button
                                                 type="button"
-                                                className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-2/80 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
+                                                className="flex size-8 cursor-pointer items-center justify-center rounded-xl border border-border/80 bg-surface-2/75 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
                                                 onClick={() => void addReferencesFromClipboard()}
                                                 aria-label="从剪贴板读取参考图"
                                             >
@@ -616,7 +647,7 @@ export default function ImagePage() {
                                 <Tooltip title="灵感模板">
                                     <button
                                         type="button"
-                                        className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-2/80 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
+                                        className="flex size-8 cursor-pointer items-center justify-center rounded-xl border border-border/80 bg-surface-2/75 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
                                         onClick={() => setPromptDialogOpen(true)}
                                         aria-label="灵感模板"
                                     >
@@ -626,46 +657,25 @@ export default function ImagePage() {
                                 <Tooltip title="我的素材">
                                     <button
                                         type="button"
-                                        className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-2/80 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
+                                        className="flex size-8 cursor-pointer items-center justify-center rounded-xl border border-border/80 bg-surface-2/75 text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
                                         onClick={() => setAssetPickerOpen(true)}
                                         aria-label="我的素材"
                                     >
                                         <FolderPlus className="size-3.5" />
                                     </button>
                                 </Tooltip>
-
-                                <span className="mx-0.5 hidden h-4 w-px bg-border sm:inline-block" />
-
-                                <ModelPicker
-                                    config={effectiveConfig}
-                                    value={model}
-                                    onChange={handleImageModelChange}
-                                    capability="image"
-                                    side="top"
-                                    className="!h-8 max-w-[175px] !border-border !bg-surface-2/80 !px-2.5 !text-xs"
-                                    onMissingConfig={() => openConfigDialog(false)}
-                                />
-                                <CanvasImageSettingsPopover
-                                    config={effectiveConfig}
-                                    model={model}
-                                    operation={imageOperation}
-                                    maxCount={10}
-                                    placement="topLeft"
-                                    onConfigChange={(key, value) => updateConfig(key, value)}
-                                    buttonClassName="!h-8 !max-w-[180px] !justify-start !rounded-full !border !border-border !px-2.5 !text-xs"
-                                />
                             </div>
 
                             <button
                                 type="button"
                                 disabled={!canGenerate || running}
                                 onClick={() => void generate()}
-                                className="studio-gradient-btn inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full px-5 transition disabled:cursor-not-allowed disabled:opacity-45"
+                                className="studio-gradient-btn inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl px-5 transition disabled:cursor-not-allowed disabled:opacity-45"
                             >
                                 {running ? <LoaderCircle className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
-                                <span className="text-sm font-semibold leading-none">{running ? "生成中" : "开始生成"}</span>
+                                <span className="text-xs font-semibold leading-none text-white">{running ? "生成中" : "开始生成"}</span>
                                 {creditQuote.matched ? (
-                                    <span className="inline-flex items-center gap-0.5 rounded-full bg-white/18 px-2 py-0.5 font-mono text-[11px] font-medium leading-none tabular-nums">
+                                    <span className="inline-flex items-center gap-0.5 rounded-full bg-white/18 px-2 py-0.5 font-mono text-[11px] font-medium leading-none tabular-nums text-white">
                                         <CreditSymbol />
                                         {creditQuote.credits.toLocaleString()}
                                     </span>
@@ -676,7 +686,7 @@ export default function ImagePage() {
                 </div>
             </div>
 
-            <aside className="hidden w-[76px] shrink-0 flex-col items-center border-l border-border/80 bg-sidebar/80 py-3 lg:flex">
+            <aside className="hidden w-[72px] shrink-0 flex-col items-center border-l border-border/60 bg-sidebar/80 py-3.5 lg:flex">
                 <div className="flex flex-col items-center gap-2">
                     <Tooltip title="新建会话" placement="left">
                         <button
@@ -724,7 +734,7 @@ export default function ImagePage() {
                                     type="button"
                                     onClick={() => void previewGenerationLog(log)}
                                     className={`relative size-[52px] shrink-0 cursor-pointer overflow-hidden rounded-xl border bg-card transition ${
-                                        active ? "border-primary ring-2 ring-primary/40 shadow-[0_0_16px_rgba(139,92,246,0.35)]" : "border-border/80 opacity-85 hover:border-primary/45 hover:opacity-100"
+                                        active ? "border-primary ring-2 ring-primary/45 shadow-[0_0_20px_rgba(139,92,246,0.45)]" : "border-border/70 opacity-80 hover:border-primary/45 hover:opacity-100"
                                     }`}
                                 >
                                     {cover ? (
@@ -795,50 +805,44 @@ function ResultImageCard({
     }, [previewSrc]);
 
     return (
-        <div className="group overflow-hidden rounded-2xl border border-border/80 bg-card transition duration-300 hover:border-primary/40 hover:shadow-[var(--shadow-gallery)]">
-            <div className="relative aspect-square overflow-hidden bg-surface-2">
-                {!imageReady ? (
-                    <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-surface-2 text-sm text-muted-foreground">
-                        <div
-                            className="pointer-events-none absolute inset-0 opacity-65"
-                            style={{
-                                backgroundImage: "radial-gradient(circle, rgba(139, 92, 246, 0.3) 1.3px, transparent 1.5px)",
-                                backgroundSize: "16px 16px",
-                            }}
-                        />
-                        <LoaderCircle className="relative size-6 animate-spin text-primary" />
-                        <span className="relative">加载中</span>
-                    </div>
-                ) : null}
-                <Image
-                    src={previewSrc}
-                    preview={imageReady ? { src: image.dataUrl } : false}
-                    alt={`生成结果 ${index + 1}`}
-                    loading="lazy"
-                    decoding="async"
-                    onLoad={() => setImageReady(true)}
-                    onError={() => setImageReady(true)}
-                    className={`aspect-square object-cover transition-opacity ${imageReady ? "opacity-100" : "opacity-0"}`}
-                />
-            </div>
+        <div className="group relative aspect-square overflow-hidden rounded-2xl border border-border/70 bg-surface-2 transition duration-300 hover:border-primary/45 hover:shadow-[var(--shadow-gallery)]">
+            {!imageReady ? (
+                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-surface-2 text-sm text-muted-foreground">
+                    <div
+                        className="pointer-events-none absolute inset-0 opacity-65"
+                        style={{
+                            backgroundImage: "radial-gradient(circle, rgba(139, 92, 246, 0.3) 1.3px, transparent 1.5px)",
+                            backgroundSize: "16px 16px",
+                        }}
+                    />
+                    <LoaderCircle className="relative size-6 animate-spin text-primary" />
+                    <span className="relative">加载中</span>
+                </div>
+            ) : null}
+            <Image
+                src={previewSrc}
+                preview={imageReady ? { src: image.dataUrl } : false}
+                alt={`生成结果 ${index + 1}`}
+                loading="lazy"
+                decoding="async"
+                onLoad={() => setImageReady(true)}
+                onError={() => setImageReady(true)}
+                className={`aspect-square object-cover transition-opacity ${imageReady ? "opacity-100" : "opacity-0"}`}
+            />
             {imageReady ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
-                    <div className="flex min-w-0 gap-x-2 font-mono text-[11px] text-muted-foreground">
-                        <span>
-                            {image.width}×{image.height}
-                        </span>
-                        <span>{formatBytes(image.bytes)}</span>
-                        <span>{formatDuration(image.durationMs)}</span>
+                <>
+                    <div className="pointer-events-none absolute left-3 top-3 rounded-full bg-black/55 px-2.5 py-1 font-mono text-[10px] text-white/90 opacity-0 backdrop-blur-md transition group-hover:opacity-100">
+                        {image.width}×{image.height} · {formatBytes(image.bytes)} · {formatDuration(image.durationMs)}
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                        <Tooltip title="添加到素材">
+                    <div className="absolute bottom-3 right-3 z-10 flex items-center gap-1.5 opacity-95 transition sm:opacity-0 sm:group-hover:opacity-100">
+                        <Tooltip title="下载原图">
                             <button
                                 type="button"
-                                onClick={() => void onSaveAsset(image, index)}
-                                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-border bg-surface-2/80 px-2.5 text-muted-foreground transition hover:border-primary/45 hover:text-primary"
+                                onClick={() => onDownload(image, index)}
+                                className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-black/60 text-white backdrop-blur-md transition hover:border-primary hover:bg-primary"
+                                aria-label="下载"
                             >
-                                <FolderPlus className="size-3.5" />
-                                <span className="text-[11px] font-medium leading-none">素材</span>
+                                <Download className="size-3.5" />
                             </button>
                         </Tooltip>
                         {canEdit ? (
@@ -846,25 +850,25 @@ function ResultImageCard({
                                 <button
                                     type="button"
                                     onClick={() => void onEdit(image, index)}
-                                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-border bg-surface-2/80 px-2.5 text-muted-foreground transition hover:border-primary/45 hover:text-primary"
+                                    className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-black/60 text-white backdrop-blur-md transition hover:border-primary hover:bg-primary"
+                                    aria-label="加入参考图"
                                 >
                                     <PenLine className="size-3.5" />
-                                    <span className="text-[11px] font-medium leading-none">参考</span>
                                 </button>
                             </Tooltip>
                         ) : null}
-                        <Tooltip title="下载原图">
+                        <Tooltip title="添加到素材">
                             <button
                                 type="button"
-                                onClick={() => onDownload(image, index)}
-                                className="flex size-7 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-2/80 text-muted-foreground transition hover:border-primary/45 hover:text-primary"
-                                aria-label="下载"
+                                onClick={() => void onSaveAsset(image, index)}
+                                className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-black/60 text-white backdrop-blur-md transition hover:border-primary hover:bg-primary"
+                                aria-label="添加到素材"
                             >
-                                <Download className="size-3.5" />
+                                <FolderPlus className="size-3.5" />
                             </button>
                         </Tooltip>
                     </div>
-                </div>
+                </>
             ) : null}
         </div>
     );

@@ -605,7 +605,7 @@ function MixedVideoReferenceGuide({ maxImages }: { maxImages: number }) {
                 <div className="grid gap-2 px-4 py-3 sm:grid-cols-[88px_150px_minmax(0,1fr)] sm:items-center">
                     <div className="text-xs font-semibold">参考图</div>
                     <code className="w-fit rounded-md bg-foreground/[.07] px-2 py-1 text-xs font-semibold text-foreground">input_reference</code>
-                    <div className="text-xs leading-5 text-muted-foreground">上传人物、商品、场景；提示词里的 @image1、@image2 只按这里的图片顺序编号。</div>
+                    <div className="text-xs leading-5 text-muted-foreground">上传人物、物体或场景；提示词里的 @image1、@image2 只按这里的图片顺序编号。</div>
                 </div>
             </div>
         </div>
@@ -721,22 +721,22 @@ function buildSnippet(endpoint: string, model: MarketplaceModel, operation: Mode
     const ratio = model.aspectRatios[0];
     const resolution = model.resolutionTiers[0];
     if (model.modality === "image" && operation === "edit") {
-        const fields = [`model=${model.id}`, "prompt=保留商品主体，把背景改成夜晚霓虹街道", "image=@./reference.png", ...(ratio ? [`size=${imageOutputSize(ratio)}`] : []), "n=1", "response_format=b64_json"];
+        const fields = [`model=${model.id}`, "prompt=保留画面主体，把背景改成夜晚霓虹街道", "image=@./reference.png", ...(ratio ? [`size=${imageOutputSize(ratio)}`] : []), "n=1", "response_format=b64_json"];
         return `curl -X POST "${endpoint}/images/edits" \\\n  -H "Authorization: Bearer YOUR_API_KEY" \\\n  -H "Idempotency-Key: YOUR_UNIQUE_REQUEST_ID" \\\n${fields.map((field) => `  -F "${field}"`).join(" \\\n")}`;
     }
     if (model.modality === "image") {
-        const payload: Record<string, string | number> = { model: model.id, prompt: "生成一张白色背景的商品主图", n: 1 };
+        const payload: Record<string, string | number> = { model: model.id, prompt: "清晨薄雾中的极简玻璃建筑，柔和自然光影", n: 1 };
         if (ratio) payload.size = imageOutputSize(ratio);
         return `curl -X POST "${endpoint}/images/generations" \\\n  -H "Authorization: Bearer YOUR_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: YOUR_UNIQUE_REQUEST_ID" \\\n  -d '${JSON.stringify(payload, null, 2)}'`;
     }
     if (model.modality === "video") {
         const separateReferences = model.referenceMode === "mixed";
-        const prompt = separateReferences ? "参考 @image1 中的商品，按照关键帧控制起止画面，镜头缓慢推进" : "商品在柔和光影中缓慢旋转";
+        const prompt = separateReferences ? "参考 @image1 中的主体，按照关键帧控制起止画面，镜头缓慢推进" : "柔和电影光影中镜头缓慢推进";
         const fields = [
             ...(model.durations[0] ? [`seconds=${model.durations[0]}`] : []),
             ...(ratio && resolution ? [`size=${videoOutputSize(resolution, ratio)}`] : []),
             ...(separateReferences ? ["keyframes=@./start.png", "keyframes=@./end.png"] : []),
-            ...(model.maxReferenceImages ? [separateReferences ? "input_reference=@./product.png" : "input_reference=@./reference.png"] : []),
+            ...(model.maxReferenceImages ? [separateReferences ? "input_reference=@./subject.png" : "input_reference=@./reference.png"] : []),
             ...(model.maxReferenceVideos ? ["reference_videos=@./reference.mp4"] : []),
             ...(model.maxReferenceAudios ? ["reference_audios=@./reference.mp3"] : []),
             ...(model.supportsAudioOutput ? ["generate_audio=true"] : []),

@@ -1130,7 +1130,7 @@ export default function CommercePage() {
                     <div>
                         <div className="mb-2.5 inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.22em] text-primary">
                             <Building2 className="size-3.5" />
-                            <span>COMMERCE STUDIO · 企业电商工作区</span>
+                            <span>TEAM STUDIO · 企业协作工作区</span>
                         </div>
                         <h1 className="text-2xl font-bold tracking-[-0.03em] sm:text-3xl">{workspace?.organization.name || "企业中心"}</h1>
                         <p className="mt-2.5 max-w-xl text-sm leading-6 text-muted-foreground">品牌资产、商品主数据与视觉生产任务，在一个工作区持续协作。</p>

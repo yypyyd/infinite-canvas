@@ -41,7 +41,7 @@ export default function VideoIntegrationPage() {
                             <Params
                                 rows={[
                                     ["keyframes", "关键帧，multipart 重复此字段；JSON 为图片 base64 或 data URI 数组"],
-                                    ["input_reference", "人物、商品或场景参考，格式同上，独立于关键帧编号"],
+                                    ["input_reference", "人物、物体或场景参考，格式同上，独立于关键帧编号"],
                                     ["规格", "720p，4–8 秒，16:9 / 1:1 / 9:16"],
                                 ]}
                             />
@@ -50,7 +50,7 @@ export default function VideoIntegrationPage() {
                     code: (
                         <Sample
                             title="两张关键帧 + 一张参考图"
-                            code={`curl "${endpoint}/videos" \\\n  -H "Authorization: Bearer YOUR_API_KEY" \\\n  -H "Idempotency-Key: YOUR_UNIQUE_REQUEST_ID" \\\n  -F "model=kling-4.0" \\\n  -F "prompt=参考 @image1 中的商品，按照关键帧控制起止画面" \\\n  -F "seconds=4" \\\n  -F "size=1280x720" \\\n  -F "keyframes=@./start.png" \\\n  -F "keyframes=@./end.png" \\\n  -F "input_reference=@./product.png"`}
+                            code={`curl "${endpoint}/videos" \\\n  -H "Authorization: Bearer YOUR_API_KEY" \\\n  -H "Idempotency-Key: YOUR_UNIQUE_REQUEST_ID" \\\n  -F "model=kling-4.0" \\\n  -F "prompt=参考 @image1 中的主体，按照关键帧控制起止画面" \\\n  -F "seconds=4" \\\n  -F "size=1280x720" \\\n  -F "keyframes=@./start.png" \\\n  -F "keyframes=@./end.png" \\\n  -F "input_reference=@./subject.png"`}
                         />
                     ),
                 },

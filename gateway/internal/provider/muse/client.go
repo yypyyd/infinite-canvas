@@ -34,8 +34,6 @@ const (
 
 	maxAPIResponseBytes = 8 << 20
 	apiTimeout          = 60 * time.Second
-	vmWakeAttempts      = 6
-	vmWakeInterval      = 5 * time.Second
 )
 
 var (
@@ -257,7 +255,7 @@ func (c *Client) FetchProfile(ctx context.Context, cookie string) (map[string]an
 		AccessTok  string `json:"access_token"`
 		CheckError string `json:"error"`
 	}
-	if err := c.apiJSON(ctx, http.MethodGet, "/api/auth/check", cookie, nil, &reply); err != nil {
+	if err := c.apiJSON(ctx, http.MethodPost, "/api/auth/check", cookie, nil, &reply); err != nil {
 		return nil, err
 	}
 	if !reply.OK || strings.TrimSpace(reply.ViewerID) == "" {
@@ -317,33 +315,20 @@ func (c *Client) wakeVM(ctx context.Context, cookie, vmID string) error {
 	return c.apiJSON(ctx, http.MethodPost, "/api/hatch/vm/wake", cookie, payload, nil)
 }
 
-// readySession returns a session whose VM is running, waking it when needed.
+// readySession resolves the account's VM and nudges it awake. The gateway keeps
+// reporting vm_state UNKNOWN while the VM is already usable, and the browser
+// opens the tunnel without waiting for RUNNING, so this must not block on it.
 func (c *Client) readySession(ctx context.Context, cookie string) (*vmSession, error) {
 	session, err := c.fetchSession(ctx, cookie)
 	if err != nil {
 		return nil, err
 	}
-	if strings.EqualFold(session.VMState, "RUNNING") {
-		return session, nil
-	}
-	if err := c.wakeVM(ctx, cookie, session.VMID); err != nil {
-		return nil, err
-	}
-	for attempt := 0; attempt < vmWakeAttempts; attempt++ {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(vmWakeInterval):
-		}
-		session, err = c.fetchSession(ctx, cookie)
-		if err != nil {
+	if !strings.EqualFold(session.VMState, "RUNNING") {
+		if err := c.wakeVM(ctx, cookie, session.VMID); err != nil {
 			return nil, err
 		}
-		if strings.EqualFold(session.VMState, "RUNNING") {
-			return session, nil
-		}
 	}
-	return nil, fmt.Errorf("%w: VM %s did not reach RUNNING (state %q)", ErrTemporaryUpstream, session.VMID, session.VMState)
+	return session, nil
 }
 
 func (c *Client) gatewayTokens(ctx context.Context, cookie, vmID string) (string, string, error) {

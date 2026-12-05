@@ -21,6 +21,9 @@ import (
 
 const (
 	handshakeTimeout = 30 * time.Second
+	// maxTunnelResponseBytes bounds one JSON exchange; binary artifacts use the
+	// caller's own limit.
+	maxTunnelResponseBytes = 64 << 20
 	// serviceDaemon is hatch.noise.ServiceType.SERVICE_DAEMON, the proto3
 	// default, and serves every chat and filesystem route we use.
 	serviceDaemon = 0
@@ -103,10 +106,9 @@ func (s *stream) waitHead(ctx context.Context) (*appResponse, error) {
 	}
 }
 
-func (s *stream) readAll(ctx context.Context) ([]byte, error) {
+func (s *stream) readAll(ctx context.Context, limit int64) ([]byte, error) {
 	var out bytes.Buffer
-	reader := s.reader(ctx)
-	if _, err := io.Copy(&out, reader); err != nil {
+	if _, err := io.Copy(&out, io.LimitReader(s.reader(ctx), limit)); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil
@@ -334,7 +336,7 @@ func (t *tunnel) call(ctx context.Context, verb, path string, headers []header, 
 	if err != nil {
 		return 0, nil, err
 	}
-	payload, err := s.readAll(ctx)
+	payload, err := s.readAll(ctx, maxTunnelResponseBytes)
 	if err != nil {
 		return 0, nil, err
 	}

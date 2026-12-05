@@ -42,36 +42,39 @@ type ImageRequest struct {
 	DownloadResult bool
 }
 
-type mediaRef struct {
-	URI      string `json:"uri"`
-	URL      string `json:"url"`
-	MimeType string `json:"mime_type"`
-}
-
+// chatEvent is the subscription envelope. The event name lives on the envelope,
+// not inside the payload.
 type chatEvent struct {
-	EventName string `json:"event_name"`
-	MessageID string `json:"message_id"`
-	Payload   struct {
-		Text      string     `json:"text"`
-		Status    string     `json:"status"`
-		Resources []mediaRef `json:"resources"`
-		Images    []mediaRef `json:"images"`
-		Files     []mediaRef `json:"files"`
-	} `json:"payload"`
-	Resources []mediaRef `json:"resources"`
-	Images    []mediaRef `json:"images"`
-	Files     []mediaRef `json:"files"`
+	Event   string          `json:"event"`
+	Payload json.RawMessage `json:"payload"`
 }
 
-func (e chatEvent) media() []mediaRef {
-	out := make([]mediaRef, 0, 8)
-	out = append(out, e.Payload.Images...)
-	out = append(out, e.Payload.Files...)
-	out = append(out, e.Payload.Resources...)
-	out = append(out, e.Images...)
-	out = append(out, e.Files...)
-	out = append(out, e.Resources...)
-	return out
+type eventPayload struct {
+	MessageID string `json:"message_id"`
+	Text      string `json:"text"`
+	Status    string `json:"status"`
+	Kind      string `json:"kind"`
+	ImagePath string `json:"image_path"`
+	Data      struct {
+		Images []mediaImage `json:"images"`
+	} `json:"data"`
+}
+
+type mediaImage struct {
+	Path     string            `json:"path"`
+	Mime     string            `json:"mime"`
+	ByteLen  int64             `json:"byte_len"`
+	Width    int               `json:"width"`
+	Height   int               `json:"height"`
+	Missing  bool              `json:"missing"`
+	Variants map[string]string `json:"variants"`
+}
+
+// turnAck is the single record chat.stream answers with: it identifies the user
+// message the VM accepted, which is what correlates the later events.
+type turnAck struct {
+	MessageID string `json:"message_id"`
+	SessionID string `json:"session_id"`
 }
 
 // GenerateImage sends one chat turn to the account's VM agent and waits for the
@@ -125,7 +128,7 @@ func (c *Client) GenerateImage(ctx context.Context, cookie string, request Image
 		defer readers.Done()
 		_ = s.lines(turnCtx, func(line []byte) error {
 			var event chatEvent
-			if json.Unmarshal(line, &event) != nil || event.EventName == "" {
+			if json.Unmarshal(line, &event) != nil || event.Event == "" {
 				return nil
 			}
 			select {
@@ -137,16 +140,21 @@ func (c *Client) GenerateImage(ctx context.Context, cookie string, request Image
 		})
 	}
 
-	// The browser keeps a long-lived event subscription alongside the turn.
-	// It is best effort: the turn stream alone already carries the events.
-	if subscription, err := t.request(turnCtx, "POST", "/chat/subscribe", turnHeaders(), encodeJSON(map[string]any{
+	// The turn's events are pushed on the long-lived channel subscription; the
+	// chat.stream response itself only carries the acknowledgement.
+	subscription, err := t.request(turnCtx, "POST", "/chat/subscribe", turnHeaders(), encodeJSON(map[string]any{
 		"kind":           "main",
 		"stream_seq":     0,
 		"chat_event_seq": 0,
-	})); err == nil {
-		readers.Add(1)
-		go collect(subscription)
+	}))
+	if err != nil {
+		return nil, nil, err
 	}
+	if _, err := subscription.waitHead(turnCtx); err != nil {
+		return nil, nil, err
+	}
+	readers.Add(1)
+	go collect(subscription)
 
 	turnBody := map[string]any{"node_id": c.deviceID}
 	if len(items) == 1 {
@@ -167,54 +175,128 @@ func (c *Client) GenerateImage(ctx context.Context, cookie string, request Image
 		// fail over to another route.
 		return nil, nil, fmt.Errorf("%w: chat stream returned %d", ErrTemporaryUpstream, head.status)
 	}
+
+	// chat.stream stays open as a subscription, so drain it while capturing the
+	// acknowledgement that identifies our user message.
+	ackCh := make(chan turnAck, 1)
 	readers.Add(1)
-	go collect(turn)
+	go func() {
+		defer readers.Done()
+		first := true
+		_ = turn.lines(turnCtx, func(line []byte) error {
+			if first {
+				first = false
+				var ack turnAck
+				if json.Unmarshal(line, &ack) == nil && ack.MessageID != "" {
+					select {
+					case ackCh <- ack:
+					default:
+					}
+				}
+			}
+			return nil
+		})
+	}()
 	go func() {
 		readers.Wait()
 		close(events)
 	}()
 
+	var ourMessageID string
+	select {
+	case ack := <-ackCh:
+		ourMessageID = ack.MessageID
+	case <-turnCtx.Done():
+		return nil, nil, fmt.Errorf("%w: %v", ErrTaskSubmissionUnknown, turnCtx.Err())
+	}
+
 	var text strings.Builder
-	var done *chatEvent
+	var image *mediaImage
+	var imagePath, status string
+	started := ourMessageID == ""
+	completed := false
 	for event := range events {
-		switch event.EventName {
+		var payload eventPayload
+		if json.Unmarshal(event.Payload, &payload) != nil {
+			continue
+		}
+		switch event.Event {
+		case "message.user":
+			if payload.MessageID == ourMessageID {
+				started = true
+			}
 		case "delta.text_append":
-			text.WriteString(event.Payload.Text)
+			if started {
+				text.WriteString(payload.Text)
+			}
+		case "delta.presentation":
+			if started && image == nil && payload.Kind == "image" && len(payload.Data.Images) > 0 {
+				candidate := payload.Data.Images[0]
+				if !candidate.Missing {
+					image = &candidate
+					imagePath = payload.ImagePath
+				}
+			}
 		case "delta.message_done":
-			if done == nil {
-				captured := event
-				done = &captured
+			if started {
+				status = payload.Status
+				completed = true
 			}
 		}
-		if done != nil {
+		if completed {
 			break
 		}
 	}
-	if done == nil {
+	if !completed {
 		if err := turnCtx.Err(); err != nil {
 			return nil, nil, fmt.Errorf("%w: %v", ErrTaskSubmissionUnknown, err)
 		}
 		return nil, nil, fmt.Errorf("%w: no message completion event", ErrTaskSubmissionUnknown)
 	}
-
-	raw, mimeType := firstMedia(done.media())
-	if raw == "" {
+	if image == nil {
 		return nil, nil, fmt.Errorf("%w: assistant replied %q", ErrTaskFailed, truncate(text.String(), 200))
 	}
+
+	raw := firstNonEmpty(imagePath, image.Path, image.Variants["original"])
 	assetURL, err := mediaURL(raw)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", ErrTaskFailed, err)
 	}
 	meta := map[string]any{
 		"provider":     "muse",
-		"status":       done.Payload.Status,
+		"status":       status,
 		"image_url":    assetURL,
-		"content_type": mimeType,
+		"content_type": image.Mime,
+		"width":        image.Width,
+		"height":       image.Height,
 	}
 	if !request.DownloadResult {
 		return nil, meta, nil
 	}
-	asset, detected, err := c.OpenAsset(ctx, cookie, assetURL)
+	// Release the chat tunnel before reading the artifact: the gateway refuses
+	// binary reads on a connection that still carries chat subscriptions, and
+	// limits how many tunnels one VM may hold at once.
+	cancel()
+	t.close()
+
+	// Reading is idempotent, so one retry absorbs a gateway-side connection drop
+	// without ever re-submitting the turn. The read gets its own short budget:
+	// muse turns can run for many minutes, and starving a cheap artifact read
+	// behind them would discard a finished generation.
+	readCtx, cancelRead := context.WithTimeout(context.WithoutCancel(ctx), assetDownloadWait)
+	defer cancelRead()
+	var asset []byte
+	var detected string
+	for attempt := 0; attempt < 2; attempt++ {
+		if workspacePath, ok := workspacePathOf(raw); ok {
+			asset, detected, err = c.readWorkspaceFile(readCtx, cookie, workspacePath)
+		} else {
+			asset, detected, err = c.OpenAsset(readCtx, cookie, assetURL)
+		}
+		if err == nil {
+			break
+		}
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: download result: %v", ErrTaskFailed, err)
 	}
@@ -222,6 +304,15 @@ func (c *Client) GenerateImage(ctx context.Context, cookie string, request Image
 		meta["content_type"] = detected
 	}
 	return asset, meta, nil
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 // ResumeImageTask exists for symmetry with the other native providers. muse
@@ -233,13 +324,16 @@ func (c *Client) ResumeImageTask(ctx context.Context, cookie, taskID string, dow
 // AcceptedTaskID always returns an empty id because muse never reports one.
 func AcceptedTaskID(err error) string { return "" }
 
-// OpenAsset downloads a generated artifact. muse.ai proxies VM workspace files
-// through /api/session/fileserver-read, which needs the browser session; the
-// public CDN variants do not.
+// OpenAsset downloads a generated artifact. VM workspace files are only
+// reachable through the account's Noise tunnel, so the muse.ai proxy URL is
+// translated back into a /fs/raw read; public CDN variants are fetched directly.
 func (c *Client) OpenAsset(ctx context.Context, cookie, rawURL string) ([]byte, string, error) {
 	parsed, err := netguard.ValidateAssetURL(ctx, rawURL, assetHosts())
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %v", ErrInvalidParams, err)
+	}
+	if workspacePath, ok := fileserverPath(parsed); ok {
+		return c.readWorkspaceFile(ctx, cookie, workspacePath)
 	}
 	client, err := c.newHTTPClient(assetDownloadWait, cookie)
 	if err != nil {
@@ -252,9 +346,6 @@ func (c *Client) OpenAsset(ctx context.Context, cookie, rawURL string) ([]byte, 
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Referer", origin+"/")
-	if strings.EqualFold(parsed.Hostname(), "muse.ai") {
-		req.Header.Set("Cookie", normalizeCookie(cookie))
-	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %v", ErrTemporaryUpstream, err)
@@ -271,6 +362,70 @@ func (c *Client) OpenAsset(ctx context.Context, cookie, rawURL string) ([]byte, 
 		return nil, "", fmt.Errorf("%w: empty artifact", ErrTemporaryUpstream)
 	}
 	return asset, resp.Header.Get("Content-Type"), nil
+}
+
+// fileserverPath recovers the VM workspace path from the muse.ai proxy URL this
+// provider stores as the artifact location.
+func fileserverPath(parsed *url.URL) (string, bool) {
+	if !strings.EqualFold(parsed.Hostname(), "muse.ai") || parsed.Path != "/api/session/fileserver-read" {
+		return "", false
+	}
+	value := strings.TrimSpace(parsed.Query().Get("path"))
+	if value == "" {
+		return "", false
+	}
+	value = strings.TrimPrefix(value, "/")
+	if !strings.HasPrefix(value, "workspace/") {
+		value = "workspace/" + value
+	}
+	return value, true
+}
+
+func (c *Client) readWorkspaceFile(ctx context.Context, cookie, workspacePath string) ([]byte, string, error) {
+	t, err := c.openTunnel(ctx, cookie)
+	if err != nil {
+		return nil, "", err
+	}
+	defer t.close()
+	return t.readFile(ctx, workspacePath, maxAssetBytes)
+}
+
+// readFile streams one VM workspace file over the tunnel.
+func (t *tunnel) readFile(ctx context.Context, workspacePath string, limit int64) ([]byte, string, error) {
+	headers := []header{
+		{key: "x-app-id", value: appID},
+		{key: "x-request-id", value: newRequestID()},
+		{key: "accept-language", value: "en-US"},
+		{key: "accept", value: "*/*"},
+	}
+	s, err := t.request(ctx, "GET", "/fs/raw/"+workspacePath, headers, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	head, err := s.waitHead(ctx)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: %v", ErrTemporaryUpstream, err)
+	}
+	if head.status < 200 || head.status > 299 {
+		return nil, "", fmt.Errorf("%w: workspace file HTTP %d", ErrTemporaryUpstream, head.status)
+	}
+	data, err := s.readAll(ctx, limit)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: read workspace file: %v", ErrTemporaryUpstream, err)
+	}
+	if len(data) == 0 {
+		return nil, "", fmt.Errorf("%w: empty artifact", ErrTemporaryUpstream)
+	}
+	return data, headerValue(head.headers, "content-type"), nil
+}
+
+func headerValue(headers []header, name string) string {
+	for _, item := range headers {
+		if strings.EqualFold(item.key, name) {
+			return item.value
+		}
+	}
+	return ""
 }
 
 func assetHosts() []string {
@@ -344,33 +499,37 @@ func (t *tunnel) uploadReference(ctx context.Context, index int, data []byte) (s
 	return target, mimeType, nil
 }
 
-func firstMedia(refs []mediaRef) (string, string) {
-	for _, ref := range refs {
-		if raw := strings.TrimSpace(ref.URI); raw != "" {
-			return raw, ref.MimeType
-		}
-		if raw := strings.TrimSpace(ref.URL); raw != "" {
-			return raw, ref.MimeType
-		}
-	}
-	return "", ""
-}
-
 // mediaURL turns the URI reported by a chat event into a URL this provider can
 // re-open later with the account session.
 func mediaURL(raw string) (string, error) {
+	if workspacePath, ok := workspacePathOf(raw); ok {
+		return fileserverURL(workspacePath), nil
+	}
+	if strings.HasPrefix(raw, "https://") {
+		return raw, nil
+	}
+	return "", errors.New("unsupported media URI " + raw)
+}
+
+// workspacePathOf maps the URI shapes muse reports for a VM file onto its
+// workspace path.
+func workspacePathOf(raw string) (string, bool) {
 	switch {
 	case strings.HasPrefix(raw, "sandbox://"):
-		return fileserverURL(strings.TrimPrefix(raw, "sandbox://")), nil
+		raw = strings.TrimPrefix(raw, "sandbox://")
 	case strings.Contains(raw, "/fs/raw/"):
-		return fileserverURL(raw[strings.Index(raw, "/fs/raw/")+len("/fs/raw/"):]), nil
+		raw = raw[strings.Index(raw, "/fs/raw/")+len("/fs/raw/"):]
 	case strings.Contains(raw, "/media/raw/"):
-		return fileserverURL(raw[strings.Index(raw, "/media/raw/")+len("/media/raw/"):]), nil
-	case strings.HasPrefix(raw, "https://"):
-		return raw, nil
+		raw = raw[strings.Index(raw, "/media/raw/")+len("/media/raw/"):]
+	case strings.HasPrefix(raw, "workspace/"):
 	default:
-		return "", errors.New("unsupported media URI " + raw)
+		return "", false
 	}
+	raw = strings.TrimPrefix(strings.TrimSpace(raw), "/")
+	if !strings.HasPrefix(raw, "workspace/") {
+		raw = "workspace/" + raw
+	}
+	return raw, true
 }
 
 func fileserverURL(workspacePath string) string {

@@ -8,10 +8,11 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 ## Meta Muse（muse.ai）内置图片渠道
 
 - 新增内置号池平台 `muse`，公开模型 `muse-image`（1K，比例 1:1 / 16:9 / 9:16 / 4:3 / 3:4，最多 1 张参考图）。生成不走独立 API：账号的云端 VM 里的 agent 执行一次自然语言对话轮次，比例作为提示词要求附加，因此上游不保证精确尺寸。
-- 接入方式为纯 HTTP：浏览器 Cookie（必须含 `hatch_sess`）→ `/api/session` 取 VM → `/api/hatch/token` 取网关令牌 → `wss://hatch.metaaivm.com/v1/noise` 上完成 `Noise_XX_25519_AESGCM_SHA256` 握手 → protobuf 分帧的 HTTP-over-Noise 多路复用 → `POST /chat/stream` 发轮次、`POST /chat/subscribe` 订阅事件、`POST /fs/write` 写参考图、`/api/session/fileserver-read` 取回产物。未引入任何浏览器依赖。
-- 待验证：在「供应源 → 号池平台」导入含 `hatch_sess` 的 Cookie，确认账号状态为 active；发起一次无参考图和一次带参考图的 `muse-image` 请求，确认图片归档成功且 `/content` 可读取。核对会话过期（401）会把账号置为 disabled，以及轮次已被 VM 受理但结果未观察到时不会重发（记为 outcome unknown，不跨路由故障转移）。
+- 接入方式为纯 HTTP：浏览器 Cookie（必须含 `hatch_sess`）→ `POST /api/auth/check` 验活 → `GET /api/session` 取 VM → `POST /api/hatch/token` 取网关令牌 → `wss://hatch.metaaivm.com/v1/noise` 上完成 `Noise_XX_25519_AESGCM_SHA256` 握手 → protobuf 分帧的 HTTP-over-Noise 多路复用 → `POST /chat/stream` 发轮次、`POST /chat/subscribe` 订阅事件、`POST /fs/write` 写参考图、释放聊天隧道后在独立隧道通过 `GET /fs/raw/...` 取回产物。未引入任何浏览器依赖。
+- 修复 `BodyChunk` 末帧空载荷（`end_body=true` 且无 `data`）在 `tunnel.dispatch` 漏判导致 `/fs/raw` 拉图挂起、多轮历史事件反压阻塞 `readLoop`、查询串未剥离以及 `ErrTaskSubmissionUnknown` 触发号池跨号重发和事件长期挂起的问题；补充 25s WebSocket Ping 保活与 `muse-image` 编辑能力兜底。
+- 线上全链路已验收（`5173a76`，生产容器 API 与两个 Worker 健康，直连 `muse.ai` 与 `hatch.metaaivm.com` 正常）：已导入账号并启用 `muse-image`（1k 生成/编辑 0 算力），`/api/settings`、`/api/model-status` 与 `/api/v1/models` 均正常暴露；通过临时 API Key（验收后已删除）实测 `POST /api/v1/images/generations` 文生图（35.1s，388 KB `image/webp`）与 `POST /api/v1/images/edits` 带参考图编辑（50.6s，394 KB `image/webp`）均生成并归档成功，本地与公网 `/api/media/storage/...` 均可返回 HTTP 200 完整图片，号池事件、调度记录与账号成功计数一致。
+- 仍待验证：网页端 `/image` 与 `/canvas` 页面交互、后台「供应源 → 号池平台」界面直接粘贴 Cookie 导入、会话过期（401）将账号置为 `disabled`，以及 `ErrTaskSubmissionUnknown` 不重发且及时收口失败的实际故障演练。
 - 已知限制：muse 无额度接口，额度显示为未知；无任务 ID，中断的轮次不可恢复；暂未接入视频。
-- 需要执行 `go mod tidy` 拉取新增依赖 `github.com/flynn/noise`。
 
 ## 全站前端沉浸式 AI 工坊布局与紫靛蓝双主题重构
 

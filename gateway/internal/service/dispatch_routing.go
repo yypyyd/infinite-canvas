@@ -511,6 +511,8 @@ func (s *V1Service) dispatchVideoRoutes(ctx context.Context, eventID string, log
 			data, url, lastErr = s.generateGrokVideo(routeCtx, eventID, item, in, ratio, resolution, seconds, download)
 		case "adobe":
 			data, url, lastErr = s.generateAdobeVideo(routeCtx, eventID, item, in, ratio, resolution, seconds, download)
+		case "muse":
+			data, url, lastErr = s.generateMuseVideo(routeCtx, eventID, item, in, ratio, resolution, seconds, download)
 		default:
 			lastErr = ErrProviderUnsupported
 		}

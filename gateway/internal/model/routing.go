@@ -238,6 +238,9 @@ func routeQuotaBucket(routeID, logicalID, provider string) string {
 	case "oreate":
 		return "oreate.points"
 	case "muse":
+		if strings.HasPrefix(routeID, "video.") {
+			return "muse.video"
+		}
 		return "muse.image"
 	case "custom":
 		return "custom." + logicalID
@@ -333,9 +336,13 @@ func CanonicalRoutingCatalog() []CanonicalModelDefinition {
 		}},
 		// Muse has no structured generation parameters: the VM agent fulfils a
 		// natural-language turn, so only the aspect ratio is expressed, and it is
-		// expressed in the prompt. One reference image is the verified path.
+		// expressed in the prompt. Native video outputs ~10s 720p with audio and
+		// accepts up to 4 reference images.
 		{Model: LogicalModel{ID: "muse-image", Kind: "image", Name: "Muse Image", Enabled: true}, Routes: []ModelRoute{
 			route("image.muse-image.muse", "muse-image", "muse", "muse-image", "", imageProfile(commonImageRatios, []string{"1K"}, 1)),
+		}},
+		{Model: LogicalModel{ID: "muse-video", Kind: "video", Name: "Muse Video", Enabled: true}, Routes: []ModelRoute{
+			route("video.muse-video.muse", "muse-video", "muse", "muse-video", "", videoProfile(commonImageRatios, []string{"720p"}, []string{"10s"}, 4, 0, 0, 0, true, "asset")),
 		}},
 	}
 }

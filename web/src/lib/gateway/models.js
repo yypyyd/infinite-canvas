@@ -3,7 +3,7 @@ export const TEXT_MODELS = Object.freeze(["gpt-6", "gpt-6-t-mini", "grok-4.5", "
 
 export const IMAGE_MODELS = Object.freeze(["gpt-image-2.6", "gpt-image-2", "seedream-5.0-pro", "seedream-5.0-lite", "nano-banana-2", "nano-banana-pro", "grok-imagine-image", "muse-image"]);
 
-export const VIDEO_MODELS = Object.freeze(["kling-3", "kling-o3", "seedance-2.0", "seedance-2.0-fast", "grok-imagine-video", "firefly-video"]);
+export const VIDEO_MODELS = Object.freeze(["kling-3", "kling-o3", "seedance-2.0", "seedance-2.0-fast", "grok-imagine-video", "firefly-video", "muse-video"]);
 
 export const MODEL_KIND = Object.freeze(Object.fromEntries([...TEXT_MODELS.map((id) => [id, "text"]), ...IMAGE_MODELS.map((id) => [id, "image"]), ...VIDEO_MODELS.map((id) => [id, "video"])]));
 

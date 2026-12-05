@@ -2223,4 +2223,60 @@ ON CONFLICT (id) DO UPDATE SET
     capabilities = EXCLUDED.capabilities,
     updated_at = NOW();
 `,
+	"000053_muse_video_route.sql": `-- Add the Muse video route. Muse's native video tool renders a ~10s 720p clip
+-- with synthesized audio and accepts up to 4 reference images via chat turns.
+
+INSERT INTO logical_models (id, kind, name, enabled, weight)
+VALUES ('muse-video', 'video', 'Muse Video', TRUE, 0)
+ON CONFLICT (id) DO UPDATE SET
+    kind = EXCLUDED.kind,
+    name = EXCLUDED.name,
+    updated_at = NOW();
+
+INSERT INTO model_routes (
+    id, logical_model_id, provider, runtime_model, upstream_model, enabled,
+    priority, weight, quota_bucket_key, quota_costs, capabilities
+)
+VALUES (
+    'video.muse-video.muse',
+    'muse-video',
+    'muse',
+    'muse-video',
+    '',
+    TRUE,
+    100,
+    1,
+    'muse.video',
+    '{"mode":"unknown","unit":"credits"}'::jsonb,
+    '[{"operations":["generation"],"ratios":["1:1","16:9","9:16","4:3","3:4"],"resolutions":["720p"],"durations":["10s"],"max_reference_images":4,"reference_mode":"asset","supports_audio_output":true}]'::jsonb
+)
+ON CONFLICT (id) DO UPDATE SET
+    logical_model_id = EXCLUDED.logical_model_id,
+    provider = EXCLUDED.provider,
+    runtime_model = EXCLUDED.runtime_model,
+    upstream_model = EXCLUDED.upstream_model,
+    quota_bucket_key = EXCLUDED.quota_bucket_key,
+    quota_costs = EXCLUDED.quota_costs,
+    capabilities = EXCLUDED.capabilities,
+    updated_at = NOW();
+
+INSERT INTO account_model_routes (
+    id, account_id, model_route_id, enabled, entitled, quota_bucket_key,
+    consecutive_fails, success_total, created_at, updated_at
+)
+SELECT
+    id || ':video.muse-video.muse',
+    id,
+    'video.muse-video.muse',
+    TRUE,
+    TRUE,
+    'muse.video',
+    0,
+    0,
+    NOW(),
+    NOW()
+FROM provider_accounts
+WHERE pool = 'muse'
+ON CONFLICT (account_id, model_route_id) DO NOTHING;
+`,
 }

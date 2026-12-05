@@ -49,14 +49,23 @@ type chatEvent struct {
 }
 
 type eventPayload struct {
-	MessageID string `json:"message_id"`
-	Text      string `json:"text"`
-	Status    string `json:"status"`
-	Kind      string `json:"kind"`
-	ImagePath string `json:"image_path"`
+	MessageID string         `json:"message_id"`
+	Text      string         `json:"text"`
+	Status    string         `json:"status"`
+	Kind      string         `json:"kind"`
+	ImagePath string         `json:"image_path"`
+	Resources []turnResource `json:"resources"`
 	Data      struct {
 		Images []mediaImage `json:"images"`
+		Videos []mediaImage `json:"videos"`
 	} `json:"data"`
+}
+
+type turnResource struct {
+	Kind     string `json:"kind"`
+	URI      string `json:"uri"`
+	MimeType string `json:"mime_type"`
+	Metadata string `json:"metadata"`
 }
 
 type mediaImage struct {
@@ -81,15 +90,19 @@ type turnAck struct {
 // after the turn was accepted leaves the outcome unknown and must not be
 // retried by resubmitting the prompt.
 func (c *Client) GenerateImage(ctx context.Context, cookie string, request ImageRequest) ([]byte, map[string]any, error) {
-	cookie = normalizeCookie(cookie)
-	if !IsMuseCookie(cookie) {
-		return nil, nil, ErrAuth
-	}
 	prompt := strings.TrimSpace(request.Prompt)
 	if prompt == "" {
 		return nil, nil, fmt.Errorf("%w: prompt is required", ErrInvalidParams)
 	}
-	for index, raw := range request.References {
+	return c.runMediaTurn(ctx, cookie, buildPrompt(prompt, request), request.References, defaultTurnTimeout, "image", request.DownloadResult)
+}
+
+func (c *Client) runMediaTurn(ctx context.Context, cookie, promptText string, references [][]byte, timeout time.Duration, wantKind string, downloadResult bool) ([]byte, map[string]any, error) {
+	cookie = normalizeCookie(cookie)
+	if !IsMuseCookie(cookie) {
+		return nil, nil, ErrAuth
+	}
+	for index, raw := range references {
 		if len(raw) == 0 {
 			return nil, nil, fmt.Errorf("%w: reference image %d is empty", ErrInvalidParams, index+1)
 		}
@@ -104,8 +117,8 @@ func (c *Client) GenerateImage(ctx context.Context, cookie string, request Image
 	}
 	defer t.close()
 
-	items := []map[string]any{{"type": "text", "text": buildPrompt(prompt, request)}}
-	for index, raw := range request.References {
+	items := []map[string]any{{"type": "text", "text": promptText}}
+	for index, raw := range references {
 		refPath, mimeType, err := t.uploadReference(ctx, index, raw)
 		if err != nil {
 			return nil, nil, err
@@ -118,7 +131,7 @@ func (c *Client) GenerateImage(ctx context.Context, cookie string, request Image
 		})
 	}
 
-	turnCtx, cancel := context.WithTimeout(ctx, defaultTurnTimeout)
+	turnCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	events := make(chan chatEvent, 64)
@@ -206,8 +219,8 @@ func (c *Client) GenerateImage(ctx context.Context, cookie string, request Image
 	}
 
 	var text strings.Builder
-	var image *mediaImage
-	var imagePath, status string
+	var artifact *mediaImage
+	var fallbackPath, status string
 	started := ourMessageID == ""
 	completed := false
 	for event := range events {
@@ -225,15 +238,27 @@ func (c *Client) GenerateImage(ctx context.Context, cookie string, request Image
 				text.WriteString(payload.Text)
 			}
 		case "delta.presentation":
-			if started && image == nil && payload.Kind == "image" && len(payload.Data.Images) > 0 {
-				candidate := payload.Data.Images[0]
-				if !candidate.Missing {
-					image = &candidate
-					imagePath = payload.ImagePath
+			if started && artifact == nil && strings.EqualFold(payload.Kind, wantKind) {
+				list := payload.Data.Images
+				if wantKind == "video" {
+					list = payload.Data.Videos
+				}
+				for _, candidate := range list {
+					if !candidate.Missing {
+						copyItem := candidate
+						artifact = &copyItem
+						if wantKind == "image" {
+							fallbackPath = payload.ImagePath
+						}
+						break
+					}
 				}
 			}
 		case "delta.message_done":
 			if started {
+				if artifact == nil {
+					artifact = resourceMedia(payload.Resources, wantKind)
+				}
 				status = payload.Status
 				completed = true
 			}
@@ -248,24 +273,28 @@ func (c *Client) GenerateImage(ctx context.Context, cookie string, request Image
 		}
 		return nil, nil, fmt.Errorf("%w: no message completion event", ErrTaskSubmissionUnknown)
 	}
-	if image == nil {
+	if artifact == nil {
 		return nil, nil, fmt.Errorf("%w: assistant replied %q", ErrTaskFailed, truncate(text.String(), 200))
 	}
 
-	raw := firstNonEmpty(imagePath, image.Path, image.Variants["original"])
+	raw := firstNonEmpty(fallbackPath, artifact.Path, artifact.Variants["original"])
 	assetURL, err := mediaURL(raw)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", ErrTaskFailed, err)
 	}
+	urlKey := "image_url"
+	if wantKind == "video" {
+		urlKey = "video_url"
+	}
 	meta := map[string]any{
 		"provider":     "muse",
 		"status":       status,
-		"image_url":    assetURL,
-		"content_type": image.Mime,
-		"width":        image.Width,
-		"height":       image.Height,
+		urlKey:         assetURL,
+		"content_type": artifact.Mime,
+		"width":        artifact.Width,
+		"height":       artifact.Height,
 	}
-	if !request.DownloadResult {
+	if !downloadResult {
 		return nil, meta, nil
 	}
 	// The artifact is read on a dedicated tunnel: a connection that still
@@ -301,6 +330,33 @@ func (c *Client) GenerateImage(ctx context.Context, cookie string, request Image
 	return asset, meta, nil
 }
 
+func resourceMedia(resources []turnResource, wantKind string) *mediaImage {
+	for _, res := range resources {
+		if !strings.EqualFold(res.Kind, wantKind) || strings.TrimSpace(res.URI) == "" {
+			continue
+		}
+		item := &mediaImage{Path: res.URI, Mime: res.MimeType}
+		if strings.TrimSpace(res.Metadata) != "" {
+			var parsed struct {
+				Path     string            `json:"path"`
+				MimeType string            `json:"mime_type"`
+				Width    int               `json:"width"`
+				Height   int               `json:"height"`
+				Variants map[string]string `json:"variants"`
+			}
+			if json.Unmarshal([]byte(res.Metadata), &parsed) == nil {
+				item.Path = firstNonEmpty(item.Path, parsed.Path)
+				item.Mime = firstNonEmpty(item.Mime, parsed.MimeType)
+				item.Width = parsed.Width
+				item.Height = parsed.Height
+				item.Variants = parsed.Variants
+			}
+		}
+		return item
+	}
+	return nil
+}
+
 func firstNonEmpty(values ...string) string {
 	for _, value := range values {
 		if trimmed := strings.TrimSpace(value); trimmed != "" {
@@ -328,7 +384,16 @@ func (c *Client) OpenAsset(ctx context.Context, cookie, rawURL string) ([]byte, 
 		return nil, "", fmt.Errorf("%w: %v", ErrInvalidParams, err)
 	}
 	if workspacePath, ok := fileserverPath(parsed); ok {
-		return c.readWorkspaceFile(ctx, cookie, workspacePath)
+		var data []byte
+		var ct string
+		var readErr error
+		for attempt := 0; attempt < 2; attempt++ {
+			data, ct, readErr = c.readWorkspaceFile(ctx, cookie, workspacePath)
+			if readErr == nil {
+				return data, ct, nil
+			}
+		}
+		return nil, "", readErr
 	}
 	client, err := c.newHTTPClient(assetDownloadWait, cookie)
 	if err != nil {

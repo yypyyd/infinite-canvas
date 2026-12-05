@@ -2165,6 +2165,45 @@ func (s *V1Service) OpenVideoContentRange(ctx context.Context, principal *APIPri
 		}
 		return &VideoContent{Body: body, ContentType: contentType, StatusCode: http.StatusOK, ContentLength: -1}, nil
 	}
+	if ev.Provider == "muse" && s.muse != nil {
+		cacheKey := "cache/vid/" + strings.TrimSpace(ev.ID)
+		if s.store != nil && s.store.Configured() {
+			if resp, getErr := s.store.Get(ctx, cacheKey, rangeHeader); getErr == nil && resp != nil {
+				if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent {
+					return videoContentFromResponse(resp, rangeHeader)
+				}
+				_ = resp.Body.Close()
+			}
+		}
+		acct, _ := s.tokens.Get(ctx, "muse", ev.AccountID)
+		if acct == nil || strings.TrimSpace(acct.Value) == "" {
+			return nil, fmt.Errorf("%w: muse account no longer available for this video", ErrProviderTemporary)
+		}
+		data, ct, openErr := s.muse.OpenAsset(ctx, acct.Value, file)
+		if openErr != nil {
+			return nil, openErr
+		}
+		guarded, guardedType, guardErr := guardMediaStream(io.NopCloser(bytes.NewReader(data)), ct, netguard.MediaVideo, netguard.MaxVideoBytes)
+		if guardErr != nil {
+			return nil, fmt.Errorf("%w: invalid upstream video", ErrProviderTemporary)
+		}
+		verified, readErr := io.ReadAll(guarded)
+		_ = guarded.Close()
+		if readErr != nil {
+			return nil, fmt.Errorf("%w: read upstream video failed", ErrProviderTemporary)
+		}
+		if s.store != nil && s.store.Configured() && len(verified) > 0 {
+			if putErr := s.store.Put(ctx, cacheKey, verified, guardedType); putErr == nil && rangeHeader != "" {
+				if resp, getErr := s.store.Get(ctx, cacheKey, rangeHeader); getErr == nil && resp != nil {
+					if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent {
+						return videoContentFromResponse(resp, rangeHeader)
+					}
+					_ = resp.Body.Close()
+				}
+			}
+		}
+		return &VideoContent{Body: io.NopCloser(bytes.NewReader(verified)), ContentType: guardedType, StatusCode: http.StatusOK, ContentLength: int64(len(verified))}, nil
+	}
 	// Other providers return publicly-fetchable URLs. Validate the initial URL and
 	// every redirect before direct local egress so an upstream-provided URL cannot
 	// turn this API into an internal-network proxy.
@@ -3392,6 +3431,52 @@ func (s *V1Service) generateMuseImage(ctx context.Context, eventID string, model
 		return result, genErr
 	}, museErrClass, nil, true)
 	return data, imageURL, err
+}
+
+// generateMuseVideo runs one Muse video turn through the normal account-pool
+// scheduler. Muse generates ~10s 720p MP4 with synthesized audio inside the
+// account's cloud VM and accepts up to 4 reference images.
+func (s *V1Service) generateMuseVideo(ctx context.Context, eventID string, modelItem *model.ModelConfig, in V1VideoRequest, aspectRatio, resolution string, durationSeconds int, downloadResult bool) ([]byte, string, error) {
+	if s.muse == nil {
+		return nil, "", errors.New("muse client not configured")
+	}
+	active, err := s.loadActivePool(ctx, "muse", "video", modelItem.ID, in.AccountID)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(active) == 0 {
+		return nil, "", ErrNoProviderAccount
+	}
+	refLimit := modelItem.MaxReferenceImages
+	if refLimit <= 0 {
+		refLimit = 4
+	}
+	rawRefs := make([]string, 0, len(in.ReferenceImages)+len(in.Keyframes))
+	rawRefs = append(rawRefs, in.ReferenceImages...)
+	rawRefs = append(rawRefs, in.Keyframes...)
+	refs, err := decodeReferenceImages(rawRefs, refLimit)
+	if err != nil {
+		return nil, "", err
+	}
+	request := muse.VideoRequest{
+		Model:           modelItem.ID,
+		Prompt:          in.Prompt,
+		AspectRatio:     aspectRatio,
+		Resolution:      resolution,
+		DurationSeconds: durationSeconds,
+		GenerateAudio:   in.GenerateAudio,
+		References:      refs,
+		DownloadResult:  downloadResult,
+	}
+	var videoURL string
+	data, err := s.runPoolWithFailover(ctx, eventID, "muse", active, "video", func(token model.TokenAccount) ([]byte, error) {
+		result, meta, genErr := s.muse.GenerateVideo(ctx, token.Value, request)
+		if genErr == nil {
+			videoURL = strings.TrimSpace(stringValue(meta["video_url"]))
+		}
+		return result, genErr
+	}, museErrClass, nil, true)
+	return data, videoURL, err
 }
 
 func museErrClass(err error) (isAuth, isQuota, isTemporary, isDead bool) {

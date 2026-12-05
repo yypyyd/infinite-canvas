@@ -16,7 +16,7 @@ type ImportItem = { provider: string; credential: unknown };
 const healthColors: Record<string, string> = { healthy: "green", degraded: "orange", unhealthy: "red", active: "green", quota: "orange", pending: "blue", disabled: "default", dead: "red", busy: "gold" };
 const healthLabels: Record<string, string> = { healthy: "健康", degraded: "受限", unhealthy: "异常", active: "可用", quota: "额度耗尽", pending: "待验证", disabled: "已停用", dead: "凭据失效", busy: "忙碌" };
 const quotaStateLabels: Record<string, string> = { available: "有额度", empty: "额度耗尽", unknown: "未探测" };
-const quotaBucketLabels: Record<string, string> = { "chatgpt.image": "图片", "chatgpt.text": "对话", "byteplus.computing_points": "通用", "grok.media": "媒体", "grok.text": "对话", "muse.image": "图片" };
+const quotaBucketLabels: Record<string, string> = { "chatgpt.image": "图片", "chatgpt.text": "对话", "byteplus.computing_points": "通用", "grok.media": "媒体", "grok.text": "对话", "muse.image": "图片", "muse.video": "视频" };
 const quotaUnitLabels: Record<string, string> = { generations: "次", credits: "积分", points: "积分" };
 
 function formatQuota(remaining: number | null, total: number | null, unit = "") {

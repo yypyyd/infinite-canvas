@@ -5,6 +5,14 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## Meta Muse（muse.ai）内置图片渠道
+
+- 新增内置号池平台 `muse`，公开模型 `muse-image`（1K，比例 1:1 / 16:9 / 9:16 / 4:3 / 3:4，最多 1 张参考图）。生成不走独立 API：账号的云端 VM 里的 agent 执行一次自然语言对话轮次，比例作为提示词要求附加，因此上游不保证精确尺寸。
+- 接入方式为纯 HTTP：浏览器 Cookie（必须含 `hatch_sess`）→ `/api/session` 取 VM → `/api/hatch/token` 取网关令牌 → `wss://hatch.metaaivm.com/v1/noise` 上完成 `Noise_XX_25519_AESGCM_SHA256` 握手 → protobuf 分帧的 HTTP-over-Noise 多路复用 → `POST /chat/stream` 发轮次、`POST /chat/subscribe` 订阅事件、`POST /fs/write` 写参考图、`/api/session/fileserver-read` 取回产物。未引入任何浏览器依赖。
+- 待验证：在「供应源 → 号池平台」导入含 `hatch_sess` 的 Cookie，确认账号状态为 active；发起一次无参考图和一次带参考图的 `muse-image` 请求，确认图片归档成功且 `/content` 可读取。核对会话过期（401）会把账号置为 disabled，以及轮次已被 VM 受理但结果未观察到时不会重发（记为 outcome unknown，不跨路由故障转移）。
+- 已知限制：muse 无额度接口，额度显示为未知；无任务 ID，中断的轮次不可恢复；暂未接入视频。
+- 需要执行 `go mod tidy` 拉取新增依赖 `github.com/flynn/noise`。
+
 ## 全站前端沉浸式 AI 工坊布局与紫靛蓝双主题重构
 
 - 恢复并升级浅/深双主题设计系统为「极净冷白 / 曜石深黑 + 紫靛蓝渐变发光」风格，统一 Tailwind CSS 变量、Ant Design 主题与无限画布主题三层色值，全站采用现代无衬线字体并引入毛玻璃创作舱与渐变主操作按钮。

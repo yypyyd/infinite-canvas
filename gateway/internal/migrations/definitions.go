@@ -2184,4 +2184,43 @@ WHERE model = 'gpt-image-2' AND provider = 'chatgpt';
 ALTER TABLE dispatch_attempts ADD CONSTRAINT dispatch_attempts_failure_valid
     CHECK (failure_class IN ('','auth','quota','entitlement','temporary','request','content','outcome_unknown','delivery_timeout'));
 `,
+	"000052_muse_provider.sql": `-- Add the Muse image route. muse.ai has no generation API: the account's cloud
+-- VM runs an agent that fulfils a natural-language turn over a Noise tunnel, so
+-- only the aspect ratio is expressed and it is expressed in the prompt. Muse
+-- exposes no allowance endpoint, so the route stays on the unknown cost policy.
+
+INSERT INTO logical_models (id, kind, name, enabled, weight)
+VALUES ('muse-image', 'image', 'Muse Image', TRUE, 0)
+ON CONFLICT (id) DO UPDATE SET
+    kind = EXCLUDED.kind,
+    name = EXCLUDED.name,
+    updated_at = NOW();
+
+INSERT INTO model_routes (
+    id, logical_model_id, provider, runtime_model, upstream_model, enabled,
+    priority, weight, quota_bucket_key, quota_costs, capabilities
+)
+VALUES (
+    'image.muse-image.muse',
+    'muse-image',
+    'muse',
+    'muse-image',
+    '',
+    TRUE,
+    100,
+    1,
+    'muse.image',
+    '{"mode":"unknown","unit":"credits"}'::jsonb,
+    '[{"operations":["generation","edit"],"ratios":["1:1","16:9","9:16","4:3","3:4"],"resolutions":["1K"],"max_reference_images":1,"reference_mode":"asset","max_images_per_request":1}]'::jsonb
+)
+ON CONFLICT (id) DO UPDATE SET
+    logical_model_id = EXCLUDED.logical_model_id,
+    provider = EXCLUDED.provider,
+    runtime_model = EXCLUDED.runtime_model,
+    upstream_model = EXCLUDED.upstream_model,
+    quota_bucket_key = EXCLUDED.quota_bucket_key,
+    quota_costs = EXCLUDED.quota_costs,
+    capabilities = EXCLUDED.capabilities,
+    updated_at = NOW();
+`,
 }

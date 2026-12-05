@@ -17,6 +17,7 @@ import (
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/byteplus"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/chatgpt"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/grok"
+	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/muse"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/repo"
 
 	"gorm.io/datatypes"
@@ -30,6 +31,7 @@ var validTokenPools = map[string]string{
 	"byteplus": "byteplus",
 
 	"grok": "grok",
+	"muse": "muse",
 }
 
 // ErrNotFound is retained as the control-plane service sentinel after the
@@ -170,6 +172,7 @@ type TokenService struct {
 	chatgpt         *chatgpt.Client
 
 	grok *grok.Client
+	muse *muse.Client
 
 	// sem caps concurrent background pending-probe goroutines (mirrors Python's
 	// 10-worker _quota_check_pool) so a big paste doesn't fire hundreds of
@@ -177,7 +180,7 @@ type TokenService struct {
 	sem chan struct{}
 }
 
-func NewTokenService(tokens *repo.TokenRepository, refresh *repo.RefreshProfileRepository, events *repo.EventRepository, settings *repo.SiteSettingRepository, adobeClient *adobe.Client, bytePlusClient *byteplus.Client, chatGPTClient *chatgpt.Client, grokClient *grok.Client, quotas *repo.QuotaRepository) *TokenService {
+func NewTokenService(tokens *repo.TokenRepository, refresh *repo.RefreshProfileRepository, events *repo.EventRepository, settings *repo.SiteSettingRepository, adobeClient *adobe.Client, bytePlusClient *byteplus.Client, chatGPTClient *chatgpt.Client, grokClient *grok.Client, museClient *muse.Client, quotas *repo.QuotaRepository) *TokenService {
 	service := &TokenService{
 		tokens:   tokens,
 		refresh:  refresh,
@@ -190,6 +193,7 @@ func NewTokenService(tokens *repo.TokenRepository, refresh *repo.RefreshProfileR
 		chatgpt: chatGPTClient,
 
 		grok: grokClient,
+		muse: museClient,
 
 		sem: make(chan struct{}, 10),
 	}
@@ -216,7 +220,7 @@ func (s *TokenService) applyProxy(ctx context.Context) {
 	if client, ok := s.byteplus.(*byteplus.Client); ok {
 		byteplusClient = client
 	}
-	assignProviderProxies(snap, s.chatgpt, s.grok, s.adobe, byteplusClient)
+	assignProviderProxies(snap, s.chatgpt, s.grok, s.adobe, byteplusClient, s.muse)
 }
 
 func (s *TokenService) List(ctx context.Context) (map[string][]ginToken, error) {
@@ -1043,6 +1047,38 @@ func (s *TokenService) ImportGrokToken(ctx context.Context, ssoToken, tokenID st
 	return item, nil
 }
 
+// ImportMuseCookie validates a browser Cookie header against muse.ai and stores
+// it as an active account. muse sessions cannot be refreshed from this process,
+// so a cookie that fails validation is rejected instead of imported.
+func (s *TokenService) ImportMuseCookie(ctx context.Context, cookie, tokenID string) (*model.TokenAccount, error) {
+	s.applyProxy(ctx)
+	cookie = strings.TrimSpace(cookie)
+	if !muse.IsMuseCookie(cookie) {
+		return nil, errors.New("not a muse cookie")
+	}
+	if s.muse == nil {
+		return nil, errors.New("muse client not configured")
+	}
+	profile, err := s.muse.FetchProfile(ctx, cookie)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(tokenID) == "" {
+		tokenID = newTokenID("muse")
+	}
+	meta := datatypes.JSONMap{"muse_viewer_id": stringValue(profile["user_id"])}
+	item, err := s.createToken(ctx, "muse", tokenID, cookie, "active", meta)
+	if err != nil {
+		if errors.Is(err, gorm.ErrDuplicatedKey) {
+			return s.tokens.Update(ctx, "muse", tokenID, map[string]any{
+				"value": cookie, "status": "active", "dead": false, "fails": 0, "meta": meta,
+			})
+		}
+		return nil, err
+	}
+	return item, nil
+}
+
 func (s *TokenService) checkPendingGrok(tokenID, ssoToken string) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -1614,6 +1650,16 @@ func (s *TokenService) probeQuota(ctx context.Context, pool, id string) (map[str
 		}, nil
 	}
 
+	// muse exposes no allowance endpoint. The probe still validates the browser
+	// session so an expired cookie surfaces as an auth failure.
+	if poolToType(item.Pool) == "muse" && s.muse != nil {
+		data, err := s.muse.FetchCreditsBalance(ctx, item.Value)
+		if err != nil {
+			return nil, err
+		}
+		return unknownQuotaSnapshot(data), nil
+	}
+
 	remaining, hasRemaining := jsonMapFloat(item.Meta, "cached_quota_remaining")
 	quotaAt, _ := jsonMapInt(item.Meta, "cached_quota_at")
 	typeLabel := poolToType(item.Pool)
@@ -1960,6 +2006,9 @@ func newTokenID(pool string) string {
 	}
 	if pool == "chatgpt" {
 		prefix = "OA"
+	}
+	if pool == "muse" {
+		prefix = "MU"
 	}
 
 	return prefix + randomUpper(10)

@@ -237,6 +237,8 @@ func routeQuotaBucket(routeID, logicalID, provider string) string {
 		return "grok.media"
 	case "oreate":
 		return "oreate.points"
+	case "muse":
+		return "muse.image"
 	case "custom":
 		return "custom." + logicalID
 	default:
@@ -328,6 +330,12 @@ func CanonicalRoutingCatalog() []CanonicalModelDefinition {
 		}},
 		{Model: LogicalModel{ID: "grok-imagine-video", Kind: "video", Name: "Grok Imagine Video", Enabled: true}, Routes: []ModelRoute{
 			route("video.grok-imagine-video.grok", "grok-imagine-video", "grok", "grok-video", "grok-imagine-video", videoProfile([]string{"2:3", "3:2", "1:1", "9:16", "16:9"}, []string{"720p"}, []string{"6s", "10s"}, 6, 0, 0, 0, false, "asset")),
+		}},
+		// Muse has no structured generation parameters: the VM agent fulfils a
+		// natural-language turn, so only the aspect ratio is expressed, and it is
+		// expressed in the prompt. One reference image is the verified path.
+		{Model: LogicalModel{ID: "muse-image", Kind: "image", Name: "Muse Image", Enabled: true}, Routes: []ModelRoute{
+			route("image.muse-image.muse", "muse-image", "muse", "muse-image", "", imageProfile(commonImageRatios, []string{"1K"}, 1)),
 		}},
 	}
 }

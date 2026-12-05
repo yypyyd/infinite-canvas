@@ -7,6 +7,7 @@ import (
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/byteplus"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/chatgpt"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/grok"
+	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/muse"
 )
 
 // Unique temporary failures one request may spend. A second wave of unused
@@ -35,6 +36,8 @@ func tempFailureSignature(err error) string {
 
 	case errors.Is(err, grok.ErrTemporaryUpstream):
 		return "grok.temporary"
+	case errors.Is(err, muse.ErrTemporaryUpstream):
+		return "muse.temporary"
 
 	default:
 		return "temporary"

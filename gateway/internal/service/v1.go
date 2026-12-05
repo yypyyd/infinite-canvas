@@ -31,6 +31,7 @@ import (
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/byteplus"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/chatgpt"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/grok"
+	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/muse"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/repo"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/storage"
 	"github.com/yypyyd/infinite-canvas/internal/errtext"
@@ -110,6 +111,7 @@ type V1Service struct {
 	chatgpt  *chatgpt.Client
 
 	grok *grok.Client
+	muse *muse.Client
 
 	store   *storage.Client
 	proxyMu sync.RWMutex
@@ -383,7 +385,7 @@ type MediaReference struct {
 	Filename    string
 }
 
-func NewV1Service(cfg *config.Config, models *repo.ModelRepository, events *repo.EventRepository, tokens *repo.TokenRepository, settings *repo.SiteSettingRepository, conc *ConcurrencyService, adobeClient *adobe.Client, bytePlusClient *byteplus.Client, chatGPTClient *chatgpt.Client, grokClient *grok.Client, store *storage.Client) *V1Service {
+func NewV1Service(cfg *config.Config, models *repo.ModelRepository, events *repo.EventRepository, tokens *repo.TokenRepository, settings *repo.SiteSettingRepository, conc *ConcurrencyService, adobeClient *adobe.Client, bytePlusClient *byteplus.Client, chatGPTClient *chatgpt.Client, grokClient *grok.Client, museClient *muse.Client, store *storage.Client) *V1Service {
 	service := &V1Service{
 		cfg:      cfg,
 		models:   models,
@@ -396,6 +398,7 @@ func NewV1Service(cfg *config.Config, models *repo.ModelRepository, events *repo
 		chatgpt:  chatGPTClient,
 
 		grok: grokClient,
+		muse: museClient,
 
 		store:    store,
 		inflight: &InflightRegistry{},
@@ -442,7 +445,7 @@ func (s *V1Service) applyGlobalProxy(ctx context.Context) string {
 }
 
 func (s *V1Service) applyProviderProxySnapshot(snap providerProxySnapshot) {
-	assignProviderProxies(snap, s.chatgpt, s.grok, s.adobe, s.byteplus)
+	assignProviderProxies(snap, s.chatgpt, s.grok, s.adobe, s.byteplus, s.muse)
 }
 
 func globalProxyHTTPClient(proxyRaw string, timeout time.Duration) (*http.Client, error) {
@@ -2415,6 +2418,23 @@ func (s *V1Service) OpenImageContent(ctx context.Context, principal *APIPrincipa
 		}
 		return s.cacheImageStream(ctx, cacheKey, io.NopCloser(bytes.NewReader(data)), ct)
 	}
+	// Muse proxies VM workspace files through muse.ai, which needs the browser
+	// session of the account that produced the image.
+	if ev.Provider == "muse" && s.muse != nil {
+		cacheKey := imageCacheKey(ev.ID)
+		if cached, ct, ok := s.openCachedImage(ctx, cacheKey); ok {
+			return cached, ct, nil
+		}
+		acct, _ := s.tokens.Get(ctx, "muse", ev.AccountID)
+		if acct == nil || strings.TrimSpace(acct.Value) == "" {
+			return nil, "", fmt.Errorf("%w: muse account no longer available for this image", ErrProviderTemporary)
+		}
+		data, ct, openErr := s.muse.OpenAsset(ctx, acct.Value, ev.File)
+		if openErr != nil {
+			return nil, "", openErr
+		}
+		return s.cacheImageStream(ctx, cacheKey, io.NopCloser(bytes.NewReader(data)), ct)
+	}
 	allowedHosts, err := s.assetAllowedHosts(ctx, ev)
 	if err != nil {
 		return nil, "", err
@@ -3329,6 +3349,53 @@ func (s *V1Service) generateChatGPTImage(ctx context.Context, eventID string, mo
 		return errors.Is(e, chatgpt.ErrAuth), errors.Is(e, chatgpt.ErrQuotaExhausted), errors.Is(e, chatgpt.ErrTemporaryUpstream), false
 	}, nil, true) // chatgpt token IS the credential — no cookie to refresh; switch accounts on transient errors
 	return data, imageURL, err
+}
+
+// generateMuseImage runs one Muse image turn through the normal account-pool
+// scheduler. Muse generates inside the account's cloud VM, so a turn that was
+// accepted but never observed must never be resubmitted.
+func (s *V1Service) generateMuseImage(ctx context.Context, eventID string, modelItem *model.ModelConfig, in V1ImageRequest, aspectRatio, resolution string, noStore bool) ([]byte, string, error) {
+	if s.muse == nil {
+		return nil, "", errors.New("muse client not configured")
+	}
+	active, err := s.loadActivePool(ctx, "muse", "image", modelItem.ID, in.AccountID)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(active) == 0 {
+		return nil, "", ErrNoProviderAccount
+	}
+	refLimit := modelItem.MaxReferenceImages
+	if refLimit <= 0 {
+		refLimit = 1
+	}
+	refs, err := decodeReferenceImages(in.ReferenceImages, refLimit)
+	if err != nil {
+		return nil, "", err
+	}
+	request := muse.ImageRequest{
+		Model:          modelItem.ID,
+		Prompt:         in.Prompt,
+		Size:           resolution,
+		Resolution:     resolution,
+		AspectRatio:    aspectRatio,
+		Quality:        in.Quality,
+		References:     refs,
+		DownloadResult: !noStore,
+	}
+	var imageURL string
+	data, err := s.runPoolWithFailover(ctx, eventID, "muse", active, "image", func(token model.TokenAccount) ([]byte, error) {
+		result, meta, genErr := s.muse.GenerateImage(ctx, token.Value, request)
+		if genErr == nil {
+			imageURL = strings.TrimSpace(stringValue(meta["image_url"]))
+		}
+		return result, genErr
+	}, museErrClass, nil, true)
+	return data, imageURL, err
+}
+
+func museErrClass(err error) (isAuth, isQuota, isTemporary, isDead bool) {
+	return errors.Is(err, muse.ErrAuth), errors.Is(err, muse.ErrQuotaExhausted), errors.Is(err, muse.ErrTemporaryUpstream), false
 }
 
 // generateBytePlusImage runs one of the five Lumina image models through the

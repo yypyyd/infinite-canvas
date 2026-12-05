@@ -34,6 +34,7 @@ var defaultProviderPriority = map[string]int{
 	"grok":     200,
 	"byteplus": 190,
 	"adobe":    180,
+	"muse":     170,
 }
 
 func providerPrioritySettingKey(pool string) string { return "provider." + pool + ".priority" }

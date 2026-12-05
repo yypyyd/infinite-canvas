@@ -95,7 +95,7 @@ type PoolForm = {
     mapping: string;
 };
 
-const defaultPriorities: Record<string, number> = { chatgpt: 200, grok: 200, byteplus: 190, adobe: 180 };
+const defaultPriorities: Record<string, number> = { chatgpt: 200, grok: 200, byteplus: 190, adobe: 180, muse: 170 };
 
 /** Edit form for one built-in provider channel (ChatGPT / Grok / BytePlus / Adobe Firefly). */
 export function PoolChannelDrawer({ token, row, pool: _pool, builtinProvider, legacyAliases, isSaving, onClose, onSaveProviderMappings, onMigrateLegacyAliases, onChanged }: DrawerProps) {
@@ -242,7 +242,7 @@ export function PoolChannelDrawer({ token, row, pool: _pool, builtinProvider, le
                                 type="info"
                                 showIcon
                                 className="!mb-4"
-                                message={`${row.label} 为号池平台（内置 chatgpt/adobe/byteplus/grok），与外部渠道统一参与调度。`}
+                                message={`${row.label} 为号池平台（内置 chatgpt/adobe/byteplus/grok/muse），与外部渠道统一参与调度。`}
                                 description="站点优先级与外部渠道比较（ChatGPT/Grok 默认 200，BytePlus 190，Adobe 180，外部渠道默认 0）；池内优先级/权重仅影响同平台账号调度。代理提取 API 可按平台覆盖。账号、导入与能力测试统一在「号池平台 → 账号」中管理。"
                             />
                             <Typography.Title level={5}>本平台（站点）</Typography.Title>

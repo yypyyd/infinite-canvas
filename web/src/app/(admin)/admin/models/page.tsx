@@ -640,7 +640,7 @@ export default function AdminModelsPage() {
                         />
                         <div hidden={poolTab !== "platforms"}>
                             <Flex justify="space-between" align="center" gap={16} wrap style={{ marginBottom: 16 }}>
-                                <Typography.Text type="secondary">{poolChannels.rows.length} 个内置号池平台（chatgpt / adobe / byteplus / grok）· 启用、优先级、权重、代理提取 API、健康与账号</Typography.Text>
+                                <Typography.Text type="secondary">{poolChannels.rows.length} 个内置号池平台（chatgpt / adobe / byteplus / grok / muse）· 启用、优先级、权重、代理提取 API、健康与账号</Typography.Text>
                                 <Space>
                                     <Button disabled={isSaving} onClick={() => setRoutingDrawerOpen(true)}>
                                         路由说明
@@ -700,7 +700,9 @@ export default function AdminModelsPage() {
                                         render: (_, row) => (
                                             <Flex vertical>
                                                 <span>
-                                                    {settings?.private.builtinProviders?.find((item) => item.provider === row.provider)?.priority ?? ({ chatgpt: 200, grok: 200, byteplus: 190, adobe: 180 } as Record<string, number>)[row.provider] ?? 200}
+                                                    {settings?.private.builtinProviders?.find((item) => item.provider === row.provider)?.priority ??
+                                                        ({ chatgpt: 200, grok: 200, byteplus: 190, adobe: 180, muse: 170 } as Record<string, number>)[row.provider] ??
+                                                        200}
                                                 </span>
                                                 <Typography.Text type="secondary" className="text-xs">
                                                     池内 {row.poolPriority}

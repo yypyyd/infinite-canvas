@@ -651,6 +651,9 @@ func (s *AdminConsoleService) ImportAccount(ctx context.Context, input AccountIm
 	case "grok":
 		account, err = s.tokenSvc.ImportGrokToken(ctx, secret, "")
 
+	case "muse":
+		account, err = s.tokenSvc.ImportMuseCookie(ctx, secret, "")
+
 	}
 	if err != nil {
 		return nil, err
@@ -1259,7 +1262,7 @@ func normalizeAdminProvider(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "openai", "chatgpt":
 		return "chatgpt"
-	case "adobe", "byteplus", "grok":
+	case "adobe", "byteplus", "grok", "muse":
 		return strings.ToLower(strings.TrimSpace(value))
 	default:
 		return ""

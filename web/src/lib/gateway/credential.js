@@ -68,6 +68,7 @@ function declaredPlatform(value) {
         if (name === "openai" || name === "chatgpt" || name === "codex") return "chatgpt";
         if (name === "adobe" || name === "firefly") return "adobe";
         if (name === "byteplus" || name === "lumina") return "byteplus";
+        if (name === "muse" || name === "meta") return "muse";
     }
     const type = String(value.type || "")
         .toLowerCase()
@@ -103,6 +104,7 @@ function cookieFromObject(value) {
 function cookieProvider(value) {
     const cookie = String(value || "");
     if (/(?:^|;\s*)OUID=[^;]+/i.test(cookie) && /(?:^|;\s*)ouss=[^;]+/i.test(cookie)) return "oreate";
+    if (/(?:^|;\s*)hatch_sess=[^;]+/i.test(cookie)) return "muse";
     const cookies = cookie
         .split(";")
         .map((part) => {

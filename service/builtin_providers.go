@@ -19,17 +19,19 @@ const (
 	DefaultProviderPriorityGrok     = 200
 	DefaultProviderPriorityBytePlus = 190
 	DefaultProviderPriorityAdobe    = 180
+	DefaultProviderPriorityMuse     = 170
 	DefaultProviderWeight           = 1
 )
 
 // BuiltinProviderOrder is the stable admin / migration order.
-var BuiltinProviderOrder = []string{"chatgpt", "grok", "byteplus", "adobe"}
+var BuiltinProviderOrder = []string{"chatgpt", "grok", "byteplus", "adobe", "muse"}
 
 var builtinProviderLabels = map[string]string{
 	"chatgpt":  "ChatGPT",
 	"grok":     "Grok",
 	"byteplus": "BytePlus",
 	"adobe":    "Adobe Firefly",
+	"muse":     "Meta Muse",
 }
 
 var defaultBuiltinProviderPriority = map[string]int{
@@ -37,6 +39,7 @@ var defaultBuiltinProviderPriority = map[string]int{
 	"grok":     DefaultProviderPriorityGrok,
 	"byteplus": DefaultProviderPriorityBytePlus,
 	"adobe":    DefaultProviderPriorityAdobe,
+	"muse":     DefaultProviderPriorityMuse,
 }
 
 // BuiltinProviderChannelID returns the virtual channel id for a provider.

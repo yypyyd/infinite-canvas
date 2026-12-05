@@ -12,6 +12,7 @@ import (
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/byteplus"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/chatgpt"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/grok"
+	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/muse"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/repo"
 	"gorm.io/gorm"
 )
@@ -467,6 +468,9 @@ func (s *V1Service) dispatchImageRoutes(ctx context.Context, eventID string, log
 		case "grok":
 			data, url, lastErr = s.generateGrokImage(routeCtx, eventID, item, in, ratio, noStore)
 
+		case "muse":
+			data, url, lastErr = s.generateMuseImage(routeCtx, eventID, item, in, ratio, resolution, noStore)
+
 		default:
 			lastErr = ErrProviderUnsupported
 		}
@@ -567,7 +571,8 @@ func noRouteFailover(err error) bool {
 	return errors.Is(err, chatgpt.ErrTaskAccepted) || errors.Is(err, chatgpt.ErrTaskSubmissionUnknown) ||
 		errors.Is(err, grok.ErrTaskAccepted) ||
 		errors.Is(err, byteplus.ErrTaskAccepted) || errors.Is(err, byteplus.ErrTaskSubmissionUnknown) ||
-		errors.Is(err, byteplus.ErrRetryableTaskFailed) || errors.Is(err, errBytePlusRetryBudgetExhausted)
+		errors.Is(err, byteplus.ErrRetryableTaskFailed) || errors.Is(err, errBytePlusRetryBudgetExhausted) ||
+		errors.Is(err, muse.ErrTaskSubmissionUnknown)
 }
 
 func routeFailoverSafe(err error) bool {
@@ -578,7 +583,8 @@ func routeFailoverSafe(err error) bool {
 		errors.Is(err, adobe.ErrEntitlement) || errors.Is(err, adobe.ErrAuth) || errors.Is(err, adobe.ErrQuotaExhausted) || errors.Is(err, adobe.ErrTemporaryUpstream) ||
 		errors.Is(err, byteplus.ErrAuth) || errors.Is(err, byteplus.ErrQuotaExhausted) || errors.Is(err, byteplus.ErrTemporaryUpstream) ||
 		errors.Is(err, chatgpt.ErrAuth) || errors.Is(err, chatgpt.ErrQuotaExhausted) || errors.Is(err, chatgpt.ErrTemporaryUpstream) ||
-		errors.Is(err, grok.ErrAuth) || errors.Is(err, grok.ErrQuotaExhausted) || errors.Is(err, grok.ErrTemporaryUpstream)
+		errors.Is(err, grok.ErrAuth) || errors.Is(err, grok.ErrQuotaExhausted) || errors.Is(err, grok.ErrTemporaryUpstream) ||
+		errors.Is(err, muse.ErrAuth) || errors.Is(err, muse.ErrQuotaExhausted) || errors.Is(err, muse.ErrTemporaryUpstream)
 }
 
 // runTextRouteFailover keeps route selection separate from account failover.
@@ -630,16 +636,16 @@ func dispatchFailureClass(err error) (state, class string) {
 		return "failed", "temporary"
 	case errors.Is(err, byteplus.ErrTaskAccepted), errors.Is(err, chatgpt.ErrTaskAccepted), errors.Is(err, grok.ErrTaskAccepted):
 		return "accepted", "temporary"
-	case errors.Is(err, byteplus.ErrTaskSubmissionUnknown), errors.Is(err, chatgpt.ErrTaskSubmissionUnknown):
+	case errors.Is(err, byteplus.ErrTaskSubmissionUnknown), errors.Is(err, chatgpt.ErrTaskSubmissionUnknown), errors.Is(err, muse.ErrTaskSubmissionUnknown):
 		return "unknown", "temporary"
 	case errors.Is(err, adobe.ErrTrialExhausted):
 		// Only the requested model's free taste is exhausted.
 		return "failed", "quota"
 	case errors.Is(err, adobe.ErrEntitlement):
 		return "failed", "entitlement"
-	case errors.Is(err, adobe.ErrAuth), errors.Is(err, byteplus.ErrAuth), errors.Is(err, chatgpt.ErrAuth), errors.Is(err, grok.ErrAuth):
+	case errors.Is(err, adobe.ErrAuth), errors.Is(err, byteplus.ErrAuth), errors.Is(err, chatgpt.ErrAuth), errors.Is(err, grok.ErrAuth), errors.Is(err, muse.ErrAuth):
 		return "failed", "auth"
-	case errors.Is(err, adobe.ErrQuotaExhausted), errors.Is(err, byteplus.ErrQuotaExhausted), errors.Is(err, chatgpt.ErrQuotaExhausted), errors.Is(err, grok.ErrQuotaExhausted):
+	case errors.Is(err, adobe.ErrQuotaExhausted), errors.Is(err, byteplus.ErrQuotaExhausted), errors.Is(err, chatgpt.ErrQuotaExhausted), errors.Is(err, grok.ErrQuotaExhausted), errors.Is(err, muse.ErrQuotaExhausted):
 		return "failed", "quota"
 	case routeFailoverSafe(err):
 		return "failed", "temporary"

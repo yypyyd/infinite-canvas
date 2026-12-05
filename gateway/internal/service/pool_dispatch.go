@@ -16,6 +16,7 @@ import (
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/byteplus"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/chatgpt"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/grok"
+	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/muse"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/repo"
 
 	"gorm.io/gorm"
@@ -598,6 +599,9 @@ func providerQuotaError(pool string, cause error) error {
 	case "grok":
 		return fmt.Errorf("%w: %w", grok.ErrQuotaExhausted, cause)
 
+	case "muse":
+		return fmt.Errorf("%w: %w", muse.ErrQuotaExhausted, cause)
+
 	default:
 		return fmt.Errorf("%w: %v", ErrProviderQuota, cause)
 	}
@@ -763,7 +767,9 @@ func (s *V1Service) markTokenFailure(ctx context.Context, pool string, token mod
 		// grok is intentionally excluded: a grok sso can momentarily 401 while
 		// still valid (upstream blip / proxy / anti-bot), so an auth failure just
 		// fails over for this request without permanently killing the account.
-		if pool == "chatgpt" || pool == "byteplus" {
+		// muse is included: its cookie cannot be refreshed from this request path,
+		// so a definitive auth failure means the session has to be re-imported.
+		if pool == "chatgpt" || pool == "byteplus" || pool == "muse" {
 			patch["status"] = "disabled"
 			patch["dead"] = true
 		}
@@ -889,6 +895,10 @@ func (s *V1Service) rotateAccountProxy(pool string, token model.TokenAccount) {
 	case "byteplus":
 		if s.byteplus != nil {
 			s.byteplus.RotateProxySession(token.Value)
+		}
+	case "muse":
+		if s.muse != nil {
+			s.muse.RotateProxySession(token.Value)
 		}
 	}
 }

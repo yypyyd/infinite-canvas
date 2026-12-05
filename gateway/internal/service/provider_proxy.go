@@ -8,6 +8,7 @@ import (
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/byteplus"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/chatgpt"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/grok"
+	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/muse"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/proxypool"
 )
 
@@ -40,7 +41,7 @@ func providerExtractSettingKey(pool string) string {
 }
 
 func proxyAwareProviders() []string {
-	return []string{"chatgpt", "grok", "adobe", "byteplus"}
+	return []string{"chatgpt", "grok", "adobe", "byteplus", "muse"}
 }
 
 // inheritDefaultProxy reports whether an empty per-channel URL should fall back
@@ -119,7 +120,7 @@ func loadProviderProxies(ctx context.Context, settings settingValueReader) (prov
 	return snap, nil
 }
 
-func assignProviderProxies(snap providerProxySnapshot, chatgptClient *chatgpt.Client, grokClient *grok.Client, adobeClient *adobe.Client, byteplusClient *byteplus.Client) {
+func assignProviderProxies(snap providerProxySnapshot, chatgptClient *chatgpt.Client, grokClient *grok.Client, adobeClient *adobe.Client, byteplusClient *byteplus.Client, museClient *muse.Client) {
 	for _, pool := range proxyAwareProviders() {
 		extractManager.Configure(pool, snap.ExtractByProvider[pool])
 	}
@@ -139,5 +140,9 @@ func assignProviderProxies(snap providerProxySnapshot, chatgptClient *chatgpt.Cl
 	if byteplusClient != nil {
 		byteplusClient.SetProxy(snap.ByProvider["byteplus"])
 		byteplusClient.SetAssigner(extractManager.Bind("byteplus"))
+	}
+	if museClient != nil {
+		museClient.SetProxy(snap.ByProvider["muse"])
+		museClient.SetAssigner(extractManager.Bind("muse"))
 	}
 }

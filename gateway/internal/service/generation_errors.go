@@ -11,6 +11,7 @@ import (
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/byteplus"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/chatgpt"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/grok"
+	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/muse"
 	"github.com/yypyyd/infinite-canvas/internal/errtext"
 )
 
@@ -66,7 +67,8 @@ func publicGenerationError(cause error) error {
 		return ErrReferenceAudioTooLarge
 	case errors.Is(cause, ErrBannedPrompt):
 		return ErrBannedPrompt
-	case errors.Is(cause, ErrUnsupportedParams), errors.Is(cause, byteplus.ErrInvalidParams), errors.Is(cause, adobe.ErrInvalidParams):
+	case errors.Is(cause, ErrUnsupportedParams), errors.Is(cause, byteplus.ErrInvalidParams), errors.Is(cause, adobe.ErrInvalidParams),
+		errors.Is(cause, muse.ErrInvalidParams):
 		return ErrUnsupportedParams
 
 	case errors.Is(cause, ErrContentRejected), errors.Is(cause, byteplus.ErrRiskControl),
@@ -84,17 +86,17 @@ func publicGenerationError(cause error) error {
 		return ErrConcurrencyFull
 	case errors.Is(cause, ErrProviderAuth), errors.Is(cause, adobe.ErrAuth), errors.Is(cause, adobe.ErrEntitlement),
 		errors.Is(cause, byteplus.ErrAuth), errors.Is(cause, chatgpt.ErrAuth),
-		errors.Is(cause, grok.ErrAuth):
+		errors.Is(cause, grok.ErrAuth), errors.Is(cause, muse.ErrAuth):
 		return ErrProviderAuth
 	case errors.Is(cause, ErrProviderQuota), errors.Is(cause, adobe.ErrQuotaExhausted),
 		errors.Is(cause, byteplus.ErrQuotaExhausted), errors.Is(cause, chatgpt.ErrQuotaExhausted),
-		errors.Is(cause, grok.ErrQuotaExhausted):
+		errors.Is(cause, grok.ErrQuotaExhausted), errors.Is(cause, muse.ErrQuotaExhausted):
 		return ErrProviderQuota
 	case errors.Is(cause, ErrProviderTemporary), errors.Is(cause, context.Canceled), errors.Is(cause, context.DeadlineExceeded),
 		errors.Is(cause, chatgpt.ErrTaskAccepted), errors.Is(cause, chatgpt.ErrTaskSubmissionUnknown), errors.Is(cause, grok.ErrTaskAccepted),
 		errors.Is(cause, adobe.ErrTemporaryUpstream), errors.Is(cause, byteplus.ErrTemporaryUpstream),
 		errors.Is(cause, chatgpt.ErrTemporaryUpstream),
-		errors.Is(cause, grok.ErrTemporaryUpstream):
+		errors.Is(cause, grok.ErrTemporaryUpstream), errors.Is(cause, muse.ErrTemporaryUpstream):
 		return ErrProviderTemporary
 	case errors.Is(cause, ErrProviderUnsupported):
 		return ErrProviderUnsupported

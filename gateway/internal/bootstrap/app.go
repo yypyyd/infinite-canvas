@@ -24,6 +24,7 @@ import (
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/byteplus"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/chatgpt"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/grok"
+	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/muse"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/repo"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/service"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/storage"
@@ -185,6 +186,7 @@ func NewApp(ctx context.Context) (*App, error) {
 	bytePlusClient := byteplus.NewClient("")
 	chatGPTClient := chatgpt.NewClient("")
 	grokClient := grok.NewClient("")
+	museClient := muse.NewClient("")
 
 	objectStore := storage.New(cfg.RustFSEndpoint, cfg.RustFSBucket, cfg.RustFSAccessKey, cfg.RustFSSecretKey)
 	if !objectStore.Configured() {
@@ -198,13 +200,13 @@ func NewApp(ctx context.Context) (*App, error) {
 	tokenSvc := service.NewTokenService(
 		tokenRepo, refreshRepo, eventRepo, settingsRepo,
 		adobeClient, bytePlusClient, chatGPTClient,
-		grokClient, modelRepo.Quotas(),
+		grokClient, museClient, modelRepo.Quotas(),
 	)
 	refreshSvc := service.NewRefreshProfileService(refreshRepo, tokenRepo, adobeClient, bytePlusClient, tokenSvc)
 	v1Svc := service.NewV1Service(
 		cfg, modelRepo, eventRepo, tokenRepo, settingsRepo, concurrencySvc,
 		adobeClient, bytePlusClient, chatGPTClient,
-		grokClient, objectStore,
+		grokClient, museClient, objectStore,
 	)
 	v1Svc.SetRefresh(refreshSvc)
 	v1Svc.SetBannedWords(bannedRepo)

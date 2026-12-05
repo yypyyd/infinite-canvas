@@ -711,7 +711,7 @@ func defaultModelOperations(modelName string, modality string) []string {
 			return []string{"edit"}
 		}
 	}
-	editable := []string{"gpt-image", "dall-e-2", "flux-kontext", "flux-klein", "seedream", "nano-banana", "firefly-image-5"}
+	editable := []string{"gpt-image", "dall-e-2", "flux-kontext", "flux-klein", "seedream", "nano-banana", "firefly-image-5", "muse-image"}
 	for _, pattern := range editable {
 		if strings.Contains(name, pattern) {
 			return []string{"generation", "edit"}

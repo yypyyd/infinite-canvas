@@ -516,7 +516,7 @@ func (s *V1Service) tryAccount(ctx context.Context, eventID, pool string, token 
 		if errors.Is(err, grok.ErrTaskAccepted) && failureClass == "quota" {
 			s.markTokenFailure(ctx, pool, token, kind, false, true)
 		}
-		if errors.Is(err, chatgpt.ErrTaskAccepted) || errors.Is(err, chatgpt.ErrTaskSubmissionUnknown) || errors.Is(err, grok.ErrTaskAccepted) {
+		if errors.Is(err, chatgpt.ErrTaskAccepted) || errors.Is(err, chatgpt.ErrTaskSubmissionUnknown) || errors.Is(err, grok.ErrTaskAccepted) || errors.Is(err, muse.ErrTaskSubmissionUnknown) {
 			return nil, false, false, err
 		}
 		isAuth, isQuota, isTemp, isDead := classify(err)

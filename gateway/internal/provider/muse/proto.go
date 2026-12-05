@@ -104,14 +104,15 @@ type appResponse struct {
 }
 
 type serviceFrame struct {
-	streamID  int64
-	request   *appRequest
-	response  *appResponse
-	bodyChunk []byte
-	chunkEnd  bool
-	reset     bool
-	resetCode int
-	resetText string
+	streamID     int64
+	request      *appRequest
+	response     *appResponse
+	hasBodyChunk bool
+	bodyChunk    []byte
+	chunkEnd     bool
+	reset        bool
+	resetCode    int
+	resetText    string
 }
 
 // encodeServiceRequest wraps one ServiceFrame in the ServiceRequest envelope.
@@ -229,7 +230,7 @@ func decodeServiceFrame(raw []byte) (serviceFrame, error) {
 				if err != nil {
 					return frame, err
 				}
-				frame.bodyChunk, frame.chunkEnd = chunk, end
+				frame.hasBodyChunk, frame.bodyChunk, frame.chunkEnd = true, chunk, end
 			case 5:
 				code, reason, err := decodeReset(value)
 				if err != nil {

@@ -20,7 +20,8 @@ import (
 )
 
 const (
-	handshakeTimeout = 30 * time.Second
+	handshakeTimeout  = 30 * time.Second
+	keepaliveInterval = 25 * time.Second
 	// maxTunnelResponseBytes bounds one JSON exchange; binary artifacts use the
 	// caller's own limit.
 	maxTunnelResponseBytes = 64 << 20
@@ -57,26 +58,63 @@ type chunkSet struct {
 	count uint32
 }
 
-// stream is one multiplexed HTTP-shaped exchange. Body chunks arrive on body,
-// which the reader goroutine closes when the stream ends.
+// stream is one multiplexed HTTP-shaped exchange. Body chunks are buffered
+// without blocking the tunnel read loop, so a slow or abandoned stream cannot
+// stall other streams on the same connection.
 type stream struct {
-	id   int64
-	head chan *appResponse
-	body chan []byte
-	done chan struct{}
+	id     int64
+	head   chan *appResponse
+	notify chan struct{}
+	done   chan struct{}
 
-	mu  sync.Mutex
-	err error
+	mu     sync.Mutex
+	chunks [][]byte
+	closed bool
+	err    error
+}
+
+func (s *stream) push(chunk []byte) {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.chunks = append(s.chunks, chunk)
+	s.mu.Unlock()
+	select {
+	case s.notify <- struct{}{}:
+	default:
+	}
+}
+
+func (s *stream) pop() ([]byte, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.chunks) > 0 {
+		chunk := s.chunks[0]
+		s.chunks[0] = nil
+		s.chunks = s.chunks[1:]
+		return chunk, false, nil
+	}
+	return nil, s.closed, s.err
 }
 
 func (s *stream) fail(err error) {
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
 	if s.err == nil {
 		s.err = err
 	}
 	s.mu.Unlock()
 	close(s.done)
-	close(s.body)
+	select {
+	case s.notify <- struct{}{}:
+	default:
+	}
 }
 
 func (s *stream) streamErr() error {
@@ -138,24 +176,23 @@ type streamReader struct {
 	stream *stream
 	ctx    context.Context
 	buf    []byte
-	closed bool
 }
 
 func (r *streamReader) Read(p []byte) (int, error) {
 	for len(r.buf) == 0 {
-		if r.closed {
+		chunk, closed, err := r.stream.pop()
+		if len(chunk) > 0 {
+			r.buf = chunk
+			break
+		}
+		if closed {
+			if err != nil {
+				return 0, err
+			}
 			return 0, io.EOF
 		}
 		select {
-		case chunk, ok := <-r.stream.body:
-			if !ok {
-				r.closed = true
-				if err := r.stream.streamErr(); err != nil {
-					return 0, err
-				}
-				continue
-			}
-			r.buf = chunk
+		case <-r.stream.notify:
 		case <-r.ctx.Done():
 			return 0, r.ctx.Err()
 		}
@@ -260,7 +297,26 @@ func dialTunnel(ctx context.Context, wsURL, proxyURL string) (*tunnel, error) {
 		nextID:  1,
 	}
 	go t.readLoop()
+	go t.keepalive()
 	return t, nil
+}
+
+func (t *tunnel) keepalive() {
+	ticker := time.NewTicker(keepaliveInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			t.writeMu.Lock()
+			err := t.conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second))
+			t.writeMu.Unlock()
+			if err != nil {
+				return
+			}
+		case <-t.abort:
+			return
+		}
+	}
 }
 
 // confidentialVM reports whether the message 2 payload carries a recovery-key
@@ -298,10 +354,10 @@ func (t *tunnel) request(ctx context.Context, verb, path string, headers []heade
 	id := t.nextID
 	t.nextID++
 	s := &stream{
-		id:   id,
-		head: make(chan *appResponse, 1),
-		body: make(chan []byte, 8),
-		done: make(chan struct{}),
+		id:     id,
+		head:   make(chan *appResponse, 1),
+		notify: make(chan struct{}, 1),
+		done:   make(chan struct{}),
 	}
 	t.streams[id] = s
 	t.mu.Unlock()
@@ -316,22 +372,13 @@ func (t *tunnel) request(ctx context.Context, verb, path string, headers []heade
 	return s, nil
 }
 
-// deliver hands one body chunk to the stream's reader, giving up when the
-// tunnel is torn down so a caller that stopped reading cannot wedge the read
-// loop.
-func (t *tunnel) deliver(s *stream, chunk []byte) {
-	select {
-	case s.body <- chunk:
-	case <-t.abort:
-	}
-}
-
 // call performs a non-streaming request and returns the status and full body.
 func (t *tunnel) call(ctx context.Context, verb, path string, headers []header, body []byte) (int, []byte, error) {
 	s, err := t.request(ctx, verb, path, headers, body)
 	if err != nil {
 		return 0, nil, err
 	}
+	defer t.finish(s.id, nil)
 	response, err := s.waitHead(ctx)
 	if err != nil {
 		return 0, nil, err
@@ -481,14 +528,14 @@ func (t *tunnel) dispatch(frame serviceFrame) {
 		default:
 		}
 		if len(frame.response.body) > 0 {
-			t.deliver(s, frame.response.body)
+			s.push(frame.response.body)
 		}
 		if frame.response.endBody {
 			t.finish(frame.streamID, nil)
 		}
-	case frame.bodyChunk != nil:
+	case frame.hasBodyChunk:
 		if len(frame.bodyChunk) > 0 {
-			t.deliver(s, frame.bodyChunk)
+			s.push(frame.bodyChunk)
 		}
 		if frame.chunkEnd {
 			t.finish(frame.streamID, nil)

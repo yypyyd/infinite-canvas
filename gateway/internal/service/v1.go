@@ -1563,7 +1563,7 @@ func (s *V1Service) prepareImageExecution(ctx context.Context, principal *APIPri
 	imageBytes, upstreamURL, execErr := s.dispatchImageRoutes(genCtx, eventID, modelItem, in, aspectRatio, resolution, urlOnly)
 	if execErr != nil {
 		if noRouteFailover(execErr) {
-			if errors.Is(execErr, chatgpt.ErrContentPolicy) || errors.Is(execErr, chatgpt.ErrNoImageOutput) {
+			if errors.Is(execErr, chatgpt.ErrContentPolicy) || errors.Is(execErr, chatgpt.ErrNoImageOutput) || errors.Is(execErr, muse.ErrTaskSubmissionUnknown) {
 				publicErr := publicGenerationError(execErr)
 				recordBookkeepingError("finish image without output", s.events.UpdateStatus(ctx, eventID, "failed", publicErr.Error(), int(time.Since(startedAt).Milliseconds())))
 				return nil, publicErr
@@ -3395,6 +3395,9 @@ func (s *V1Service) generateMuseImage(ctx context.Context, eventID string, model
 }
 
 func museErrClass(err error) (isAuth, isQuota, isTemporary, isDead bool) {
+	if errors.Is(err, muse.ErrTaskSubmissionUnknown) {
+		return false, false, false, false
+	}
 	return errors.Is(err, muse.ErrAuth), errors.Is(err, muse.ErrQuotaExhausted), errors.Is(err, muse.ErrTemporaryUpstream), false
 }
 

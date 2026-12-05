@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"path"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/yypyyd/infinite-canvas/gateway/internal/netguard"
@@ -123,9 +122,8 @@ func (c *Client) GenerateImage(ctx context.Context, cookie string, request Image
 	defer cancel()
 
 	events := make(chan chatEvent, 64)
-	var readers sync.WaitGroup
 	collect := func(s *stream) {
-		defer readers.Done()
+		defer close(events)
 		_ = s.lines(turnCtx, func(line []byte) error {
 			var event chatEvent
 			if json.Unmarshal(line, &event) != nil || event.Event == "" {
@@ -153,7 +151,6 @@ func (c *Client) GenerateImage(ctx context.Context, cookie string, request Image
 	if _, err := subscription.waitHead(turnCtx); err != nil {
 		return nil, nil, err
 	}
-	readers.Add(1)
 	go collect(subscription)
 
 	turnBody := map[string]any{"node_id": c.deviceID}
@@ -179,9 +176,8 @@ func (c *Client) GenerateImage(ctx context.Context, cookie string, request Image
 	// chat.stream stays open as a subscription, so drain it while capturing the
 	// acknowledgement that identifies our user message.
 	ackCh := make(chan turnAck, 1)
-	readers.Add(1)
 	go func() {
-		defer readers.Done()
+		defer close(ackCh)
 		first := true
 		_ = turn.lines(turnCtx, func(line []byte) error {
 			if first {
@@ -197,14 +193,13 @@ func (c *Client) GenerateImage(ctx context.Context, cookie string, request Image
 			return nil
 		})
 	}()
-	go func() {
-		readers.Wait()
-		close(events)
-	}()
 
 	var ourMessageID string
 	select {
-	case ack := <-ackCh:
+	case ack, ok := <-ackCh:
+		if !ok {
+			return nil, nil, fmt.Errorf("%w: chat stream ended without turn ack", ErrTaskSubmissionUnknown)
+		}
 		ourMessageID = ack.MessageID
 	case <-turnCtx.Done():
 		return nil, nil, fmt.Errorf("%w: %v", ErrTaskSubmissionUnknown, turnCtx.Err())
@@ -273,18 +268,18 @@ func (c *Client) GenerateImage(ctx context.Context, cookie string, request Image
 	if !request.DownloadResult {
 		return nil, meta, nil
 	}
-	// Release the chat tunnel before reading the artifact: the gateway refuses
-	// binary reads on a connection that still carries chat subscriptions, and
-	// limits how many tunnels one VM may hold at once.
+	// The artifact is read on a dedicated tunnel: a connection that still
+	// carries chat subscriptions is dropped by the gateway when it streams
+	// binary. The read gets its own short budget because muse turns can run for
+	// many minutes, and starving a cheap artifact read behind them would
+	// discard a finished generation. Reading is idempotent, so one retry
+	// absorbs a gateway-side drop without ever re-submitting the turn.
 	cancel()
 	t.close()
 
-	// Reading is idempotent, so one retry absorbs a gateway-side connection drop
-	// without ever re-submitting the turn. The read gets its own short budget:
-	// muse turns can run for many minutes, and starving a cheap artifact read
-	// behind them would discard a finished generation.
 	readCtx, cancelRead := context.WithTimeout(context.WithoutCancel(ctx), assetDownloadWait)
 	defer cancelRead()
+
 	var asset []byte
 	var detected string
 	for attempt := 0; attempt < 2; attempt++ {
@@ -402,6 +397,7 @@ func (t *tunnel) readFile(ctx context.Context, workspacePath string, limit int64
 	if err != nil {
 		return nil, "", err
 	}
+	defer t.finish(s.id, nil)
 	head, err := s.waitHead(ctx)
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %v", ErrTemporaryUpstream, err)
@@ -524,6 +520,9 @@ func workspacePathOf(raw string) (string, bool) {
 	case strings.HasPrefix(raw, "workspace/"):
 	default:
 		return "", false
+	}
+	if idx := strings.IndexAny(raw, "?#"); idx >= 0 {
+		raw = raw[:idx]
 	}
 	raw = strings.TrimPrefix(strings.TrimSpace(raw), "/")
 	if !strings.HasPrefix(raw, "workspace/") {

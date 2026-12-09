@@ -40,12 +40,8 @@ type GenerationTaskInput struct {
 	PricingSnapshot model.PricingSnapshot
 }
 
-func ListAdminGeneratedImages(q model.Query) (model.AdminGeneratedImageList, error) {
-	return repository.ListAdminGeneratedImages(q)
-}
-
-func AdminGeneratedImage(id string) (model.UserFile, error) {
-	return repository.GetAdminGeneratedImage(id)
+func AdminGeneratedMedia(id string) (model.UserFile, error) {
+	return repository.GetAdminGeneratedMedia(id)
 }
 
 func ListAdminGenerationActivity(ctx context.Context, q model.Query) (model.AdminGenerationActivityList, error) {

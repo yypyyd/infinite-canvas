@@ -21,42 +21,27 @@ var (
 	ErrAgentRunNotActive                = errors.New("agent run is no longer active")
 )
 
-// The archive writer also stores upstream reference images in generated/. Only expose outputs.
-func generatedImageFiles(db *gorm.DB) *gorm.DB {
-	return db.Model(&model.UserFile{}).Where("user_files.mime_type IN ?", []string{"image/png", "image/jpeg", "image/webp", "image/gif", "image/avif"}).
-		Where("(user_files.object_key LIKE ? AND user_files.storage_key LIKE ? AND user_files.storage_key NOT LIKE ?) OR (user_files.object_key LIKE ? AND user_files.storage_key LIKE ?)",
-			"organizations/%/generated/%", "image:generated-%", "%-reference-%", "organizations/%/batch-results/%", "image:batch-result-%")
+var adminGeneratedMediaMIMEs = []string{
+	"image/png", "image/jpeg", "image/webp", "image/gif", "image/avif",
+	"video/mp4", "video/webm", "video/quicktime",
 }
 
-func ListAdminGeneratedImages(q model.Query) (model.AdminGeneratedImageList, error) {
-	var result model.AdminGeneratedImageList
-	db, err := DB()
-	if err != nil {
-		return result, err
-	}
-	q.Normalize()
-	tx := generatedImageFiles(db).Joins("LEFT JOIN users ON users.id = user_files.user_id")
-	if keyword := strings.TrimSpace(q.Keyword); keyword != "" {
-		if number := searchUserNumber(keyword); number >= 0 {
-			tx = tx.Where("users.public_id = ? OR users.username = ?", number, keyword)
-		} else {
-			tx = tx.Where("users.username LIKE ?", "%"+keyword+"%")
-		}
-	}
-	if err := tx.Count(&result.Total).Error; err != nil {
-		return result, err
-	}
-	err = tx.Select("user_files.id, user_files.created_at, users.username, users.public_id AS public_user_id").Order("user_files.created_at DESC, user_files.id DESC").Offset(q.Offset()).Limit(q.PageSize).Scan(&result.Items).Error
-	return result, err
+// The archive writer also stores upstream reference media in generated/. Only expose outputs.
+func generatedMediaFiles(db *gorm.DB) *gorm.DB {
+	return db.Model(&model.UserFile{}).Where("user_files.mime_type IN ?", adminGeneratedMediaMIMEs).
+		Where(`(user_files.object_key LIKE ? AND (user_files.storage_key LIKE ? OR user_files.storage_key LIKE ?) AND user_files.storage_key NOT LIKE ?)
+			OR (user_files.object_key LIKE ? AND (user_files.storage_key LIKE ? OR user_files.storage_key LIKE ?))`,
+			"organizations/%/generated/%", "image:generated-%", "video:generated-%", "%-reference-%",
+			"organizations/%/batch-results/%", "image:batch-result-%", "video:batch-result-%")
 }
 
-func GetAdminGeneratedImage(id string) (model.UserFile, error) {
+func GetAdminGeneratedMedia(id string) (model.UserFile, error) {
 	db, err := DB()
 	if err != nil {
 		return model.UserFile{}, err
 	}
 	var file model.UserFile
-	err = generatedImageFiles(db).Select("organization_id, storage_key").Where("user_files.id = ?", id).Take(&file).Error
+	err = generatedMediaFiles(db).Select("organization_id, storage_key").Where("user_files.id = ?", id).Take(&file).Error
 	return file, err
 }
 

@@ -143,14 +143,10 @@ export type AdminPoolUsageReport = {
     unattributed: AdminPoolUsageRow;
 };
 
-export type AdminGeneratedImage = { id: string; publicUserId: number | null; username: string; createdAt: string };
+export type AdminGeneratedMedia = { id: string; kind: "image" | "video"; mimeType: string };
 
-export function fetchAdminGeneratedImages(token: string, query: AdminUserQuery) {
-    return apiGet<{ items: AdminGeneratedImage[]; total: number }>("/api/admin/generated-images", compactApiParams(query), token);
-}
-
-export function adminGeneratedImageUrl(id: string) {
-    return `/api/admin/generated-images/${encodeURIComponent(id)}`;
+export function adminGeneratedMediaUrl(id: string) {
+    return `/api/admin/generated-media/${encodeURIComponent(id)}`;
 }
 
 export type AdminGenerationActivity = {
@@ -161,6 +157,7 @@ export type AdminGenerationActivity = {
     username: string;
     publicUserId: number | null;
     task?: AdminGenerationTask;
+    media?: AdminGeneratedMedia[];
     creditLogs: AdminCreditLog[];
 };
 

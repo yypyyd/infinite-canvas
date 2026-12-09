@@ -93,32 +93,27 @@ type GenerationTaskRecovery struct {
 	UpdatedAt      string               `json:"updatedAt"`
 }
 
+type AdminGeneratedMedia struct {
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	MimeType string `json:"mimeType"`
+}
+
 type AdminGenerationActivity struct {
-	ID           string          `json:"id"`
-	Kind         string          `json:"kind"`
-	CreatedAt    string          `json:"createdAt"`
-	UserID       string          `json:"userId"`
-	PublicUserID *int64          `json:"publicUserId"`
-	Username     string          `json:"username"`
-	Task         *GenerationTask `json:"task,omitempty" gorm:"-"`
-	CreditLogs   []CreditLog     `json:"creditLogs" gorm:"-"`
+	ID           string                `json:"id"`
+	Kind         string                `json:"kind"`
+	CreatedAt    string                `json:"createdAt"`
+	UserID       string                `json:"userId"`
+	PublicUserID *int64                `json:"publicUserId"`
+	Username     string                `json:"username"`
+	Task         *GenerationTask       `json:"task,omitempty" gorm:"-"`
+	Media        []AdminGeneratedMedia `json:"media,omitempty" gorm:"-"`
+	CreditLogs   []CreditLog           `json:"creditLogs" gorm:"-"`
 }
 
 type AdminGenerationActivityList struct {
 	Items []AdminGenerationActivity `json:"items"`
 	Total int64                     `json:"total"`
-}
-
-type AdminGeneratedImage struct {
-	ID           string `json:"id"`
-	PublicUserID *int64 `json:"publicUserId"`
-	Username     string `json:"username"`
-	CreatedAt    string `json:"createdAt"`
-}
-
-type AdminGeneratedImageList struct {
-	Items []AdminGeneratedImage `json:"items"`
-	Total int64                 `json:"total"`
 }
 
 type GenerationTaskList struct {

@@ -1,19 +1,18 @@
 "use client";
 
-import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import { DeleteOutlined, EditOutlined, PlayCircleFilled, PlusOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 import { ProTable, type ProColumns } from "@ant-design/pro-components";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, App, Button, Card, Col, Flex, Form, Input, Row, Select, Space, Tabs, Tag, Tooltip, Typography } from "antd";
+import { Alert, App, Button, Card, Col, Flex, Form, Image, Input, Modal, Row, Select, Space, Tag, Tooltip, Typography } from "antd";
 import dayjs from "dayjs";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { generationTaskPollInterval } from "@/lib/query-polling";
-import { deleteAdminCreditLog, fetchAdminGenerationActivity, saveAdminCreditLog, type AdminCreditLog, type AdminGenerationActivity } from "@/services/api/admin";
+import { adminGeneratedMediaUrl, deleteAdminCreditLog, fetchAdminGenerationActivity, saveAdminCreditLog, type AdminCreditLog, type AdminGeneratedMedia, type AdminGenerationActivity } from "@/services/api/admin";
 import { useUserStore } from "@/stores/use-user-store";
 
 import { CreditLogEditor } from "./components/credit-log-editor";
-import { GeneratedImages } from "./components/generated-images";
 
 const activityKey = ["admin-generation-activity"];
 const statusMeta = {
@@ -45,23 +44,6 @@ function updateParam(key: string, value: string) {
 }
 
 export default function AdminGenerationTasksPage() {
-    const tab = useSearchParams().get("tab") === "images" ? "images" : "tasks";
-    return (
-        <main style={{ padding: 24 }}>
-            <Tabs
-                activeKey={tab}
-                onChange={(key) => updateParam("tab", key === "images" ? key : "")}
-                destroyOnHidden
-                items={[
-                    { key: "tasks", label: "任务与算力流水", children: <ActivityList /> },
-                    { key: "images", label: "用户生成图片", children: <GeneratedImages /> },
-                ]}
-            />
-        </main>
-    );
-}
-
-function ActivityList() {
     const token = useUserStore((state) => state.token);
     const queryClient = useQueryClient();
     const { message, modal } = App.useApp();
@@ -73,6 +55,7 @@ function ActivityList() {
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(20);
     const [editingLog, setEditingLog] = useState<Partial<AdminCreditLog> | null>(null);
+    const [previewVideo, setPreviewVideo] = useState<{ url: string; title: string } | null>(null);
     const taskStatus = category === "credits" ? "" : status;
     const query = useQuery({
         queryKey: [...activityKey, token, keyword, taskStatus, category, page, pageSize],
@@ -167,6 +150,12 @@ function ActivityList() {
                 ),
         },
         {
+            title: "生成结果",
+            key: "media",
+            width: 160,
+            render: (_, row) => <ActivityMediaCell media={row.media} title={row.task?.model || row.username || "视频预览"} onPreviewVideo={setPreviewVideo} />,
+        },
+        {
             title: "渠道 / 账本",
             key: "source",
             width: 225,
@@ -238,104 +227,138 @@ function ActivityList() {
     ];
 
     return (
-        <Flex vertical gap={16}>
-            <Card variant="borderless">
-                <Form layout="vertical">
-                    <Row gutter={16} align="bottom">
-                        <Col flex="360px">
-                            <Form.Item label="关键词">
-                                <Input.Search
-                                    value={keywordText}
-                                    placeholder="搜索用户、模型、请求编号或流水备注"
-                                    allowClear
-                                    enterButton={<SearchOutlined />}
-                                    onSearch={(value) => setKeyword(value.trim())}
-                                    onChange={(event) => setKeywordText(event.target.value)}
-                                />
-                            </Form.Item>
-                        </Col>
-                        <Col flex="180px">
-                            <Form.Item label="记录类型">
-                                <Select value={category} onChange={(value) => updateParam("category", value)} options={categoryOptions} />
-                            </Form.Item>
-                        </Col>
-                        <Col flex="180px">
-                            <Form.Item label="任务状态">
-                                <Select value={taskStatus} disabled={category === "credits"} onChange={setStatus} options={statusOptions} />
-                            </Form.Item>
-                        </Col>
-                        <Col flex="none">
-                            <Form.Item>
-                                <Space>
-                                    <Button
-                                        onClick={() => {
-                                            setKeywordText("");
-                                            setKeyword("");
-                                            setStatus("");
-                                            setPage(1);
-                                            if (category) updateParam("category", "");
-                                        }}
-                                    >
-                                        重置
-                                    </Button>
-                                    <Button type="primary" icon={<ReloadOutlined />} onClick={() => void query.refetch()}>
-                                        刷新
-                                    </Button>
-                                </Space>
-                            </Form.Item>
-                        </Col>
-                    </Row>
-                </Form>
-            </Card>
-            {query.isError ? <Alert type="error" showIcon message={query.error.message} /> : null}
-            <ProTable<AdminGenerationActivity>
-                rowKey={(row) => `${row.kind}:${row.id}`}
-                columns={columns}
-                dataSource={query.data?.items || []}
-                loading={query.isFetching}
-                search={false}
-                defaultSize="middle"
-                tableLayout="fixed"
-                scroll={{ x: 1500 }}
-                cardProps={{ variant: "borderless" }}
-                headerTitle={<Tag>{query.data?.total ?? 0} 条记录</Tag>}
-                toolBarRender={() => [
-                    <Button key="add-credit" icon={<PlusOutlined />} onClick={() => setEditingLog({})}>
-                        新增算力流水
-                    </Button>,
-                ]}
-                options={{ density: true, setting: true, reload: () => void query.refetch() }}
-                expandable={{
-                    rowExpandable: (row) => Boolean(row.task && row.creditLogs.length),
-                    expandedRowRender: (row) => (
-                        <Flex vertical gap={8} aria-label="任务算力明细">
-                            {row.creditLogs.map((log) => (
-                                <Flex key={log.id} align="center" gap={12} wrap>
-                                    <Typography.Text type="secondary">{formatTime(log.createdAt)}</Typography.Text>
-                                    <Tag>{creditLabel(log.type)}</Tag>
-                                    <CreditSourceTag source={log.creditSource} />
-                                    <CreditAmount amount={log.amount} />
-                                    <Typography.Text type="secondary">余额 {log.balance}</Typography.Text>
-                                    <Typography.Text>{log.remark}</Typography.Text>
-                                    {creditActions(log)}
-                                </Flex>
-                            ))}
-                        </Flex>
-                    ),
-                }}
-                pagination={{
-                    current: page,
-                    pageSize,
-                    total: query.data?.total || 0,
-                    showSizeChanger: true,
-                    pageSizeOptions: [20, 50, 100, 200],
-                    onChange: (next, size) => {
-                        setPage(next);
-                        setPageSize(size);
-                    },
-                }}
-            />
-            {editingLog ? <CreditLogEditor key={editingLog.id ?? "new"} log={editingLog} saving={saveLog.isPending} onClose={() => setEditingLog(null)} onSave={saveLog.mutate} /> : null}
+        <main style={{ padding: 24 }}>
+            <Flex vertical gap={16}>
+                <Card variant="borderless">
+                    <Form layout="vertical">
+                        <Row gutter={16} align="bottom">
+                            <Col flex="360px">
+                                <Form.Item label="关键词">
+                                    <Input.Search
+                                        value={keywordText}
+                                        placeholder="搜索用户、模型、请求编号或流水备注"
+                                        allowClear
+                                        enterButton={<SearchOutlined />}
+                                        onSearch={(value) => setKeyword(value.trim())}
+                                        onChange={(event) => setKeywordText(event.target.value)}
+                                    />
+                                </Form.Item>
+                            </Col>
+                            <Col flex="180px">
+                                <Form.Item label="记录类型">
+                                    <Select value={category} onChange={(value) => updateParam("category", value)} options={categoryOptions} />
+                                </Form.Item>
+                            </Col>
+                            <Col flex="180px">
+                                <Form.Item label="任务状态">
+                                    <Select value={taskStatus} disabled={category === "credits"} onChange={setStatus} options={statusOptions} />
+                                </Form.Item>
+                            </Col>
+                            <Col flex="none">
+                                <Form.Item>
+                                    <Space>
+                                        <Button
+                                            onClick={() => {
+                                                setKeywordText("");
+                                                setKeyword("");
+                                                setStatus("");
+                                                setPage(1);
+                                                if (category) updateParam("category", "");
+                                            }}
+                                        >
+                                            重置
+                                        </Button>
+                                        <Button type="primary" icon={<ReloadOutlined />} onClick={() => void query.refetch()}>
+                                            刷新
+                                        </Button>
+                                    </Space>
+                                </Form.Item>
+                            </Col>
+                        </Row>
+                    </Form>
+                </Card>
+                {query.isError ? <Alert type="error" showIcon message={query.error.message} /> : null}
+                <ProTable<AdminGenerationActivity>
+                    rowKey={(row) => `${row.kind}:${row.id}`}
+                    columns={columns}
+                    dataSource={query.data?.items || []}
+                    loading={query.isFetching}
+                    search={false}
+                    defaultSize="middle"
+                    tableLayout="fixed"
+                    scroll={{ x: 1660 }}
+                    cardProps={{ variant: "borderless" }}
+                    headerTitle={<Tag>{query.data?.total ?? 0} 条记录</Tag>}
+                    toolBarRender={() => [
+                        <Button key="add-credit" icon={<PlusOutlined />} onClick={() => setEditingLog({})}>
+                            新增算力流水
+                        </Button>,
+                    ]}
+                    options={{ density: true, setting: true, reload: () => void query.refetch() }}
+                    expandable={{
+                        rowExpandable: (row) => Boolean(row.task && row.creditLogs.length),
+                        expandedRowRender: (row) => (
+                            <Flex vertical gap={8} aria-label="任务算力明细">
+                                {row.creditLogs.map((log) => (
+                                    <Flex key={log.id} align="center" gap={12} wrap>
+                                        <Typography.Text type="secondary">{formatTime(log.createdAt)}</Typography.Text>
+                                        <Tag>{creditLabel(log.type)}</Tag>
+                                        <CreditSourceTag source={log.creditSource} />
+                                        <CreditAmount amount={log.amount} />
+                                        <Typography.Text type="secondary">余额 {log.balance}</Typography.Text>
+                                        <Typography.Text>{log.remark}</Typography.Text>
+                                        {creditActions(log)}
+                                    </Flex>
+                                ))}
+                            </Flex>
+                        ),
+                    }}
+                    pagination={{
+                        current: page,
+                        pageSize,
+                        total: query.data?.total || 0,
+                        showSizeChanger: true,
+                        pageSizeOptions: [20, 50, 100, 200],
+                        onChange: (next, size) => {
+                            setPage(next);
+                            setPageSize(size);
+                        },
+                    }}
+                />
+                {editingLog ? <CreditLogEditor key={editingLog.id ?? "new"} log={editingLog} saving={saveLog.isPending} onClose={() => setEditingLog(null)} onSave={saveLog.mutate} /> : null}
+                <Modal open={Boolean(previewVideo)} title={previewVideo?.title || "视频预览"} footer={null} width={760} centered destroyOnHidden onCancel={() => setPreviewVideo(null)}>
+                    {previewVideo ? <video src={previewVideo.url} controls autoPlay className="max-h-[70vh] w-full rounded-lg bg-black" /> : null}
+                </Modal>
+            </Flex>
+        </main>
+    );
+}
+
+function ActivityMediaCell({ media, title, onPreviewVideo }: { media?: AdminGeneratedMedia[]; title: string; onPreviewVideo: (video: { url: string; title: string }) => void }) {
+    if (!media?.length) return "—";
+    const images = media.filter((item) => item.kind === "image");
+    const videos = media.filter((item) => item.kind === "video");
+    return (
+        <Flex gap={6} wrap align="center">
+            {images.length > 0 ? (
+                <Image.PreviewGroup>
+                    {images.map((item) => {
+                        const url = adminGeneratedMediaUrl(item.id);
+                        return <Image key={item.id} src={`${url}?variant=thumb`} preview={{ src: url }} alt="生成图片" width={48} height={48} loading="lazy" style={{ objectFit: "cover", borderRadius: 6 }} />;
+                    })}
+                </Image.PreviewGroup>
+            ) : null}
+            {videos.map((item) => {
+                const url = adminGeneratedMediaUrl(item.id);
+                return (
+                    <button key={item.id} type="button" aria-label="预览生成视频" onClick={() => onPreviewVideo({ url, title })} className="relative h-12 w-16 shrink-0 cursor-pointer overflow-hidden rounded-md border-0 bg-black p-0">
+                        <video src={url} muted playsInline preload="metadata" className="pointer-events-none size-full object-cover" />
+                        <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/30">
+                            <PlayCircleFilled style={{ fontSize: 20, color: "#fff" }} />
+                        </span>
+                    </button>
+                );
+            })}
         </Flex>
     );
 }

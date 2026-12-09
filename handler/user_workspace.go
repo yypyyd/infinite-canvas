@@ -143,8 +143,8 @@ func UserWorkspaceFile(w http.ResponseWriter, r *http.Request, storageKey string
 	serveWorkspaceFile(w, r, user, storageKey)
 }
 
-func AdminGeneratedImage(w http.ResponseWriter, r *http.Request, id string) {
-	file, err := service.AdminGeneratedImage(id)
+func AdminGeneratedMedia(w http.ResponseWriter, r *http.Request, id string) {
+	file, err := service.AdminGeneratedMedia(id)
 	if err != nil {
 		http.NotFound(w, r)
 		return

@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -30,7 +29,7 @@ const (
 	serviceDaemon = 0
 )
 
-var errTunnel = errors.New("muse tunnel")
+var errTunnel = fmt.Errorf("%w: tunnel", ErrTemporaryUpstream)
 
 // tunnel is one Noise XX session over a WebSocket to the account's cloud VM.
 // A single reader goroutine owns decryption and stream dispatch, and a single

@@ -1326,12 +1326,6 @@ func readAIRequest(r *http.Request) ([]byte, string, aiRequestMeta, error) {
 		requestMeta = readJSONAIRequest(body)
 	}
 	requestMeta.ModelName = strings.TrimSpace(requestMeta.ModelName)
-	if requestMeta.Count < 1 {
-		requestMeta.Count = 1
-	}
-	if requestMeta.Duration < 1 {
-		requestMeta.Duration = 1
-	}
 	if requestMeta.ModelName == "" {
 		return nil, "", aiRequestMeta{}, errMissingModel
 	}

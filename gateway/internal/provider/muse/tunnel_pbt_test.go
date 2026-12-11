@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"testing"
 	"unicode/utf8"
@@ -156,6 +157,28 @@ func TestPropertyTruncatePreservesValidUTF8(t *testing.T) {
 		got := truncate(s, limit)
 		if utf8.ValidString(s) && !utf8.ValidString(got) {
 			rt.Fatalf("truncate produced invalid UTF-8 from %q (limit=%d): %x", s, limit, got)
+		}
+	})
+}
+
+func TestPropertyMuseTunnelErrorsAreFailoverSafePreSubmission(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		detail := rapid.String().Draw(rt, "detail")
+		preSubmitErr := fmt.Errorf("%w: %s", errTunnel, detail)
+		if !errors.Is(preSubmitErr, ErrTemporaryUpstream) {
+			rt.Fatalf("pre-submission errTunnel must wrap ErrTemporaryUpstream for account failover: %v", preSubmitErr)
+		}
+		if errors.Is(preSubmitErr, ErrTaskSubmissionUnknown) || errors.Is(preSubmitErr, ErrTaskFailed) {
+			rt.Fatalf("pre-submission errTunnel must not be classified as post-submission: %v", preSubmitErr)
+		}
+		// Post-submission download / no-artifact failure uses %v around tunnel errors, so it must never trigger failover.
+		postFailErr := fmt.Errorf("%w: download result: %v", ErrTaskFailed, preSubmitErr)
+		if errors.Is(postFailErr, ErrTemporaryUpstream) {
+			rt.Fatalf("post-submission ErrTaskFailed must not wrap ErrTemporaryUpstream: %v", postFailErr)
+		}
+		postUnknownErr := fmt.Errorf("%w: %v", ErrTaskSubmissionUnknown, preSubmitErr)
+		if !errors.Is(postUnknownErr, ErrTaskSubmissionUnknown) {
+			rt.Fatalf("post-submission ErrTaskSubmissionUnknown must preserve marker: %v", postUnknownErr)
 		}
 	})
 }

@@ -15,11 +15,9 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/proxypool"
-	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/proxysession"
 )
 
 const (
@@ -168,106 +166,23 @@ func normalizeModelName(value string) string {
 }
 
 type Client struct {
-	proxyMu  sync.RWMutex
-	proxy    string
-	assigner proxypool.Assigner
+	proxypool.EgressConfig
 }
 
 func NewClient(proxy string) *Client {
-	return &Client{proxy: strings.TrimSpace(proxy)}
-}
-
-// SetProxy updates the egress proxy used by subsequent calls.
-func (c *Client) SetProxy(proxy string) {
-	if c == nil {
-		return
-	}
-	c.proxyMu.Lock()
-	c.proxy = strings.TrimSpace(proxy)
-	c.proxyMu.Unlock()
-}
-
-func (c *Client) proxyValue() string {
-	if c == nil {
-		return ""
-	}
-	c.proxyMu.RLock()
-	defer c.proxyMu.RUnlock()
-	return c.proxy
-}
-
-func (c *Client) SetAssigner(assigner proxypool.Assigner) {
-	if c == nil {
-		return
-	}
-	c.proxyMu.Lock()
-	c.assigner = assigner
-	c.proxyMu.Unlock()
-}
-
-func (c *Client) RotateProxySession(cookie string) {
-	if c == nil {
-		return
-	}
-	if assigner := c.assignerValue(); assigner != nil {
-		assigner.Rotate(proxyAccountID(cookie))
-	}
-}
-
-func (c *Client) assignerValue() proxypool.Assigner {
-	if c == nil {
-		return nil
-	}
-	c.proxyMu.RLock()
-	defer c.proxyMu.RUnlock()
-	return c.assigner
-}
-
-func proxyAccountID(material string) string {
-	if key := proxysession.Key(material); key != "" {
-		return key
-	}
-	return "shared"
+	return &Client{EgressConfig: proxypool.NewEgressConfig(proxy)}
 }
 
 func (c *Client) egressProxy(account string) string {
-	if c == nil {
-		return ""
-	}
-	if assigner := c.assignerValue(); assigner != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		if url, ok := assigner.Assign(ctx, proxyAccountID(account), ""); ok {
-			return url
-		}
-	}
-	return c.proxyValue()
+	return c.EgressConfig.EgressProxy(account)
 }
 
 func (c *Client) newHTTPClient(timeout time.Duration, account string) (*http.Client, error) {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	// Provider pools opt into a proxy explicitly. Do not silently inherit
-	// HTTP(S)_PROXY from the host process when this client is configured direct.
-	transport.Proxy = nil
-	if rawProxy := c.egressProxy(account); rawProxy != "" {
-		proxyURL, err := url.Parse(rawProxy)
-		if err != nil || proxyURL.Scheme == "" || proxyURL.Host == "" {
-			return nil, fmt.Errorf("%w: invalid proxy URL", ErrInvalidParams)
-		}
-		transport.Proxy = http.ProxyURL(proxyURL)
+	client, err := c.EgressConfig.NewHTTPClient(timeout, account)
+	if errors.Is(err, proxypool.ErrInvalidProxyURL) {
+		return nil, fmt.Errorf("%w: invalid proxy URL", ErrInvalidParams)
 	}
-	return &http.Client{
-		Transport: transport,
-		Timeout:   timeout,
-		// Authenticated Lumina requests carry a durable browser Cookie, a CSRF
-		// token, and sometimes a replayable JSON body. Never let an upstream
-		// redirect choose a new destination for those credentials. Callers that
-		// intentionally support redirects (currently asset downloads only) must
-		// replace this policy and validate every destination themselves.
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}, nil
+	return client, err
 }
 
 // IsBytePlusCookie conservatively identifies a Lumina credential. Anonymous

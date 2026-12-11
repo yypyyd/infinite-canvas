@@ -29,12 +29,12 @@ func GetPaymentOrderByOrderNo(orderNo string) (model.PaymentOrder, error) {
 	if err != nil {
 		return model.PaymentOrder{}, err
 	}
-	var order model.PaymentOrder
-	if err := db.Where("order_no = ?", orderNo).First(&order).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return model.PaymentOrder{}, ErrPaymentOrderNotFound
-		}
+	order, ok, err := findOne[model.PaymentOrder](db, "order_no = ?", orderNo)
+	if err != nil {
 		return model.PaymentOrder{}, err
+	}
+	if !ok {
+		return model.PaymentOrder{}, ErrPaymentOrderNotFound
 	}
 	return order, nil
 }
@@ -44,12 +44,12 @@ func GetUserPaymentOrder(userID string, orderNo string) (model.PaymentOrder, err
 	if err != nil {
 		return model.PaymentOrder{}, err
 	}
-	var order model.PaymentOrder
-	if err := db.Where("user_id = ? AND order_no = ?", userID, orderNo).First(&order).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return model.PaymentOrder{}, ErrPaymentOrderNotFound
-		}
+	order, ok, err := findOne[model.PaymentOrder](db, "user_id = ? AND order_no = ?", userID, orderNo)
+	if err != nil {
 		return model.PaymentOrder{}, err
+	}
+	if !ok {
+		return model.PaymentOrder{}, ErrPaymentOrderNotFound
 	}
 	return order, nil
 }
@@ -68,13 +68,7 @@ func ListUserPaymentOrders(userID string, q model.Query) ([]model.PaymentOrder, 
 	if status := strings.TrimSpace(q.Type); status != "" {
 		tx = tx.Where("status = ?", status)
 	}
-	var total int64
-	if err := tx.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-	var orders []model.PaymentOrder
-	err = tx.Order("created_at desc").Offset(q.Offset()).Limit(q.PageSize).Find(&orders).Error
-	return orders, total, err
+	return listPaged[model.PaymentOrder](tx, q, "created_at desc")
 }
 
 func SettlePaymentOrder(orderNo string, tradeNo string, paidAt string, log model.BalanceLog, commissions ...model.ReferralCommission) (model.PaymentOrder, bool, error) {

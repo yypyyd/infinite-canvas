@@ -2279,4 +2279,8 @@ FROM provider_accounts
 WHERE pool = 'muse'
 ON CONFLICT (account_id, model_route_id) DO NOTHING;
 `,
+	"000054_dispatch_route_account_index.sql": `-- Speed up per-route AccountDispatchCounts lookups during image dispatch ranking.
+CREATE INDEX IF NOT EXISTS idx_dispatch_route_account
+    ON dispatch_attempts (model_route_id, account_id);
+`,
 }

@@ -53,12 +53,7 @@ func GetActiveUserAPIKeyByHash(keyHash string) (model.UserAPIKey, bool, error) {
 	if err != nil {
 		return model.UserAPIKey{}, false, err
 	}
-	var item model.UserAPIKey
-	err = db.Where("key_hash = ? AND status = ?", keyHash, model.UserAPIKeyStatusActive).First(&item).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return model.UserAPIKey{}, false, nil
-	}
-	return item, err == nil, err
+	return findOne[model.UserAPIKey](db, "key_hash = ? AND status = ?", keyHash, model.UserAPIKeyStatusActive)
 }
 
 func DeleteUserAPIKey(organizationID string, userID string, id string, auditLogs ...model.OrganizationAuditLog) error {

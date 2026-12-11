@@ -15,13 +15,11 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/proxypool"
-	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/proxysession"
 )
 
 const (
@@ -51,102 +49,25 @@ var (
 )
 
 type Client struct {
-	proxyMu  sync.RWMutex
-	proxy    string
-	assigner proxypool.Assigner
+	proxypool.EgressConfig
 
 	deviceID string
 }
 
 func NewClient(proxy string) *Client {
-	return &Client{proxy: strings.TrimSpace(proxy), deviceID: uuid.NewString()}
-}
-
-func (c *Client) SetProxy(proxy string) {
-	if c == nil {
-		return
-	}
-	c.proxyMu.Lock()
-	c.proxy = strings.TrimSpace(proxy)
-	c.proxyMu.Unlock()
-}
-
-func (c *Client) SetAssigner(assigner proxypool.Assigner) {
-	if c == nil {
-		return
-	}
-	c.proxyMu.Lock()
-	c.assigner = assigner
-	c.proxyMu.Unlock()
-}
-
-func (c *Client) RotateProxySession(cookie string) {
-	if c == nil {
-		return
-	}
-	if assigner := c.assignerValue(); assigner != nil {
-		assigner.Rotate(proxyAccountID(cookie))
-	}
-}
-
-func (c *Client) proxyValue() string {
-	if c == nil {
-		return ""
-	}
-	c.proxyMu.RLock()
-	defer c.proxyMu.RUnlock()
-	return c.proxy
-}
-
-func (c *Client) assignerValue() proxypool.Assigner {
-	if c == nil {
-		return nil
-	}
-	c.proxyMu.RLock()
-	defer c.proxyMu.RUnlock()
-	return c.assigner
-}
-
-func proxyAccountID(material string) string {
-	if key := proxysession.Key(material); key != "" {
-		return key
-	}
-	return "shared"
+	return &Client{EgressConfig: proxypool.NewEgressConfig(proxy), deviceID: uuid.NewString()}
 }
 
 func (c *Client) egressProxy(account string) string {
-	if c == nil {
-		return ""
-	}
-	if assigner := c.assignerValue(); assigner != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		if raw, ok := assigner.Assign(ctx, proxyAccountID(account), ""); ok {
-			return raw
-		}
-	}
-	return c.proxyValue()
+	return c.EgressConfig.EgressProxy(account)
 }
 
 func (c *Client) newHTTPClient(timeout time.Duration, account string) (*http.Client, error) {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	if raw := c.egressProxy(account); raw != "" {
-		proxyURL, err := url.Parse(raw)
-		if err != nil || proxyURL.Scheme == "" || proxyURL.Host == "" {
-			return nil, fmt.Errorf("%w: invalid proxy URL", ErrInvalidParams)
-		}
-		transport.Proxy = http.ProxyURL(proxyURL)
+	client, err := c.EgressConfig.NewHTTPClient(timeout, account)
+	if errors.Is(err, proxypool.ErrInvalidProxyURL) {
+		return nil, fmt.Errorf("%w: invalid proxy URL", ErrInvalidParams)
 	}
-	return &http.Client{
-		Transport: transport,
-		Timeout:   timeout,
-		// The Cookie header is a durable browser session. Never let a redirect
-		// replay it against another origin.
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}, nil
+	return client, err
 }
 
 // IsMuseCookie identifies a muse.ai credential: a browser Cookie header that

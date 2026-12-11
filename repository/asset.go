@@ -1,8 +1,6 @@
 package repository
 
 import (
-	"errors"
-
 	"github.com/yypyyd/infinite-canvas/model"
 	"gorm.io/gorm"
 )
@@ -14,16 +12,7 @@ func ListAssets(q model.Query) ([]model.Asset, int64, error) {
 		return nil, 0, err
 	}
 	q.Normalize()
-	tx := applyAssetFilters(db.Model(&model.Asset{}), q)
-
-	var total int64
-	if err := tx.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-
-	var items []model.Asset
-	err = tx.Order("updated_at desc").Offset(q.Offset()).Limit(q.PageSize).Find(&items).Error
-	return items, total, err
+	return listPaged[model.Asset](applyAssetFilters(db.Model(&model.Asset{}), q), q, "updated_at desc")
 }
 
 // ListAssetTags 返回当前素材查询条件下的全部标签。
@@ -49,7 +38,7 @@ func SaveAsset(item model.Asset) (model.Asset, error) {
 	if err != nil {
 		return item, err
 	}
-	if saved, ok, err := findAsset(db, item.ID); err != nil {
+	if saved, ok, err := findOne[model.Asset](db, "id = ?", item.ID); err != nil {
 		return item, err
 	} else if ok && item.CreatedAt == "" {
 		item.CreatedAt = saved.CreatedAt
@@ -72,32 +61,10 @@ func applyAssetFilters(tx *gorm.DB, q model.Query) *gorm.DB {
 		like := "%" + q.Keyword + "%"
 		tx = tx.Where("title LIKE ? OR description LIKE ? OR content LIKE ?", like, like, like)
 	}
-	if isActiveAssetOption(q.Type) {
+	if isActiveFilterOption(q.Type) {
 		tx = tx.Where("type = ?", q.Type)
 	}
-	return applyAssetTagsFilter(tx, q.Tags)
-}
-
-// findAsset 根据 ID 查询素材。
-func findAsset(db *gorm.DB, id string) (model.Asset, bool, error) {
-	item := model.Asset{}
-	err := db.Where("id = ?", id).First(&item).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return model.Asset{}, false, nil
-	}
-	return item, err == nil, err
-}
-
-// applyAssetTagsFilter 应用 JSON 标签条件。
-func applyAssetTagsFilter(tx *gorm.DB, tags []string) *gorm.DB {
-	if len(tags) == 0 {
-		return tx
-	}
-	condition := tx.Session(&gorm.Session{NewDB: true})
-	for _, tag := range tags {
-		condition = condition.Or(assetJSONTagsContains(tx), tag)
-	}
-	return tx.Where(condition)
+	return applyJSONTagsFilter(tx, q.Tags)
 }
 
 func assetTagsFromItems(items []model.Asset) []string {
@@ -112,21 +79,4 @@ func assetTagsFromItems(items []model.Asset) []string {
 		}
 	}
 	return tags
-}
-
-// assetJSONTagsContains 返回素材 tags 的 JSON 包含条件。
-func assetJSONTagsContains(tx *gorm.DB) string {
-	switch tx.Dialector.Name() {
-	case "mysql":
-		return "JSON_CONTAINS(tags, JSON_QUOTE(?))"
-	case "postgres":
-		return "jsonb_exists(tags::jsonb, ?)"
-	default:
-		return "EXISTS (SELECT 1 FROM json_each(tags) WHERE value = ?)"
-	}
-}
-
-// isActiveAssetOption 判断素材筛选项有效状态。
-func isActiveAssetOption(value string) bool {
-	return value != "" && value != "全部" && value != "all"
 }

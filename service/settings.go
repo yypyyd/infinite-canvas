@@ -1588,6 +1588,9 @@ func enabledChannelModels(channels []model.ModelChannel) []string {
 			continue
 		}
 		for _, item := range channel.Models {
+			if item.Disabled {
+				continue
+			}
 			models = append(models, item.Model)
 		}
 	}

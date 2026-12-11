@@ -979,67 +979,91 @@ func recoverImageTask(w http.ResponseWriter, request *http.Request, knownSupport
 	taskURL.RawQuery = query.Encode()
 	baseURL := request.URL.Scheme + "://" + request.URL.Host
 	apiKey := strings.TrimSpace(strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer "))
+	isPool := service.IsBuiltinPoolBaseURL(request.URL.String())
 	deadline := time.Now().Add(imageTaskRecoveryWindow(request.URL.String()))
 	supported := knownSupported
 
 	for {
-		pollRequest, err := http.NewRequest(http.MethodGet, taskURL.String(), nil)
-		if err != nil {
-			return nil, imageTaskFailure{}, imageTaskRecoveryUnavailable
-		}
-		pollRequest.Header.Set("Authorization", request.Header.Get("Authorization"))
-		response, err := imageTaskHTTPClient.Do(pollRequest)
-		if err != nil {
-			if !supported {
-				return nil, imageTaskFailure{}, imageTaskRecoveryUnavailable
-			}
-		} else {
-			body, readErr := io.ReadAll(io.LimitReader(response.Body, 48<<20))
-			_ = response.Body.Close()
-			if response.StatusCode == http.StatusMethodNotAllowed || response.StatusCode == http.StatusNotImplemented {
-				if !supported {
-					return nil, imageTaskFailure{}, imageTaskRecoveryUnsupported
+		var (
+			task     recoverableImageTask
+			haveTask bool
+			poolMod  = gateway.Current()
+		)
+		if isPool && poolMod != nil {
+			// Direct in-process lookup: avoids net.Pipe() HTTP framing on every poll.
+			rawTask, poolErr := poolMod.ImageTask(request.Context(), requestID)
+			if poolErr != nil {
+				if gateway.IsTaskNotFound(poolErr) {
+					if !supported {
+						return nil, imageTaskFailure{}, imageTaskRecoveryUnavailable
+					}
+					return nil, imageTaskFailure{http.StatusNotFound, errtext.HTTP(http.StatusNotFound, []byte(poolErr.Error()), apiKey)}, imageTaskRecoveryHandled
 				}
-				return nil, imageTaskFailure{response.StatusCode, errtext.HTTP(response.StatusCode, body, apiKey)}, imageTaskRecoveryHandled
-			}
-			if response.StatusCode == http.StatusNotFound {
 				if !supported {
 					return nil, imageTaskFailure{}, imageTaskRecoveryUnavailable
 				}
-				return nil, imageTaskFailure{response.StatusCode, errtext.HTTP(response.StatusCode, body, apiKey)}, imageTaskRecoveryHandled
+			} else if encoded, marshalErr := json.Marshal(rawTask); marshalErr == nil && json.Unmarshal(encoded, &task) == nil {
+				haveTask = true
 			}
-			if response.StatusCode >= http.StatusBadRequest && response.StatusCode < http.StatusInternalServerError && response.StatusCode != http.StatusTooManyRequests {
-				return nil, imageTaskFailure{response.StatusCode, errtext.HTTP(response.StatusCode, body, apiKey)}, imageTaskRecoveryHandled
+		} else {
+			pollRequest, err := http.NewRequest(http.MethodGet, taskURL.String(), nil)
+			if err != nil {
+				return nil, imageTaskFailure{}, imageTaskRecoveryUnavailable
 			}
-			if readErr == nil && response.StatusCode < http.StatusBadRequest {
-				var task recoverableImageTask
-				if json.Unmarshal(body, &task) == nil {
-					status := strings.ToLower(strings.TrimSpace(task.Status))
-					supported = status != ""
-					switch status {
-					case "completed", "success":
-						data := normalizeChatGPT2APIImageTaskData(baseURL, apiKey, task.Data)
-						if len(data) == 0 {
-							return nil, imageTaskFailure{http.StatusBadGateway, "没有返回图片"}, imageTaskRecoveryHandled
-						}
-						result, _ := json.Marshal(map[string]any{"created": task.Created, "data": data})
-						return result, imageTaskFailure{}, imageTaskRecoveryHandled
-					case "failed", "error":
-						failure := imageTaskFailure{task.ErrorStatus, imageTaskErrorMessage(task.Error, apiKey)}
-						if failure.status < 400 || failure.status > 599 {
-							failure.status = http.StatusBadGateway
-						}
-						if task.Reroutable {
-							return nil, failure, imageTaskRecoveryReroute
-						}
-						return nil, failure, imageTaskRecoveryHandled
-					case "queued", "pending", "running", "processing", "in_progress":
-						// Keep polling below.
-					default:
-						if !supported {
-							return nil, imageTaskFailure{}, imageTaskRecoveryUnavailable
-						}
+			pollRequest.Header.Set("Authorization", request.Header.Get("Authorization"))
+			response, err := imageTaskHTTPClient.Do(pollRequest)
+			if err != nil {
+				if !supported {
+					return nil, imageTaskFailure{}, imageTaskRecoveryUnavailable
+				}
+			} else {
+				body, readErr := io.ReadAll(io.LimitReader(response.Body, 48<<20))
+				_ = response.Body.Close()
+				if response.StatusCode == http.StatusMethodNotAllowed || response.StatusCode == http.StatusNotImplemented {
+					if !supported {
+						return nil, imageTaskFailure{}, imageTaskRecoveryUnsupported
 					}
+					return nil, imageTaskFailure{response.StatusCode, errtext.HTTP(response.StatusCode, body, apiKey)}, imageTaskRecoveryHandled
+				}
+				if response.StatusCode == http.StatusNotFound {
+					if !supported {
+						return nil, imageTaskFailure{}, imageTaskRecoveryUnavailable
+					}
+					return nil, imageTaskFailure{response.StatusCode, errtext.HTTP(response.StatusCode, body, apiKey)}, imageTaskRecoveryHandled
+				}
+				if response.StatusCode >= http.StatusBadRequest && response.StatusCode < http.StatusInternalServerError && response.StatusCode != http.StatusTooManyRequests {
+					return nil, imageTaskFailure{response.StatusCode, errtext.HTTP(response.StatusCode, body, apiKey)}, imageTaskRecoveryHandled
+				}
+				if readErr == nil && response.StatusCode < http.StatusBadRequest && json.Unmarshal(body, &task) == nil {
+					haveTask = true
+				}
+			}
+		}
+		if haveTask {
+			status := strings.ToLower(strings.TrimSpace(task.Status))
+			supported = status != ""
+			switch status {
+			case "completed", "success":
+				data := normalizeChatGPT2APIImageTaskData(baseURL, apiKey, task.Data)
+				if len(data) == 0 {
+					return nil, imageTaskFailure{http.StatusBadGateway, "没有返回图片"}, imageTaskRecoveryHandled
+				}
+				result, _ := json.Marshal(map[string]any{"created": task.Created, "data": data})
+				return result, imageTaskFailure{}, imageTaskRecoveryHandled
+			case "failed", "error":
+				failure := imageTaskFailure{task.ErrorStatus, imageTaskErrorMessage(task.Error, apiKey)}
+				if failure.status < 400 || failure.status > 599 {
+					failure.status = http.StatusBadGateway
+				}
+				if task.Reroutable {
+					return nil, failure, imageTaskRecoveryReroute
+				}
+				return nil, failure, imageTaskRecoveryHandled
+			case "queued", "pending", "running", "processing", "in_progress":
+				// Keep polling below.
+			default:
+				if !supported {
+					return nil, imageTaskFailure{}, imageTaskRecoveryUnavailable
 				}
 			}
 		}
@@ -1047,7 +1071,7 @@ func recoverImageTask(w http.ResponseWriter, request *http.Request, knownSupport
 			return nil, imageTaskFailure{}, imageTaskRecoveryUnavailable
 		}
 		if time.Now().After(deadline) {
-			if service.IsBuiltinPoolBaseURL(request.URL.String()) {
+			if isPool {
 				return nil, imageTaskFailure{http.StatusGatewayTimeout, poolImageDeferredMessage}, imageTaskRecoveryDeferred
 			}
 			return nil, imageTaskFailure{http.StatusGatewayTimeout, "等待图片生成超时"}, imageTaskRecoveryHandled
@@ -1057,10 +1081,8 @@ func recoverImageTask(w http.ResponseWriter, request *http.Request, knownSupport
 		w.Header().Set("X-Accel-Buffering", "no")
 		writeAIKeepAlive(w)
 		var doneCh <-chan struct{}
-		if service.IsBuiltinPoolBaseURL(request.URL.String()) {
-			if mod := gateway.Current(); mod != nil {
-				doneCh = mod.WaitImageTask(requestID)
-			}
+		if isPool && poolMod != nil {
+			doneCh = poolMod.WaitImageTask(requestID)
 		}
 		timer := time.NewTimer(5 * time.Second)
 		select {

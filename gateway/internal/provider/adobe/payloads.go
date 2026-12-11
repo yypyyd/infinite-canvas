@@ -368,31 +368,3 @@ func klingAspectRatio(aspectRatio string) string {
 		return "16:9"
 	}
 }
-
-func videoSize(aspectRatio, resolution string) map[string]any {
-	ratio := strings.TrimSpace(aspectRatio)
-	if ratio == "" || strings.EqualFold(ratio, "auto") {
-		ratio = "16:9"
-	}
-	table720 := map[string][2]int{
-		"21:9": {1280, 548},
-		"16:9": {1280, 720},
-		"1:1":  {720, 720},
-		"9:16": {720, 1280},
-	}
-	table1080 := map[string][2]int{
-		"21:9": {1920, 822},
-		"16:9": {1920, 1080},
-		"1:1":  {1080, 1080},
-		"9:16": {1080, 1920},
-	}
-	table := table720
-	if strings.EqualFold(resolution, "1080p") {
-		table = table1080
-	}
-	size, ok := table[ratio]
-	if !ok {
-		size = table["16:9"]
-	}
-	return map[string]any{"width": size[0], "height": size[1]}
-}

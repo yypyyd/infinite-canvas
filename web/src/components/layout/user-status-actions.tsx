@@ -79,7 +79,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
         const refreshWhenVisible = () => {
             if (document.visibilityState === "visible") void refreshUser();
         };
-        const timer = window.setInterval(refreshWhenVisible, 20000);
+        const timer = window.setInterval(refreshWhenVisible, 60000);
 
         window.addEventListener("focus", refreshWhenVisible);
         document.addEventListener("visibilitychange", refreshWhenVisible);

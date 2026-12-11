@@ -30,6 +30,7 @@ require (
 	github.com/tidwall/match v1.1.1 // indirect
 	github.com/tidwall/pretty v1.2.0 // indirect
 	modernc.org/fileutil v1.0.0 // indirect
+	pgregory.net/rapid v1.3.0 // indirect
 )
 
 require (

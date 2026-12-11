@@ -11,7 +11,7 @@ let accessPolicyRequest: Promise<boolean> | null = null;
 export async function proxy(request: NextRequest) {
     const pathname = request.nextUrl.pathname;
     if (pathname === "/api" || pathname.startsWith("/api/")) return NextResponse.next();
-    if (!isChinaRequest(request) || !(await blockChinaAccess())) return NextResponse.next();
+    if (!(await blockChinaAccess()) || !isChinaRequest(request)) return NextResponse.next();
     return new NextResponse(directAccessBlockedHtml, {
         status: 451,
         headers: {
@@ -67,9 +67,10 @@ function clientIp(request: NextRequest) {
 }
 
 function normalizeIp(value: string) {
-    const ip = value.trim().replace(/^\[|\]$/g, "");
+    let ip = value.trim().replace(/^\[|\]$/g, "");
+    if (ip.toLowerCase().startsWith("::ffff:")) ip = ip.slice(7);
     if (!ip || ip === "::1" || ip === "127.0.0.1" || ip.startsWith("10.") || ip.startsWith("192.168.") || /^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return "";
-    return ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+    return ip;
 }
 
 function isChinaIp(ip: string) {
@@ -122,13 +123,14 @@ function ipv4ToNumber(ip: string) {
 
 function ipv6ToBigInt(ip: string) {
     if (!ip.includes(":")) return null;
-    const [head, tail] = ip.split("::");
-    const headParts = head ? head.split(":") : [];
-    const tailParts = tail ? tail.split(":") : [];
-    if (ip.split("::").length > 2) return null;
+    const hasCompression = ip.includes("::");
+    const segments = ip.split("::");
+    if (segments.length > 2) return null;
+    const headParts = segments[0] ? segments[0].split(":") : [];
+    const tailParts = segments[1] ? segments[1].split(":") : [];
     const missing = 8 - headParts.length - tailParts.length;
-    if (missing < 0) return null;
-    const parts = [...headParts, ...Array.from({ length: missing }, () => "0"), ...tailParts];
+    if (missing < 0 || (!hasCompression && missing !== 0)) return null;
+    const parts = hasCompression ? [...headParts, ...Array.from({ length: missing }, () => "0"), ...tailParts] : headParts;
     if (parts.length !== 8) return null;
     let value = BigInt(0);
     for (const part of parts) {

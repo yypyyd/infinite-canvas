@@ -60,6 +60,9 @@ func (s *V1Service) AbandonVideoJob(ctx context.Context, principal *APIPrincipal
 		if _, err := s.events.FailPending(ctx, event.ID, ErrGenerationAbandoned.Error()); err != nil {
 			return nil, err
 		}
+		if s.models != nil {
+			_ = s.models.Dispatch().AbandonOpenAttempts(ctx, event.ID, ErrGenerationAbandoned.Error())
+		}
 	}
 	return s.VideoJob(ctx, principal, id)
 }

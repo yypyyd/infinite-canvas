@@ -445,7 +445,7 @@ func SubmitAgentMessage(user model.AuthUser, sessionID string, request SubmitAge
 	if sessionID == "" {
 		return AgentRunSubmission{}, safeMessageError{message: "会话编号无效"}
 	}
-	if request.RunID != "" && (!strings.HasPrefix(request.RunID, "agent-run-") || len(request.RunID) > 191) {
+	if request.RunID != "" && !validAgentRunID(request.RunID) {
 		return AgentRunSubmission{}, safeMessageError{message: "运行编号无效"}
 	}
 	if request.Content == "" || len(request.Content) > 256<<10 {
@@ -506,7 +506,29 @@ func SubmitAgentMessage(user model.AuthUser, sessionID string, request SubmitAge
 	return AgentRunSubmission{Message: message, Run: run}, nil
 }
 
+func validAgentRunID(runID string) bool {
+	if !strings.HasPrefix(runID, "agent-run-") || len(runID) <= len("agent-run-") || len(runID) > 128 {
+		return false
+	}
+	if strings.Contains(runID, "-completion-") {
+		return false
+	}
+	for i := 0; i < len(runID); i++ {
+		c := runID[i]
+		isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		isDigit := c >= '0' && c <= '9'
+		if !isAlpha && !isDigit && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
 func SubmitAgentToolResult(user model.AuthUser, runID string, request SubmitAgentToolResultRequest) (model.AgentRun, error) {
+	return submitAgentToolResult(user, runID, request, false)
+}
+
+func submitAgentToolResult(user model.AuthUser, runID string, request SubmitAgentToolResultRequest, allowServerTools bool) (model.AgentRun, error) {
 	if err := RequireOrganizationWrite(user); err != nil {
 		return model.AgentRun{}, err
 	}
@@ -539,6 +561,9 @@ func SubmitAgentToolResult(user model.AuthUser, runID string, request SubmitAgen
 	toolStep, err := repository.GetAgentToolStep(user.OrganizationID, user.ID, runID, request.CallID)
 	if err != nil {
 		return model.AgentRun{}, err
+	}
+	if !allowServerTools && (agentServerTool(toolStep.ToolName) || agentBackgroundTool(toolStep.ToolName)) {
+		return model.AgentRun{}, safeMessageError{message: "该工具由服务端执行，不允许客户端提交结果"}
 	}
 	if toolStep.Status != model.AgentStepStatusRunning && toolStep.Output != "" {
 		var saved SubmitAgentToolResultRequest
@@ -655,8 +680,12 @@ func ClaimAgentToolExecution(user model.AuthUser, runID string, request ClaimAge
 	if run.Status != model.AgentRunStatusWaitingTool {
 		return safeMessageError{message: "当前运行不再等待工具结果"}
 	}
-	if _, err := repository.GetAgentToolStep(user.OrganizationID, user.ID, runID, request.CallID); err != nil {
+	step, err := repository.GetAgentToolStep(user.OrganizationID, user.ID, runID, request.CallID)
+	if err != nil {
 		return err
+	}
+	if agentServerTool(step.ToolName) || agentBackgroundTool(step.ToolName) {
+		return safeMessageError{message: "该工具由服务端执行，不允许客户端认领"}
 	}
 	timestamp := now()
 	deadline := time.Now().UTC().Add(-agentToolExecutionLease).Format(timestampLayout)
@@ -3011,6 +3040,15 @@ func agentLocalPlanningPreviewDataURL(organizationID, storageKey string) (string
 	path, err := localStorageObjectPath(setting, item.ObjectKey)
 	if err != nil {
 		return "", false
+	}
+	if cacheBase, err := localImageVariantCacheBase(setting, item.ObjectKey, "thumb"); err == nil {
+		if thumbFile, mimeType, ok := ensureLocalImageVariant(path, cacheBase, "thumb"); ok {
+			raw, readErr := io.ReadAll(io.LimitReader(thumbFile, 120_001))
+			_ = thumbFile.Close()
+			if readErr == nil && len(raw) > 0 && len(raw) <= 120_000 {
+				return "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(raw), true
+			}
+		}
 	}
 	file, err := os.Open(path)
 	if err != nil {

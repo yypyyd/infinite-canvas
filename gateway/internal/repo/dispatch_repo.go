@@ -222,6 +222,19 @@ func (r *DispatchRepository) ListAccepted(ctx context.Context, limit int) ([]mod
 // incorrectly marked a polling timeout as a terminal failure even though the
 // accepted upstream task continued rendering. Only providers with a durable,
 // provider-specific resume handle are eligible here.
+func (r *DispatchRepository) AbandonOpenAttempts(ctx context.Context, eventID, errMsg string) error {
+	now := time.Now()
+	return r.db.WithContext(ctx).Model(&model.DispatchAttempt{}).
+		Where("event_id = ? AND state IN ?", eventID, []string{"submitting", "unknown", "accepted", "succeeded"}).
+		Updates(map[string]any{
+			"state":         "unresolved",
+			"failure_class": "delivery_timeout",
+			"error":         clipDispatchField(errMsg, 500),
+			"finished_at":   &now,
+			"updated_at":    now,
+		}).Error
+}
+
 func (r *DispatchRepository) ListAcceptedVideos(ctx context.Context, limit int) ([]model.DispatchAttempt, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 100
@@ -230,7 +243,7 @@ func (r *DispatchRepository) ListAcceptedVideos(ctx context.Context, limit int) 
 	err := r.db.WithContext(ctx).
 		Where("state IN ? AND upstream_task_id <> ''", []string{"accepted", "succeeded"}).
 		Where("model_route_id LIKE 'video.%' AND model_route_id LIKE '%.grok'").
-		Where("EXISTS (SELECT 1 FROM event_logs e WHERE e.id = dispatch_attempts.event_id AND e.kind = 'video' AND e.provider = 'grok' AND e.status IN ('pending','failed') AND COALESCE(e.file, '') = '')").
+		Where("EXISTS (SELECT 1 FROM event_logs e WHERE e.id = dispatch_attempts.event_id AND e.kind = 'video' AND e.provider = 'grok' AND e.status IN ('pending','failed') AND COALESCE(e.error, '') <> ? AND COALESCE(e.file, '') = '')", "generation abandoned by caller").
 		Order("started_at ASC").Limit(limit).Find(&items).Error
 	return items, err
 }
@@ -387,8 +400,12 @@ func dispatchFailureMessage(state, failureClass string) string {
 
 func clipDispatchField(value string, limit int) string {
 	value = strings.TrimSpace(value)
-	if limit > 0 && len(value) > limit {
-		return value[:limit]
+	if limit <= 0 {
+		return value
+	}
+	runes := []rune(value)
+	if len(runes) > limit {
+		return string(runes[:limit])
 	}
 	return value
 }

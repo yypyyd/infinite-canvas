@@ -2,7 +2,6 @@ package chatgpt
 
 import (
 	"context"
-	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -72,15 +71,22 @@ func waitImageRead(ctx context.Context, delay time.Duration) bool {
 	}
 }
 
-// Retry-After permits either delay-seconds or an HTTP date.
+const maxImageReadRetryAfter = 10 * time.Minute
+
+// Retry-After permits either delay-seconds or an HTTP date, capped to prevent
+// a bogus header from freezing an account's result reads indefinitely.
 func imageReadRetryAt(fallback time.Time, header string) time.Time {
+	now := time.Now()
+	ceiling := now.Add(maxImageReadRetryAfter)
 	header = strings.TrimSpace(header)
 	var until time.Time
 	if seconds, err := strconv.ParseUint(header, 10, 63); err == nil {
-		// Saturate at the maximum representable duration.
-		until = time.Now().Add(time.Duration(min(seconds, uint64(math.MaxInt64/int64(time.Second)))) * time.Second)
-	} else {
-		until, _ = http.ParseTime(header)
+		until = now.Add(time.Duration(min(seconds, uint64(maxImageReadRetryAfter/time.Second))) * time.Second)
+	} else if parsed, err := http.ParseTime(header); err == nil {
+		until = parsed
+	}
+	if until.After(ceiling) {
+		until = ceiling
 	}
 	if until.After(fallback) {
 		return until

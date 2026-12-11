@@ -298,6 +298,20 @@ func (s *V1Service) collectRouteAccounts(ctx context.Context, route model.ModelR
 			item.account.ImageTurn = model.ImageDispatchTurn{Previous: previous, Next: max(round, previous+1)}
 		}
 	}
+	if len(candidates) > 1 {
+		// Rotate the filtered route subset so a small bound subset inside a large
+		// pool does not experience pre-filter cursor skew.
+		sort.SliceStable(candidates, func(i, j int) bool {
+			return candidates[i].account.ID < candidates[j].account.ID
+		})
+		off := int(s.nextCursor(route.ID) % uint64(len(candidates)))
+		if off != 0 {
+			rot := make([]routeAccountCandidate, 0, len(candidates))
+			rot = append(rot, candidates[off:]...)
+			rot = append(rot, candidates[:off]...)
+			candidates = rot
+		}
+	}
 	sort.SliceStable(candidates, func(i, j int) bool {
 		left, right := candidates[i], candidates[j]
 		// Accounts that just failed upstream are tried last even when they have
@@ -318,14 +332,14 @@ func (s *V1Service) collectRouteAccounts(ctx context.Context, route model.ModelR
 			if left.slotsSeen && right.slotsSeen && (left.available > 0) != (right.available > 0) {
 				return left.available > 0
 			}
-			if left.known != right.known {
-				return left.known
-			}
 			if left.binding.ImageDispatchRound != right.binding.ImageDispatchRound {
 				return left.binding.ImageDispatchRound < right.binding.ImageDispatchRound
 			}
 			if left.imageDispatchCount != right.imageDispatchCount {
 				return left.imageDispatchCount < right.imageDispatchCount
+			}
+			if left.known != right.known {
+				return left.known
 			}
 		}
 		if !preferIdle && left.slotsSeen && right.slotsSeen && left.available != right.available {
@@ -574,7 +588,7 @@ func noRouteFailover(err error) bool {
 		errors.Is(err, grok.ErrTaskAccepted) ||
 		errors.Is(err, byteplus.ErrTaskAccepted) || errors.Is(err, byteplus.ErrTaskSubmissionUnknown) ||
 		errors.Is(err, byteplus.ErrRetryableTaskFailed) || errors.Is(err, errBytePlusRetryBudgetExhausted) ||
-		errors.Is(err, muse.ErrTaskSubmissionUnknown)
+		errors.Is(err, muse.ErrTaskSubmissionUnknown) || errors.Is(err, muse.ErrTaskFailed)
 }
 
 func routeFailoverSafe(err error) bool {

@@ -21,6 +21,15 @@ func (m *Module) ImageTask(ctx context.Context, requestID string) (map[string]an
 	return m.app.V1.ImageTask(ctx, m.principal(), requestID)
 }
 
+// WaitImageTask returns a channel closed as soon as an in-flight pool image job
+// settles in-process, or nil when no in-flight job is registered.
+func (m *Module) WaitImageTask(requestID string) <-chan struct{} {
+	if m == nil || m.app == nil || m.app.V1 == nil {
+		return nil
+	}
+	return m.app.V1.ImageJobDone(m.principal(), requestID)
+}
+
 // AbandonImageTask stops a pending image request so no result can arrive
 // after 幻图 settles it. A finished task is returned as is.
 func (m *Module) AbandonImageTask(ctx context.Context, requestID string) (map[string]any, error) {

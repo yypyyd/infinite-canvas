@@ -4,10 +4,36 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/yypyyd/infinite-canvas/model"
 	"github.com/yypyyd/infinite-canvas/repository"
 )
+
+const workspaceCleanupCooldown = 30 * time.Second
+
+var (
+	workspaceCleanupMu   sync.Mutex
+	workspaceCleanupLast = map[string]time.Time{}
+)
+
+func scheduleWorkspaceFileCleanup(organizationID string) {
+	if organizationID == "" {
+		return
+	}
+	nowTime := time.Now()
+	workspaceCleanupMu.Lock()
+	if last, ok := workspaceCleanupLast[organizationID]; ok && nowTime.Sub(last) < workspaceCleanupCooldown {
+		workspaceCleanupMu.Unlock()
+		return
+	}
+	workspaceCleanupLast[organizationID] = nowTime
+	workspaceCleanupMu.Unlock()
+	go func() {
+		_ = cleanupUserWorkspaceFiles(organizationID)
+	}()
+}
 
 const maxWorkspaceRecordBytes = 16 << 20
 
@@ -159,7 +185,7 @@ func ApplyUserWorkspaceChanges(user model.AuthUser, request WorkspaceChangeReque
 		return WorkspacePayload{}, safeMessageError{message: "企业媒体文件不存在，请重新上传后保存"}
 	}
 	if err == nil {
-		_ = cleanupUserWorkspaceFiles(organizationID)
+		scheduleWorkspaceFileCleanup(organizationID)
 	}
 	records := make([]WorkspaceRecord, 0, len(projects)+len(assets)+len(generationRecords))
 	for _, item := range projects {

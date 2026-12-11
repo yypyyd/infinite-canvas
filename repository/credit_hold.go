@@ -134,13 +134,23 @@ func SettleHeldCredits(tx *gorm.DB, source model.CreditSource, organizationID, u
 	}
 	switch source {
 	case model.CreditSourceOrganization:
+		var organization model.Organization
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&organization, "id = ?", organizationID).Error; err != nil {
+			return err
+		}
+		budgetMonth := creditBudgetMonth(timestamp)
+		monthlyUsed := organization.MonthlyCreditsUsed
+		if organization.CreditBudgetMonth != budgetMonth {
+			monthlyUsed = 0
+		}
 		updates := map[string]any{
-			"reserved_credits": gorm.Expr("reserved_credits - ?", total),
-			"updated_at":       timestamp,
+			"reserved_credits":     gorm.Expr("reserved_credits - ?", total),
+			"credit_budget_month":  budgetMonth,
+			"monthly_credits_used": monthlyUsed + settleAmount,
+			"updated_at":           timestamp,
 		}
 		if settleAmount > 0 {
 			updates["credits"] = gorm.Expr("credits - ?", settleAmount)
-			updates["monthly_credits_used"] = gorm.Expr("monthly_credits_used + ?", settleAmount)
 		}
 		result := tx.Model(&model.Organization{}).Where("id = ? AND credits >= ? AND reserved_credits >= ?", organizationID, settleAmount, total).Updates(updates)
 		if result.Error != nil {

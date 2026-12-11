@@ -88,7 +88,19 @@ func builtinPoolChannel(aliases []model.PoolModelAlias) (model.ModelChannel, boo
 			ReferenceMode:       referenceMode,
 		})
 	}
-	channel.Models = append(channel.Models, poolAliasModels(channel.Models, aliases)...)
+	aliasModels := poolAliasModels(channel.Models, aliases)
+	renamed := map[string]bool{}
+	for _, alias := range aliasModels {
+		renamed[alias.UpstreamModel] = true
+	}
+	kept := make([]model.ChannelModel, 0, len(channel.Models)+len(aliasModels))
+	for _, cm := range channel.Models {
+		if renamed[cm.Model] {
+			continue
+		}
+		kept = append(kept, cm)
+	}
+	channel.Models = append(kept, aliasModels...)
 	return normalizeModelChannel(channel), true
 }
 

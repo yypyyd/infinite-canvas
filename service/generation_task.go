@@ -16,9 +16,57 @@ import (
 
 const defaultAPIKeyConcurrency = 3
 
+var ErrGenerationTaskNotRunning = repository.ErrGenerationTaskNotRunning
+
 // apiKeyTaskLocks serializes the running-count check and task insert per user.
 // It only covers one API process; separate API instances do not share it.
 var apiKeyTaskLocks sync.Map
+
+var (
+	generationTaskWaitersMu sync.Mutex
+	generationTaskWaiters   = map[string]map[chan struct{}]struct{}{}
+)
+
+func subscribeGenerationTask(requestID string) (<-chan struct{}, func()) {
+	requestID = strings.TrimSpace(requestID)
+	ch := make(chan struct{}, 1)
+	if requestID == "" {
+		return ch, func() {}
+	}
+	generationTaskWaitersMu.Lock()
+	set := generationTaskWaiters[requestID]
+	if set == nil {
+		set = map[chan struct{}]struct{}{}
+		generationTaskWaiters[requestID] = set
+	}
+	set[ch] = struct{}{}
+	generationTaskWaitersMu.Unlock()
+	return ch, func() {
+		generationTaskWaitersMu.Lock()
+		if set := generationTaskWaiters[requestID]; set != nil {
+			delete(set, ch)
+			if len(set) == 0 {
+				delete(generationTaskWaiters, requestID)
+			}
+		}
+		generationTaskWaitersMu.Unlock()
+	}
+}
+
+func notifyGenerationTask(requestID string) {
+	requestID = strings.TrimSpace(requestID)
+	if requestID == "" {
+		return
+	}
+	generationTaskWaitersMu.Lock()
+	for ch := range generationTaskWaiters[requestID] {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+	generationTaskWaitersMu.Unlock()
+}
 
 type GenerationTaskInput struct {
 	UserID          string
@@ -315,12 +363,20 @@ func FinishGenerationTask(task model.GenerationTask, status model.GenerationTask
 		if task.Credits > 0 {
 			log = &model.CreditLog{ID: newID("credit"), UserID: task.UserID, OrganizationID: task.OrganizationID, CreditSource: task.CreditSource, Type: model.CreditLogTypeAIRefund, Amount: task.Credits, Remark: "模型调用失败返还 " + task.Model, Extra: generationTaskCreditExtra(task.Model, task.Path, task.PricingSnapshot), CreatedAt: task.UpdatedAt}
 		}
-		return retryGenerationTaskWrite(func() error {
+		err := retryGenerationTaskWrite(func() error {
 			_, err := repository.FailGenerationTaskAndRefund(task, log)
 			return err
 		})
+		if err == nil {
+			notifyGenerationTask(task.RequestID)
+		}
+		return err
 	}
-	return retryGenerationTaskWrite(func() error { return repository.CompleteGenerationTask(task) })
+	err := retryGenerationTaskWrite(func() error { return repository.CompleteGenerationTask(task) })
+	if err == nil {
+		notifyGenerationTask(task.RequestID)
+	}
+	return err
 }
 
 func generationTaskCreditExtra(modelName string, path string, snapshot model.PricingSnapshot) string {

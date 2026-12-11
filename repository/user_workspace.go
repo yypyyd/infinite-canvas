@@ -94,14 +94,6 @@ func GetUserWorkspaceState(organizationID string) (model.UserWorkspaceState, boo
 	return state, err == nil, err
 }
 
-func SaveUserWorkspaceState(state model.UserWorkspaceState) error {
-	db, err := DB()
-	if err != nil {
-		return err
-	}
-	return db.Save(&state).Error
-}
-
 func ListUserProjects(organizationID string) ([]model.UserProject, error) {
 	db, err := DB()
 	if err != nil {
@@ -197,19 +189,24 @@ func replaceUserFileReferences(tx *gorm.DB, organizationID string, domain string
 	if err := tx.Model(&model.UserFileReference{}).Where("organization_id = ? AND domain = ? AND object_id = ?", organizationID, domain, objectID).Pluck("storage_key", &previousKeys).Error; err != nil {
 		return err
 	}
-	if err := tx.Where("organization_id = ? AND domain = ? AND object_id = ?", organizationID, domain, objectID).Delete(&model.UserFileReference{}).Error; err != nil {
-		return err
+	previousSet := make(map[string]bool, len(previousKeys))
+	for _, key := range previousKeys {
+		previousSet[key] = true
 	}
+
 	seen := make(map[string]bool, len(storageKeys))
 	uniqueKeys := make([]string, 0, len(storageKeys))
-	for _, storageKey := range storageKeys {
-		if storageKey != "" && !seen[storageKey] {
-			seen[storageKey] = true
-			uniqueKeys = append(uniqueKeys, storageKey)
+	if !deleted {
+		for _, storageKey := range storageKeys {
+			if storageKey != "" && !seen[storageKey] {
+				seen[storageKey] = true
+				uniqueKeys = append(uniqueKeys, storageKey)
+			}
 		}
 	}
+
 	var existingKeys []string
-	if !deleted && len(uniqueKeys) > 0 {
+	if len(uniqueKeys) > 0 {
 		existingKeys = make([]string, 0, len(uniqueKeys))
 		for start := 0; start < len(uniqueKeys); start += 200 {
 			end := min(start+200, len(uniqueKeys))
@@ -222,17 +219,44 @@ func replaceUserFileReferences(tx *gorm.DB, organizationID string, domain string
 		if len(existingKeys) != len(uniqueKeys) && !allowsExpiredFileReferences(domain) {
 			return ErrWorkspaceFileMissing
 		}
-		if len(existingKeys) > 0 {
-			items := make([]model.UserFileReference, 0, len(existingKeys))
-			for index, storageKey := range existingKeys {
-				items = append(items, model.UserFileReference{ID: referencePrefix + "-" + strconv.Itoa(index), OrganizationID: organizationID, Domain: domain, ObjectID: objectID, StorageKey: storageKey, CreatedAt: timestamp})
-			}
-			if err := tx.CreateInBatches(&items, 200).Error; err != nil {
+	}
+	existingSet := make(map[string]bool, len(existingKeys))
+	added := make([]string, 0, len(existingKeys))
+	for _, key := range existingKeys {
+		existingSet[key] = true
+		if !previousSet[key] {
+			added = append(added, key)
+		}
+	}
+	removed := make([]string, 0, len(previousKeys))
+	for _, key := range previousKeys {
+		if !existingSet[key] {
+			removed = append(removed, key)
+		}
+	}
+	// Fast path: when referenced files did not change (e.g. text edit or node move),
+	// skip all reference deletes/inserts and unreferenced_at scans.
+	if len(added) == 0 && len(removed) == 0 {
+		return nil
+	}
+	if len(removed) > 0 {
+		for start := 0; start < len(removed); start += 200 {
+			end := min(start+200, len(removed))
+			if err := tx.Where("organization_id = ? AND domain = ? AND object_id = ? AND storage_key IN ?", organizationID, domain, objectID, removed[start:end]).Delete(&model.UserFileReference{}).Error; err != nil {
 				return err
 			}
 		}
 	}
-	return refreshUserFileReferenceState(tx, organizationID, append(previousKeys, existingKeys...), timestamp)
+	if len(added) > 0 {
+		items := make([]model.UserFileReference, 0, len(added))
+		for index, storageKey := range added {
+			items = append(items, model.UserFileReference{ID: referencePrefix + "-" + strconv.Itoa(index), OrganizationID: organizationID, Domain: domain, ObjectID: objectID, StorageKey: storageKey, CreatedAt: timestamp})
+		}
+		if err := tx.CreateInBatches(&items, 200).Error; err != nil {
+			return err
+		}
+	}
+	return refreshUserFileReferenceState(tx, organizationID, append(removed, added...), timestamp)
 }
 
 func refreshUserFileReferenceState(tx *gorm.DB, organizationID string, storageKeys []string, timestamp string) error {
@@ -247,8 +271,8 @@ func refreshUserFileReferenceState(tx *gorm.DB, organizationID string, storageKe
 	for start := 0; start < len(uniqueKeys); start += 200 {
 		end := min(start+200, len(uniqueKeys))
 		batch := uniqueKeys[start:end]
-		references := tx.Model(&model.UserFileReference{}).Select("storage_key").Where("organization_id = ?", organizationID)
-		reservations := tx.Model(&model.UserFileUploadReservation{}).Select("storage_key").Where("organization_id = ? AND expires_at > ?", organizationID, timestamp)
+		references := tx.Model(&model.UserFileReference{}).Select("storage_key").Where("organization_id = ? AND storage_key IN ?", organizationID, batch)
+		reservations := tx.Model(&model.UserFileUploadReservation{}).Select("storage_key").Where("organization_id = ? AND storage_key IN ? AND expires_at > ?", organizationID, batch, timestamp)
 		if err := tx.Model(&model.UserFile{}).Where("organization_id = ? AND storage_key IN ? AND (storage_key IN (?) OR storage_key IN (?))", organizationID, batch, references, reservations).Update("unreferenced_at", "").Error; err != nil {
 			return err
 		}
@@ -628,16 +652,6 @@ func GetUserFileUploadReservation(organizationID string, userID string, id strin
 		return model.UserFileUploadReservation{}, false, nil
 	}
 	return item, err == nil, err
-}
-
-func ListUserFiles(organizationID string) ([]model.UserFile, error) {
-	db, err := DB()
-	if err != nil {
-		return nil, err
-	}
-	var items []model.UserFile
-	err = db.Where("organization_id = ?", organizationID).Find(&items).Error
-	return items, err
 }
 
 func CollectUserFileGarbage(organizationID string, timestamp string, cutoff string, createdBefore string, quota int64) error {

@@ -284,7 +284,7 @@ func builtinProviderChannels(private model.PrivateSetting) []model.ModelChannel 
 			channel.Models = append(channel.Models, cm)
 		}
 		mappings := src.ModelMappings
-		if len(mappings) == 0 {
+		if mappings == nil {
 			mappings = private.PoolModelAliases
 		}
 		aliases := poolAliasModels(channel.Models, mappings)

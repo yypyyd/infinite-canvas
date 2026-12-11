@@ -12,6 +12,8 @@ import (
 
 const maxUserNumber = 999999999
 
+var ErrUserNotFound = errors.New("user not found")
+
 func searchUserNumber(keyword string) int64 {
 	n, err := strconv.ParseUint(keyword, 10, 32)
 	if err != nil || n > maxUserNumber {
@@ -150,9 +152,72 @@ func SaveUser(user model.User) (model.User, error) {
 			return tx.Create(&user).Error
 		}
 		user.PublicID = current.PublicID
-		return tx.Save(&user).Error
+		user.OrganizationID = current.OrganizationID
+		user.BalanceCents = current.BalanceCents
+		user.Credits = current.Credits
+		user.ReservedCredits = current.ReservedCredits
+		user.AffCount = current.AffCount
+		user.InviterID = current.InviterID
+		user.GithubID = current.GithubID
+		user.WechatID = current.WechatID
+		user.Extra = current.Extra
+		user.LastLoginAt = current.LastLoginAt
+		return tx.Model(&model.User{}).Where("id = ?", user.ID).Updates(map[string]any{
+			"username":      user.Username,
+			"email":         user.Email,
+			"email_key":     user.EmailKey,
+			"display_name":  user.DisplayName,
+			"password":      user.Password,
+			"role":          user.Role,
+			"group":         user.Group,
+			"status":        user.Status,
+			"avatar_url":    user.AvatarURL,
+			"aff_code":      user.AffCode,
+			"linux_do_id":   user.LinuxDoID,
+			"token_version": user.TokenVersion,
+			"updated_at":    user.UpdatedAt,
+		}).Error
 	})
 	return user, err
+}
+
+func AdjustUserCredits(id string, credits int, timestamp string, log model.CreditLog) (model.User, error) {
+	db, err := DB()
+	if err != nil {
+		return model.User{}, err
+	}
+	var current model.User
+	err = transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, "id = ?", id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrUserNotFound
+			}
+			return err
+		}
+		if credits < 0 || credits < current.ReservedCredits {
+			return ErrInsufficientUserCredits
+		}
+		oldCredits := current.Credits
+		if err := tx.Model(&model.User{}).Where("id = ?", current.ID).Updates(map[string]any{
+			"credits":    credits,
+			"updated_at": timestamp,
+		}).Error; err != nil {
+			return err
+		}
+		current.Credits = credits
+		current.UpdatedAt = timestamp
+		if oldCredits != credits {
+			log.UserID = current.ID
+			log.OrganizationID = current.OrganizationID
+			log.CreditSource = model.CreditSourcePersonal
+			log.Amount = credits - oldCredits
+			log.Balance = credits
+			log.CreatedAt = timestamp
+			return tx.Create(&log).Error
+		}
+		return nil
+	})
+	return current, err
 }
 
 func RevokeUserSessions(id string) error {

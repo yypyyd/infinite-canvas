@@ -79,17 +79,6 @@ func (r *TokenRepository) ListSchedulingByPool(ctx context.Context, pool string)
 	return markSchedulingStubs(items), nil
 }
 
-// ListByIDs refreshes a queued request's candidates in one query. The caller
-// preserves its scheduling order; database row order is deliberately irrelevant.
-func (r *TokenRepository) ListByIDs(ctx context.Context, pool string, ids []string) ([]model.TokenAccount, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	var items []model.TokenAccount
-	err := r.db.WithContext(ctx).Where("pool = ? AND id IN ?", pool, ids).Find(&items).Error
-	return items, err
-}
-
 // ListSchedulingByIDs refreshes queued candidates without credential material.
 func (r *TokenRepository) ListSchedulingByIDs(ctx context.Context, pool string, ids []string) ([]model.TokenAccount, error) {
 	if len(ids) == 0 {
@@ -160,24 +149,6 @@ func (r *TokenRepository) Get(ctx context.Context, pool, id string) (*model.Toke
 
 // GetByPoolEmail finds an account in a pool by its account_email (the logical
 // identity for import dedup). Returns (nil, nil) when none / email is blank.
-func (r *TokenRepository) GetByIdentityHash(ctx context.Context, pool, identityHash string) (*model.TokenAccount, error) {
-	identityHash = strings.TrimSpace(identityHash)
-	if identityHash == "" {
-		return nil, nil
-	}
-	var item model.TokenAccount
-	err := r.db.WithContext(ctx).
-		Where("pool = ? AND identity_hash = ?", pool, identityHash).
-		First(&item).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &item, nil
-}
-
 func (r *TokenRepository) GetByPoolEmail(ctx context.Context, pool, email string) (*model.TokenAccount, error) {
 	email = strings.TrimSpace(email)
 	if email == "" {
@@ -200,58 +171,6 @@ func (r *TokenRepository) Create(ctx context.Context, item *model.TokenAccount) 
 	return r.db.WithContext(ctx).Create(item).Error
 }
 
-// UpsertOreateByIdentity inserts one Oreate credential or rotates the existing
-// row with the same upstream identity. The unique identity index makes concurrent
-// raw-cookie imports converge on one durable account.
-func (r *TokenRepository) UpsertOreateByIdentity(ctx context.Context, item *model.TokenAccount, metaPatch map[string]any) (*model.TokenAccount, bool, error) {
-	if item == nil || item.Pool != "oreate" || strings.TrimSpace(item.IdentityHash) == "" {
-		return nil, false, errors.New("oreate identity is required")
-	}
-	if err := r.Create(ctx, item); err == nil {
-		return item, true, nil
-	} else if !errors.Is(err, gorm.ErrDuplicatedKey) {
-		return nil, false, err
-	}
-	existing, err := r.GetByIdentityHash(ctx, "oreate", item.IdentityHash)
-	if err != nil || existing == nil {
-		return nil, false, err
-	}
-	patch := map[string]any{
-		"value":         item.Value,
-		"status":        item.Status,
-		"dead":          false,
-		"fails":         0,
-		"identity_hash": item.IdentityHash,
-	}
-	if strings.TrimSpace(item.AccountEmail) != "" {
-		patch["account_email"] = item.AccountEmail
-	}
-	if err := r.UpdateMergingMeta(ctx, "oreate", existing.ID, metaPatch, patch); err != nil {
-		return nil, false, err
-	}
-	updated, err := r.Get(ctx, "oreate", existing.ID)
-	return updated, false, err
-}
-
-// RotateOreateSession atomically persists a browser-observed Cookie only while
-// the account still contains the credential used to open that browser. A stale
-// page therefore cannot overwrite a newer manual import.
-func (r *TokenRepository) RotateOreateSession(ctx context.Context, id, expectedValue, replacementValue string, metaPatch map[string]any) (bool, error) {
-	raw, err := json.Marshal(metaPatch)
-	if err != nil {
-		return false, err
-	}
-	result := r.db.WithContext(ctx).
-		Model(&model.TokenAccount{}).
-		Where("pool = ? AND id = ? AND value = ?", "oreate", id, expectedValue).
-		Updates(map[string]any{
-			"value":      replacementValue,
-			"meta":       gorm.Expr("COALESCE(meta, '{}'::jsonb) || CAST(? AS jsonb)", string(raw)),
-			"updated_at": time.Now(),
-		})
-	return result.RowsAffected == 1, result.Error
-}
-
 func (r *TokenRepository) Update(ctx context.Context, pool, id string, patch map[string]any) (*model.TokenAccount, error) {
 	patch["updated_at"] = time.Now()
 	if err := r.db.WithContext(ctx).
@@ -261,26 +180,6 @@ func (r *TokenRepository) Update(ctx context.Context, pool, id string, patch map
 		return nil, err
 	}
 	return r.Get(ctx, pool, id)
-}
-
-// UpdateMergingMetaIfGeneration fences asynchronous work started for an older
-// credential import while atomically merging unrelated metadata.
-func (r *TokenRepository) UpdateMergingMetaIfGeneration(ctx context.Context, pool, id, generationKey, expectedGeneration string, metaPatch map[string]any, patch map[string]any) (bool, error) {
-	raw, err := json.Marshal(metaPatch)
-	if err != nil {
-		return false, err
-	}
-	updates := make(map[string]any, len(patch)+2)
-	for key, value := range patch {
-		updates[key] = value
-	}
-	updates["meta"] = gorm.Expr("COALESCE(meta, '{}'::jsonb) || CAST(? AS jsonb)", string(raw))
-	updates["updated_at"] = time.Now()
-	result := r.db.WithContext(ctx).
-		Model(&model.TokenAccount{}).
-		Where("pool = ? AND id = ? AND meta ->> ? = ?", pool, id, generationKey, expectedGeneration).
-		Updates(updates)
-	return result.RowsAffected == 1, result.Error
 }
 
 // UpdateMergingMeta atomically merges selected JSON keys while updating any
@@ -301,135 +200,6 @@ func (r *TokenRepository) UpdateMergingMeta(ctx context.Context, pool, id string
 		Model(&model.TokenAccount{}).
 		Where("pool = ? AND id = ?", pool, id).
 		Updates(updates).Error
-}
-
-// ReserveQuota atomically pre-deducts `amount` from an account's cached image
-// token balance under a row lock, so concurrent picks of the same near-empty
-// account can never over-commit it. Returns:
-//   - allowed=true, deducted=true: balance was known and ≥ amount → decremented.
-//   - allowed=true, deducted=false: balance unknown → allowed without a hold
-//     (benefit of the doubt; a post-render reconcile writes the real value).
-//   - allowed=false: balance known and < amount → caller should fail over.
-//
-// RefundQuota releases a hold made with deducted=true when the render fails.
-func (r *TokenRepository) ReserveQuota(ctx context.Context, pool, id string, amount int) (allowed, deducted bool, err error) {
-	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var item model.TokenAccount
-		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&item, "pool = ? AND id = ?", pool, id).Error; e != nil {
-			return e
-		}
-		rem, known := metaInt(item.Meta, "cached_quota_remaining")
-		if !known {
-			allowed, deducted = true, false
-			return nil
-		}
-		if rem < amount {
-			allowed, deducted = false, false
-			return nil
-		}
-		meta := cloneMeta(item.Meta)
-		meta["cached_quota_remaining"] = rem - amount
-		if e := tx.Model(&model.TokenAccount{}).
-			Where("pool = ? AND id = ?", pool, id).
-			Updates(map[string]any{"meta": meta, "updated_at": time.Now()}).Error; e != nil {
-			return e
-		}
-		allowed, deducted = true, true
-		return nil
-	})
-	return allowed, deducted, err
-}
-
-// RefundQuota atomically adds `amount` back to cached_quota_remaining (releasing a
-// hold from a reservation whose render then failed). No-op if the balance is
-// unknown. Row-locked like ReserveQuota.
-func (r *TokenRepository) RefundQuota(ctx context.Context, pool, id string, amount int) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var item model.TokenAccount
-		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&item, "pool = ? AND id = ?", pool, id).Error; e != nil {
-			return e
-		}
-		rem, known := metaInt(item.Meta, "cached_quota_remaining")
-		if !known {
-			return nil
-		}
-		meta := cloneMeta(item.Meta)
-		meta["cached_quota_remaining"] = rem + amount
-		return tx.Model(&model.TokenAccount{}).
-			Where("pool = ? AND id = ?", pool, id).
-			Updates(map[string]any{"meta": meta, "updated_at": time.Now()}).Error
-	})
-}
-
-// ReserveQuotaTracked atomically holds a decimal provider credit amount and
-// records the aggregate in-flight hold in cached_quota_reserved. BytePlus uses
-// tenths of a point, so all arithmetic is converted to fixed-point integers
-// before touching JSON. Unknown balances remain eligible, but their holds are
-// still tracked so the first upstream reconciliation can account for concurrent
-// jobs that have not completed yet.
-func (r *TokenRepository) ReserveQuotaTracked(ctx context.Context, pool, id string, amount float64) (allowed, held bool, err error) {
-	amountTenths, ok := quotaTenths(amount)
-	if !ok || amountTenths <= 0 {
-		return false, false, errors.New("quota reservation amount must be positive")
-	}
-	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var item model.TokenAccount
-		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&item, "pool = ? AND id = ?", pool, id).Error; e != nil {
-			return e
-		}
-		remaining, known := metaTenths(item.Meta, "cached_quota_remaining")
-		if known && remaining < amountTenths {
-			allowed, held = false, false
-			return nil
-		}
-		reserved, _ := metaTenths(item.Meta, "cached_quota_reserved")
-		meta := cloneMeta(item.Meta)
-		meta["cached_quota_reserved"] = canonicalTenths(reserved + amountTenths)
-		if known {
-			meta["cached_quota_remaining"] = canonicalTenths(remaining - amountTenths)
-		}
-		if e := tx.Model(&model.TokenAccount{}).
-			Where("pool = ? AND id = ?", pool, id).
-			Updates(map[string]any{"meta": meta, "updated_at": time.Now()}).Error; e != nil {
-			return e
-		}
-		allowed, held = true, true
-		return nil
-	})
-	return allowed, held, err
-}
-
-// RefundQuotaTracked releases a tracked hold after a failure known to have
-// happened before billing. Only the amount actually present in the reservation
-// ledger is restored, making duplicate cleanup calls harmless.
-func (r *TokenRepository) RefundQuotaTracked(ctx context.Context, pool, id string, amount float64) error {
-	amountTenths, ok := quotaTenths(amount)
-	if !ok || amountTenths <= 0 {
-		return errors.New("quota refund amount must be positive")
-	}
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var item model.TokenAccount
-		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&item, "pool = ? AND id = ?", pool, id).Error; e != nil {
-			return e
-		}
-		reserved, _ := metaTenths(item.Meta, "cached_quota_reserved")
-		released := amountTenths
-		if released > reserved {
-			released = reserved
-		}
-		meta := cloneMeta(item.Meta)
-		meta["cached_quota_reserved"] = canonicalTenths(reserved - released)
-		if remaining, known := metaTenths(item.Meta, "cached_quota_remaining"); known {
-			meta["cached_quota_remaining"] = canonicalTenths(remaining + released)
-		}
-		return tx.Model(&model.TokenAccount{}).
-			Where("pool = ? AND id = ?", pool, id).
-			Updates(map[string]any{"meta": meta, "updated_at": time.Now()}).Error
-	})
 }
 
 // SettleQuotaTracked commits a completed/possibly accepted generation's hold.
@@ -531,38 +301,6 @@ func cloneMeta(m datatypes.JSONMap) datatypes.JSONMap {
 	return out
 }
 
-func metaInt(m datatypes.JSONMap, key string) (int, bool) {
-	if m == nil {
-		return 0, false
-	}
-	v, ok := m[key]
-	if !ok || v == nil {
-		return 0, false
-	}
-	switch x := v.(type) {
-	case int:
-		return x, true
-	case int64:
-		return int(x), true
-	case float64:
-		return int(x), true
-	case json.Number:
-		n, e := x.Int64()
-		if e != nil {
-			return 0, false
-		}
-		return int(n), true
-	case string:
-		n, e := strconv.Atoi(strings.TrimSpace(x))
-		if e != nil {
-			return 0, false
-		}
-		return n, true
-	default:
-		return 0, false
-	}
-}
-
 // TouchLastUsed stamps last_used_at at the moment a token is SELECTED, so the
 // accounts view and least-recently-used image routing see the same selection.
 func (r *TokenRepository) TouchLastUsed(ctx context.Context, id string) error {
@@ -646,18 +384,30 @@ func (r *TokenRepository) RecoverQuota(ctx context.Context) ([]model.TokenAccoun
 			"video_limited":    false,
 		}
 		if t.Pool == "adobe" {
-			patch["image_limited"] = t.Meta["adobe_image_trial_exhausted"] == true
-			patch["video_limited"] = t.Meta["adobe_video_trial_exhausted"] == true
+			imgExhausted := t.Meta["adobe_image_trial_exhausted"] == true
+			vidExhausted := t.Meta["adobe_video_trial_exhausted"] == true
+			patch["image_limited"] = imgExhausted
+			patch["video_limited"] = vidExhausted
+			// Permanently exhausted free accounts cannot be revived by general credit reset.
+			if imgExhausted && vidExhausted && t.Status == "quota" && t.ImageLimited && t.VideoLimited && t.QuotaRecoverAt == nil {
+				continue
+			}
 		}
 		// Only flip status back to active if it was sunk to "quota" (both kinds
 		// limited); a single-kind limit left status untouched.
+		revived := false
 		if t.Status == "quota" && !(patch["image_limited"] == true && patch["video_limited"] == true) {
 			patch["status"] = "active"
+			revived = true
+		} else if t.ImageLimited && patch["image_limited"] == false || t.VideoLimited && patch["video_limited"] == false {
+			revived = true
 		}
 		if _, err := r.Update(ctx, t.Pool, t.ID, patch); err != nil {
 			return recovered, err
 		}
-		recovered = append(recovered, *t)
+		if revived {
+			recovered = append(recovered, *t)
+		}
 	}
 	return recovered, nil
 }
@@ -696,36 +446,6 @@ func (r *TokenRepository) RollResetMarkers(ctx context.Context, pools []string) 
 		n++
 	}
 	return n, nil
-}
-
-// ExpireByReset marks accounts of a pool dead once their reset marker has passed.
-// For runway the marker IS the JWT expiry and there's no refresh, so an expired
-// token can only 401 — we proactively flip it to disabled+dead (the same end
-// state a 401 would produce) instead of leaving a doomed account "active".
-func (r *TokenRepository) ExpireByReset(ctx context.Context, pool string) (int, error) {
-	var items []model.TokenAccount
-	if err := r.db.WithContext(ctx).
-		Where("pool = ? AND dead = ?", pool, false).
-		Find(&items).Error; err != nil {
-		return 0, err
-	}
-	now := time.Now()
-	expired := 0
-	for i := range items {
-		t := &items[i]
-		reset := parseResetMarker(t.CachedQuotaResetAfter)
-		if reset == nil || now.Before(*reset) {
-			continue
-		}
-		if _, err := r.Update(ctx, t.Pool, t.ID, map[string]any{
-			"status": "disabled",
-			"dead":   true,
-		}); err != nil {
-			return expired, err
-		}
-		expired++
-	}
-	return expired, nil
 }
 
 // parseResetMarker best-effort parses a quota reset marker into a time. Accepts

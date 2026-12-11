@@ -72,10 +72,10 @@ type UserFile struct {
 
 type UserFileReference struct {
 	ID             string `json:"id" gorm:"primaryKey"`
-	OrganizationID string `json:"organizationId" gorm:"uniqueIndex:idx_workspace_file_reference;index"`
+	OrganizationID string `json:"organizationId" gorm:"uniqueIndex:idx_workspace_file_reference;index;index:idx_workspace_file_ref_org_key,priority:1"`
 	Domain         string `json:"domain" gorm:"uniqueIndex:idx_workspace_file_reference"`
 	ObjectID       string `json:"objectId" gorm:"uniqueIndex:idx_workspace_file_reference"`
-	StorageKey     string `json:"storageKey" gorm:"size:191;uniqueIndex:idx_workspace_file_reference;index"`
+	StorageKey     string `json:"storageKey" gorm:"size:191;uniqueIndex:idx_workspace_file_reference;index;index:idx_workspace_file_ref_org_key,priority:2"`
 	CreatedAt      string `json:"createdAt"`
 }
 

@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yypyyd/infinite-canvas/model"
@@ -30,32 +31,46 @@ func archiveImageGenerationResponseWithOptions(ctx context.Context, user model.A
 	if !ok {
 		return body, nil
 	}
+	type archivedSlot struct {
+		storageKey  string
+		transformed bool
+	}
+	slots := make([]archivedSlot, len(items))
+	if len(items) <= 1 {
+		for index, raw := range items {
+			item, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			slots[index] = archiveSingleImageItem(ctx, user, task, index, item, responseFormat, authorization)
+		}
+	} else {
+		sem := make(chan struct{}, min(len(items), 4))
+		var wg sync.WaitGroup
+		for index, raw := range items {
+			item, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			wg.Add(1)
+			go func(idx int, entry map[string]any) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				slots[idx] = archiveSingleImageItem(ctx, user, task, idx, entry, responseFormat, authorization)
+			}(index, item)
+		}
+		wg.Wait()
+	}
 	storageKeys := make([]string, 0, len(items))
 	transformed := false
-	for index, raw := range items {
-		item, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		data, mimeType, err := generatedImageBytesWithAuthorization(ctx, item, authorization)
-		if err != nil {
-			log.Printf("AI image archive read failed: task=%s index=%d err=%v", task.ID, index+1, err)
-			continue
-		}
-		if strings.EqualFold(strings.TrimSpace(responseFormat), "b64_json") {
-			item["b64_json"] = base64.StdEncoding.EncodeToString(data)
-			delete(item, "url")
+	for _, slot := range slots {
+		if slot.transformed {
 			transformed = true
 		}
-		file, err := service.ArchiveGeneratedFile(ctx, user, task.ID, "image", index+1, mimeType, int64(len(data)), bytes.NewReader(data))
-		if err != nil {
-			log.Printf("AI image archive save failed: task=%s index=%d err=%v", task.ID, index+1, err)
-			continue
+		if slot.storageKey != "" {
+			storageKeys = append(storageKeys, slot.storageKey)
 		}
-		item["storage_key"], item["mime_type"], item["bytes"] = file.StorageKey, file.MimeType, file.Size
-		archivedURL, _ := service.UserWorkspaceFileURL(user, file.StorageKey, "")
-		setArchivedImageDelivery(item, data, responseFormat, archivedURL)
-		storageKeys = append(storageKeys, file.StorageKey)
 	}
 	if !transformed && len(storageKeys) == 0 {
 		return body, nil
@@ -65,6 +80,36 @@ func archiveImageGenerationResponseWithOptions(ctx context.Context, user model.A
 		return body, nil
 	}
 	return archived, storageKeys
+}
+
+func archiveSingleImageItem(ctx context.Context, user model.AuthUser, task model.GenerationTask, index int, item map[string]any, responseFormat, authorization string) struct {
+	storageKey  string
+	transformed bool
+} {
+	var out struct {
+		storageKey  string
+		transformed bool
+	}
+	data, mimeType, err := generatedImageBytesWithAuthorization(ctx, item, authorization)
+	if err != nil {
+		log.Printf("AI image archive read failed: task=%s index=%d err=%v", task.ID, index+1, err)
+		return out
+	}
+	if strings.EqualFold(strings.TrimSpace(responseFormat), "b64_json") {
+		item["b64_json"] = base64.StdEncoding.EncodeToString(data)
+		delete(item, "url")
+		out.transformed = true
+	}
+	file, err := service.ArchiveGeneratedFile(ctx, user, task.ID, "image", index+1, mimeType, int64(len(data)), bytes.NewReader(data))
+	if err != nil {
+		log.Printf("AI image archive save failed: task=%s index=%d err=%v", task.ID, index+1, err)
+		return out
+	}
+	item["storage_key"], item["mime_type"], item["bytes"] = file.StorageKey, file.MimeType, file.Size
+	archivedURL, _ := service.UserWorkspaceFileURL(user, file.StorageKey, "")
+	setArchivedImageDelivery(item, data, responseFormat, archivedURL)
+	out.storageKey = file.StorageKey
+	return out
 }
 
 func setArchivedImageDelivery(item map[string]any, data []byte, responseFormat, archivedURL string) {
@@ -192,6 +237,20 @@ func attachVideoStorage(body []byte, storageKey, mimeType string, size int64) []
 }
 
 func proxyArchivedGenerationContent(w http.ResponseWriter, r *http.Request, user model.AuthUser, storageKey string) bool {
+	// Fast path: serve locally archived media straight from disk via http.ServeContent
+	// (native Range 206 + zero-copy), avoiding a self-loopback HTTP round-trip.
+	if localFile, item, exists := service.OpenLocalUserWorkspaceFile(user, storageKey); exists {
+		defer localFile.Close()
+		if info, err := localFile.Stat(); err == nil && !info.IsDir() {
+			w.Header().Set("X-Storage-Key", storageKey)
+			if item.MimeType != "" {
+				w.Header().Set("Content-Type", item.MimeType)
+			}
+			setPrivateMediaCache(w, mediaCacheSeconds)
+			http.ServeContent(w, r, item.StorageKey, info.ModTime(), localFile)
+			return true
+		}
+	}
 	fileURL, ok := service.UserWorkspaceFileURL(user, storageKey, "")
 	if !ok {
 		return false
@@ -213,13 +272,18 @@ func proxyArchivedGenerationContent(w http.ResponseWriter, r *http.Request, user
 	}
 	w.Header().Set("X-Storage-Key", storageKey)
 	for key, values := range response.Header {
-		if strings.EqualFold(key, "Content-Length") {
+		if strings.EqualFold(key, "Content-Length") ||
+			strings.EqualFold(key, "Cache-Control") ||
+			strings.EqualFold(key, "Vary") ||
+			strings.EqualFold(key, "Pragma") ||
+			strings.EqualFold(key, "Expires") {
 			continue
 		}
 		for _, value := range values {
 			w.Header().Add(key, value)
 		}
 	}
+	setPrivateMediaCache(w, mediaCacheSeconds)
 	w.WriteHeader(response.StatusCode)
 	_, _ = io.Copy(w, response.Body)
 	return true

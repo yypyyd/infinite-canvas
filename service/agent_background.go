@@ -163,10 +163,10 @@ func runAgentBackgroundTool(organizationID, userID, runID, callID string) {
 		return
 	}
 	result.CallID, result.ExecutionToken = callID, agentBackgroundToken
-	_, err = SubmitAgentToolResult(user, runID, result)
+	_, err = submitAgentToolResult(user, runID, result, true)
 	if err != nil && result.Status == "success" && claim() == nil {
 		// 结果没能写回时按失败收尾，避免这一步一直占着运行。
-		_, err = SubmitAgentToolResult(user, runID, SubmitAgentToolResultRequest{CallID: callID, ExecutionToken: agentBackgroundToken, Status: "failed", Error: "工具结果保存失败"})
+		_, err = submitAgentToolResult(user, runID, SubmitAgentToolResultRequest{CallID: callID, ExecutionToken: agentBackgroundToken, Status: "failed", Error: "工具结果保存失败"}, true)
 	}
 	if err != nil {
 		logWorkerError("agent_tool", "result_submit_failed", err, "run_id", runID, "call_id", callID, "tool", step.ToolName)
@@ -270,6 +270,8 @@ func runAgentGeneration(ctx context.Context, user model.AuthUser, run model.Agen
 		}
 		response = requestAgentAI(ctx, user, spec.Path, contentType, requestID, body)
 	}
+	taskNotify, unsubscribeTask := subscribeGenerationTask(requestID)
+	defer unsubscribeTask()
 	ticker := time.NewTicker(agentGenerationPollInterval)
 	defer ticker.Stop()
 	message := ""
@@ -295,6 +297,7 @@ func runAgentGeneration(ctx context.Context, user model.AuthUser, run model.Agen
 			return nil, ctx.Err()
 		case body := <-response:
 			message, responded, response = agentAIResponseError(body), true, nil
+		case <-taskNotify:
 		case <-ticker.C:
 		}
 	}

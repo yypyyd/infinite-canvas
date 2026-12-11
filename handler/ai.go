@@ -21,7 +21,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/yypyyd/infinite-canvas/internal/errtext"
@@ -29,23 +28,12 @@ import (
 	"github.com/yypyyd/infinite-canvas/service"
 )
 
-type cachedVideoGeneration struct {
-	Body      []byte
-	MimeType  string
-	CreatedAt time.Time
-}
-
 type aiRetryPolicy struct {
 	MaxRetries int
 	Delay      time.Duration
 }
 
 var imageTaskHTTPClient = &http.Client{Timeout: 20 * time.Second}
-
-var videoGenerationCache = struct {
-	sync.Mutex
-	items map[string]cachedVideoGeneration
-}{items: map[string]cachedVideoGeneration{}}
 
 var workspaceMediaHTTPClient = &http.Client{Timeout: 15 * time.Minute}
 
@@ -94,42 +82,63 @@ func AIVideoContent(w http.ResponseWriter, r *http.Request, id string) {
 	proxyAIGetRequest(w, r, "/videos/"+id+"/content")
 }
 
+func validUpstreamVideoID(id string) bool {
+	if id == "" || len(id) > 191 || strings.Contains(id, "..") {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if c <= 0x20 || c >= 0x7f || c == '/' || c == '\\' || c == '?' || c == '#' || c == '%' {
+			return false
+		}
+	}
+	return true
+}
+
 func proxyAIGetRequest(w http.ResponseWriter, r *http.Request, path string) {
 	modelName := r.URL.Query().Get("model")
 	if strings.TrimSpace(modelName) == "" {
 		FailError(w, errMissingModel)
 		return
 	}
+	user, ok := service.UserFromContext(r.Context())
+	if !ok {
+		Fail(w, "未登录或权限不足")
+		return
+	}
+	id := strings.TrimSuffix(strings.TrimPrefix(path, "/videos/"), "/content")
+	if !validUpstreamVideoID(id) {
+		Fail(w, "视频任务编号无效")
+		return
+	}
 	pricingRequest := service.PricingRequest{Model: modelName}
 	var generationTask *model.GenerationTask
-	selection, err := service.SelectModelChannel(pricingRequest)
+	var selection service.ModelChannelSelection
+	var err error
 	if requestID := strings.TrimSpace(r.URL.Query().Get("request_id")); requestID != "" {
-		user, ok := service.UserFromContext(r.Context())
-		if !ok {
-			Fail(w, "未登录或权限不足")
-			return
-		}
 		task, taskErr := service.UserGenerationTaskByRequest(user.OrganizationID, user.ID, requestID)
 		if taskErr != nil {
 			FailError(w, taskErr)
 			return
 		}
-		id := strings.TrimSuffix(strings.TrimPrefix(path, "/videos/"), "/content")
 		if task.Model != modelName || task.UpstreamTaskID == "" || task.UpstreamTaskID != id {
 			Fail(w, "生成任务与视频不匹配")
 			return
 		}
 		selection, err = service.SelectModelChannelForTask(pricingRequest, task.ChannelID, task.ChannelName)
 		generationTask = &task
-	} else if user, ok := service.UserFromContext(r.Context()); ok {
-		id := strings.TrimSuffix(strings.TrimPrefix(path, "/videos/"), "/content")
-		if task, exists, taskErr := service.UserGenerationTaskByUpstreamID(user.OrganizationID, user.ID, id); taskErr != nil {
+	} else {
+		task, exists, taskErr := service.UserGenerationTaskByUpstreamID(user.OrganizationID, user.ID, id)
+		if taskErr != nil {
 			FailError(w, taskErr)
 			return
-		} else if exists {
-			selection, err = service.SelectModelChannelForTask(pricingRequest, task.ChannelID, task.ChannelName)
-			generationTask = &task
 		}
+		if !exists {
+			Fail(w, "生成任务不存在或无权访问")
+			return
+		}
+		selection, err = service.SelectModelChannelForTask(pricingRequest, task.ChannelID, task.ChannelName)
+		generationTask = &task
 	}
 	if generationTask != nil && len(generationTask.StorageKeys) > 0 {
 		if strings.HasSuffix(path, "/content") {
@@ -191,11 +200,10 @@ func proxyAIGetRequest(w http.ResponseWriter, r *http.Request, path string) {
 						setArchivedGenerationHeaders(w, file)
 						if updateErr := service.UpdateGenerationTaskRecovery(generationTask, generationTask.UpstreamTaskID, []byte(generationTask.ResultJSON), []string{file.StorageKey}); updateErr != nil {
 							log.Printf("AI video content archive persist failed: task=%s err=%v", generationTask.ID, updateErr)
+						} else if finishErr := service.FinishGenerationTask(*generationTask, model.GenerationTaskStatusSuccess, ""); finishErr != nil {
+							log.Printf("AI video task finish failed: task=%s err=%v", generationTask.ID, finishErr)
 						}
 					}
-				}
-				if finishErr := service.FinishGenerationTask(*generationTask, model.GenerationTaskStatusSuccess, ""); finishErr != nil {
-					log.Printf("AI video task finish failed: task=%s err=%v", generationTask.ID, finishErr)
 				}
 			} else if status := videoGenerationsStatusPayload(body); status == "failed" || status == "cancelled" || status == "canceled" {
 				message := videoGenerationsError(body)
@@ -236,6 +244,10 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 		} else {
 			Fail(w, "请求正文读取失败")
 		}
+		return
+	}
+	if err := validateAIRequestBounds(path, requestMeta); err != nil {
+		Fail(w, err.Error())
 		return
 	}
 	if path == "/videos" && hasStorageReferences(requestMeta) && !canBuildStorageReferenceRequest(requestMeta) {
@@ -398,9 +410,14 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 				if updateErr := service.UpdateGenerationTaskRecovery(&task, "", recoveredBody, storageKeys); updateErr != nil {
 					log.Printf("AI proxy persist recovered image result failed: task=%s err=%v", task.ID, updateErr)
 				}
+				if finishErr := service.FinishGenerationTask(task, model.GenerationTaskStatusSuccess, ""); errors.Is(finishErr, service.ErrGenerationTaskNotRunning) {
+					failGeneration(w, http.StatusConflict, "任务已超时退款，结果不再交付")
+					return
+				} else if finishErr != nil {
+					log.Printf("AI proxy finish generation task failed: task=%s status=success err=%v", task.ID, finishErr)
+				}
 				w.Header().Set("Content-Type", "application/json; charset=utf-8")
 				_, _ = w.Write(recoveredBody)
-				finishTask(model.GenerationTaskStatusSuccess, "")
 				return
 			}
 			if asyncAccepted {
@@ -466,6 +483,16 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 			if updateErr := service.UpdateGenerationTaskRecovery(&task, upstreamTaskID, responseBody, storageKeys); updateErr != nil {
 				log.Printf("AI proxy persist recovery result failed: task=%s err=%v", task.ID, updateErr)
 			}
+		}
+		if requestErr == nil && response != nil && response.StatusCode < http.StatusBadRequest && (path != "/videos" || upstreamTaskID == "") {
+			if finishErr := service.FinishGenerationTask(task, model.GenerationTaskStatusSuccess, ""); errors.Is(finishErr, service.ErrGenerationTaskNotRunning) {
+				failGeneration(w, http.StatusConflict, "任务已超时退款，结果不再交付")
+				return
+			} else if finishErr != nil {
+				log.Printf("AI proxy finish generation task failed: task=%s status=success err=%v", task.ID, finishErr)
+			}
+			writeAIResponse(w, request, response, responseBody, requestErr, onFailure, nil)
+			return
 		}
 		writeAIResponse(w, request, response, responseBody, requestErr, onFailure, nil)
 		if !failed {
@@ -878,130 +905,6 @@ const (
 	imageTaskRecoveryDeferred
 )
 
-func isChatGPT2APIImageTaskChannel(baseURL string, path string) bool {
-	if path != "/images/generations" {
-		return false
-	}
-	parsed, err := url.Parse(strings.TrimSpace(baseURL))
-	return err == nil && strings.EqualFold(parsed.Hostname(), "chat2.pluskk.xyz")
-}
-
-func copyChatGPT2APIImageTaskResponse(w http.ResponseWriter, baseURL string, apiKey string, body []byte, onFailure func(string)) {
-	var payload map[string]any
-	if err := json.Unmarshal(body, &payload); err != nil {
-		message := "请求参数无效"
-		onFailure(message)
-		Fail(w, message)
-		return
-	}
-	taskPayload := map[string]any{
-		"client_task_id": fmt.Sprintf("huantu-%d", time.Now().UnixNano()),
-		"prompt":         payload["prompt"],
-		"model":          payload["model"],
-	}
-	for _, key := range []string{"size", "quality"} {
-		if value, ok := payload[key]; ok {
-			taskPayload[key] = value
-		}
-	}
-	taskBody, _ := json.Marshal(taskPayload)
-	upstreamBaseURL := strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(baseURL), "/"), "/v1")
-	task, responseBody, statusCode, err := requestChatGPT2APIImageTask(http.MethodPost, upstreamBaseURL+"/api/image-tasks/generations", apiKey, taskBody)
-	if err != nil || statusCode >= http.StatusBadRequest || task.ID == "" {
-		log.Printf("AI async image task submit failed: status=%d err=%v", statusCode, err)
-		if statusCode >= http.StatusBadRequest {
-			message := errtext.HTTP(statusCode, responseBody, apiKey)
-			onFailure(message)
-			failGeneration(w, statusCode, message)
-		} else {
-			message := "图片任务提交失败"
-			onFailure(message)
-			failGeneration(w, http.StatusBadGateway, message)
-		}
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache, no-transform")
-	w.Header().Set("X-Accel-Buffering", "no")
-	deadline := time.Now().Add(6 * time.Minute)
-	for {
-		switch strings.ToLower(task.Status) {
-		case "success":
-			data := normalizeChatGPT2APIImageTaskData(upstreamBaseURL, apiKey, task.Data)
-			if len(data) == 0 {
-				message := "没有返回图片"
-				onFailure(message)
-				failGeneration(w, http.StatusBadGateway, message)
-				return
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"created": time.Now().Unix(), "data": data})
-			return
-		case "error", "failed":
-			message := imageTaskErrorMessage(task.Error, apiKey)
-			onFailure(message)
-			failGeneration(w, http.StatusBadGateway, message)
-			return
-		}
-		if time.Now().After(deadline) {
-			message := "等待图片生成超时"
-			onFailure(message)
-			failGeneration(w, http.StatusGatewayTimeout, message)
-			return
-		}
-		writeAIKeepAlive(w)
-		time.Sleep(10 * time.Second)
-		pollURL := upstreamBaseURL + "/api/image-tasks?ids=" + url.QueryEscape(task.ID)
-		nextTask, pollBody, pollStatus, pollErr := requestChatGPT2APIImageTask(http.MethodGet, pollURL, apiKey, nil)
-		if pollErr != nil || pollStatus >= http.StatusInternalServerError {
-			log.Printf("AI async image task poll failed: id=%s status=%d err=%v", task.ID, pollStatus, pollErr)
-			continue
-		}
-		if pollStatus >= http.StatusBadRequest {
-			message := errtext.HTTP(pollStatus, pollBody, apiKey)
-			onFailure(message)
-			failGeneration(w, pollStatus, message)
-			return
-		}
-		task = nextTask
-	}
-}
-
-func requestChatGPT2APIImageTask(method string, requestURL string, apiKey string, body []byte) (chatGPT2APIImageTask, []byte, int, error) {
-	request, err := http.NewRequest(method, requestURL, bytes.NewReader(body))
-	if err != nil {
-		return chatGPT2APIImageTask{}, nil, 0, err
-	}
-	request.Header.Set("Authorization", "Bearer "+apiKey)
-	if len(body) > 0 {
-		request.Header.Set("Content-Type", "application/json")
-	}
-	response, responseBody, err := doAIRequestWithRetry(request, &aiRetryPolicy{MaxRetries: 2, Delay: 2 * time.Second})
-	if err != nil {
-		return chatGPT2APIImageTask{}, nil, 0, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode >= http.StatusBadRequest {
-		return chatGPT2APIImageTask{}, responseBody, response.StatusCode, nil
-	}
-	var task chatGPT2APIImageTask
-	if method == http.MethodGet {
-		var list struct {
-			Items []chatGPT2APIImageTask `json:"items"`
-		}
-		if err := json.Unmarshal(responseBody, &list); err != nil {
-			return task, responseBody, response.StatusCode, err
-		}
-		if len(list.Items) == 0 {
-			return task, responseBody, response.StatusCode, fmt.Errorf("image task not found")
-		}
-		task = list.Items[0]
-	} else if err := json.Unmarshal(responseBody, &task); err != nil {
-		return task, responseBody, response.StatusCode, err
-	}
-	return task, responseBody, response.StatusCode, nil
-}
-
 func normalizeChatGPT2APIImageTaskData(baseURL string, apiKey string, data []map[string]any) []map[string]any {
 	result := make([]map[string]any, 0, len(data))
 	for _, item := range data {
@@ -1153,7 +1056,21 @@ func recoverImageTask(w http.ResponseWriter, request *http.Request, knownSupport
 		w.Header().Set("Cache-Control", "no-cache, no-transform")
 		w.Header().Set("X-Accel-Buffering", "no")
 		writeAIKeepAlive(w)
-		time.Sleep(5 * time.Second)
+		var doneCh <-chan struct{}
+		if service.IsBuiltinPoolBaseURL(request.URL.String()) {
+			if mod := gateway.Current(); mod != nil {
+				doneCh = mod.WaitImageTask(requestID)
+			}
+		}
+		timer := time.NewTimer(5 * time.Second)
+		select {
+		case <-doneCh:
+			timer.Stop()
+		case <-timer.C:
+		case <-request.Context().Done():
+			timer.Stop()
+			return nil, imageTaskFailure{}, imageTaskRecoveryUnavailable
+		}
 	}
 }
 
@@ -1241,13 +1158,22 @@ func writeAIResponse(w http.ResponseWriter, request *http.Request, response *htt
 	}
 
 	for key, values := range response.Header {
-		if strings.EqualFold(key, "Content-Length") || adapter != nil && strings.EqualFold(key, "Content-Type") {
+		if strings.EqualFold(key, "Content-Length") ||
+			strings.EqualFold(key, "Cache-Control") ||
+			strings.EqualFold(key, "Vary") ||
+			strings.EqualFold(key, "Pragma") ||
+			strings.EqualFold(key, "Expires") ||
+			adapter != nil && strings.EqualFold(key, "Content-Type") {
 			continue
 		}
 		for _, value := range values {
 			w.Header().Add(key, value)
 		}
 	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Add("Vary", "Cookie")
+	w.Header().Add("Vary", "Authorization")
+	w.Header().Add("Vary", "X-Organization-ID")
 	if adapter != nil {
 		if transformed, contentType, ok := adapter(body); ok {
 			if contentType != "" {
@@ -1319,13 +1245,6 @@ func doAIRequestWithRetry(request *http.Request, retryPolicy *aiRetryPolicy) (*h
 	return nil, nil, fmt.Errorf("AI request retry exhausted")
 }
 
-func aiRetryPolicyForRequest(baseURL string, modelName string, path string) *aiRetryPolicy {
-	if (isVideoGenerationsAPI(baseURL, modelName) || isVividAI(baseURL)) && path == "/videos" {
-		return &aiRetryPolicy{MaxRetries: 2, Delay: 4 * time.Second}
-	}
-	return nil
-}
-
 func isRetryableAIUpstreamError(statusCode int, body []byte) bool {
 	if isAIContentPolicyRejection(body) {
 		return false
@@ -1343,100 +1262,6 @@ func isRetryableAIUpstreamError(statusCode int, body []byte) bool {
 func isAIContentPolicyRejection(body []byte) bool {
 	text := strings.ToLower(string(body))
 	return strings.Contains(text, "content policy") || strings.Contains(text, "content_policy") || strings.Contains(text, "content-policy") || strings.Contains(text, "policy rejection")
-}
-
-func copyVideoGenerationsContent(w http.ResponseWriter, request *http.Request) {
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		log.Printf("AI proxy request failed: url=%s err=%v", request.URL.String(), err)
-		Fail(w, "连接中断，请稍后重试")
-		return
-	}
-	defer response.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(response.Body, 8192))
-	if response.StatusCode >= http.StatusBadRequest {
-		log.Printf("AI upstream error: url=%s status=%d", request.URL.String(), response.StatusCode)
-		failGeneration(w, response.StatusCode, errtext.HTTP(response.StatusCode, body, strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer ")))
-		return
-	}
-	videoURL := videoGenerationsContentURL(body)
-	if videoURL == "" {
-		Fail(w, "Video is not ready")
-		return
-	}
-	parsed, err := url.Parse(videoURL)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		Fail(w, "AI video URL is invalid")
-		return
-	}
-	videoRequest, err := http.NewRequest(http.MethodGet, videoURL, nil)
-	if err != nil {
-		Fail(w, "AI video URL is invalid")
-		return
-	}
-	videoResponse, err := http.DefaultClient.Do(videoRequest)
-	if err != nil {
-		log.Printf("AI proxy video download failed: url=%s err=%v", videoURL, err)
-		Fail(w, "Video download failed")
-		return
-	}
-	defer videoResponse.Body.Close()
-	if videoResponse.StatusCode >= http.StatusBadRequest {
-		log.Printf("AI proxy video download failed: url=%s status=%d", videoURL, videoResponse.StatusCode)
-		Fail(w, "Video download failed")
-		return
-	}
-	for key, values := range videoResponse.Header {
-		if strings.EqualFold(key, "Content-Length") {
-			continue
-		}
-		for _, value := range values {
-			w.Header().Add(key, value)
-		}
-	}
-	w.WriteHeader(videoResponse.StatusCode)
-	_, _ = io.Copy(w, videoResponse.Body)
-}
-
-func isCachedVideoPath(path string) bool {
-	return strings.HasPrefix(path, "/videos/local-")
-}
-
-func serveCachedVideoGeneration(w http.ResponseWriter, path string) bool {
-	id := strings.TrimPrefix(path, "/videos/")
-	isContent := strings.HasSuffix(id, "/content")
-	id = strings.TrimSuffix(id, "/content")
-	videoGenerationCache.Lock()
-	item, ok := videoGenerationCache.items[id]
-	videoGenerationCache.Unlock()
-	if !ok {
-		return false
-	}
-	if isContent {
-		if item.MimeType != "" {
-			w.Header().Set("Content-Type", item.MimeType)
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(item.Body)
-		return true
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "status": "completed"})
-	return true
-}
-
-func cacheVideoGeneration(body []byte, mimeType string) string {
-	id := fmt.Sprintf("local-%d", time.Now().UnixNano())
-	videoGenerationCache.Lock()
-	defer videoGenerationCache.Unlock()
-	videoGenerationCache.items[id] = cachedVideoGeneration{Body: body, MimeType: mimeType, CreatedAt: time.Now()}
-	cutoff := time.Now().Add(-30 * time.Minute)
-	for key, item := range videoGenerationCache.items {
-		if item.CreatedAt.Before(cutoff) {
-			delete(videoGenerationCache.items, key)
-		}
-	}
-	return id
 }
 
 type aiRequestMeta struct {
@@ -1613,7 +1438,7 @@ func readJSONAIRequest(body []byte) aiRequestMeta {
 		OutputFormat:              readStringField(payload, "output_format"),
 		Resolution:                readStringField(payload, "resolution", "resolution_name", "vquality"),
 		ResolutionTier:            readStringField(payload, "resolutionTier"),
-		Duration:                  readIntField(payload, 1, "duration", "seconds", "videoSeconds"),
+		Duration:                  readIntField(payload, 1, "seconds", "duration", "videoSeconds"),
 		ReferenceImages:           referenceImageCount(payload["reference_images"]) + referenceImageCount(firstAnyValue(payload, "input_reference", "input_reference[]")) + len(inputReferences) + keyframes,
 		Keyframes:                 keyframes,
 		ReferenceMode:             strings.ToLower(strings.TrimSpace(readStringField(payload, "reference_mode"))),
@@ -1759,6 +1584,25 @@ func readStringField(payload map[string]any, keys ...string) string {
 	return ""
 }
 
+const (
+	maxAIImageCount    = 16
+	maxAIVideoDuration = 600
+)
+
+func validateAIRequestBounds(path string, meta aiRequestMeta) error {
+	switch path {
+	case "/images/generations", "/images/edits":
+		if meta.Count < 1 || meta.Count > maxAIImageCount {
+			return fmt.Errorf("图片生成数量必须在 1 到 %d 之间", maxAIImageCount)
+		}
+	case "/videos":
+		if meta.Duration < 1 || meta.Duration > maxAIVideoDuration {
+			return fmt.Errorf("视频时长必须在 1 到 %d 秒之间", maxAIVideoDuration)
+		}
+	}
+	return nil
+}
+
 func readIntField(payload map[string]any, defaultValue int, keys ...string) int {
 	for _, key := range keys {
 		value, ok := payload[key]
@@ -1767,6 +1611,9 @@ func readIntField(payload map[string]any, defaultValue int, keys ...string) int 
 		}
 		switch typed := value.(type) {
 		case float64:
+			if math.IsNaN(typed) || math.IsInf(typed, 0) || typed > float64(math.MaxInt32) || typed < float64(math.MinInt32) {
+				return -1
+			}
 			return int(typed)
 		case string:
 			return readIntValue(typed, defaultValue)
@@ -1776,12 +1623,28 @@ func readIntField(payload map[string]any, defaultValue int, keys ...string) int 
 }
 
 func readIntValue(value string, defaultValue int) int {
-	result := defaultValue
-	if strings.TrimSpace(value) == "" {
-		return result
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return defaultValue
 	}
-	_, _ = fmt.Sscan(value, &result)
-	return result
+	trimmed = strings.TrimSuffix(strings.TrimSuffix(trimmed, "s"), "S")
+	parsed, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil {
+		if errors.Is(err, strconv.ErrRange) {
+			return -1
+		}
+		if f, fErr := strconv.ParseFloat(trimmed, 64); fErr == nil {
+			if math.IsNaN(f) || math.IsInf(f, 0) || f > float64(math.MaxInt32) || f < float64(math.MinInt32) {
+				return -1
+			}
+			return int(f)
+		}
+		return defaultValue
+	}
+	if parsed > math.MaxInt32 || parsed < math.MinInt32 {
+		return -1
+	}
+	return int(parsed)
 }
 
 func readBoolField(payload map[string]any, keys ...string) bool {
@@ -1845,35 +1708,6 @@ func pricingRequestForAIPath(path string, request aiRequestMeta) service.Pricing
 }
 
 var errMissingModel = &aiError{"缺少模型名称"}
-
-func resolveAIProxyPath(baseURL string, modelName string, path string) string {
-	if isVideoGenerationsAPI(baseURL, modelName) {
-		if path == "/videos" {
-			return "/videos/generations"
-		}
-		if strings.HasPrefix(path, "/videos/") {
-			id := strings.TrimPrefix(path, "/videos/")
-			id = strings.TrimSuffix(id, "/content")
-			return "/videos/" + id
-		}
-	}
-	if !isArkSeedanceVideo(baseURL, modelName) {
-		return path
-	}
-	if path == "/videos" {
-		return "/contents/generations/tasks"
-	}
-	if strings.HasPrefix(path, "/videos/") && !strings.HasSuffix(path, "/content") {
-		return "/contents/generations/tasks/" + strings.TrimPrefix(path, "/videos/")
-	}
-	return path
-}
-
-func isArkSeedanceVideo(baseURL string, modelName string) bool {
-	base := strings.ToLower(baseURL)
-	model := strings.ToLower(modelName)
-	return strings.Contains(model, "seedance") || strings.Contains(model, "doubao-seedance") || strings.Contains(base, "/api/plan/v3")
-}
 
 func isVideoGenerationsAPI(baseURL string, modelName string) bool {
 	base := strings.ToLower(baseURL)
@@ -2542,73 +2376,6 @@ func copyStringField(result map[string]any, payload map[string]any, target strin
 	}
 }
 
-func copyAnyField(result map[string]any, payload map[string]any, target string, keys ...string) {
-	for _, key := range keys {
-		if value, ok := payload[key]; ok {
-			result[target] = value
-			return
-		}
-	}
-}
-
-func aiResponseAdapter(baseURL string, modelName string, path string) func([]byte) ([]byte, string, bool) {
-	if !isVideoGenerationsAPI(baseURL, modelName) || !strings.HasPrefix(path, "/videos") {
-		return nil
-	}
-	return adaptVideoGenerationsResponse
-}
-
-func adaptVideoGenerationsResponse(body []byte) ([]byte, string, bool) {
-	var payload map[string]any
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, "", false
-	}
-	if id := cacheVideoGenerationsB64JSON(payload); id != "" {
-		encoded, err := json.Marshal(map[string]any{"id": id, "status": "completed"})
-		return encoded, "application/json", err == nil
-	}
-	result := map[string]any{}
-	id := firstStringValue(payload, "id", "request_id")
-	if id != "" {
-		result["id"] = id
-	}
-	if status := videoGenerationsStatus(payload); status != "" {
-		result["status"] = status
-	}
-	if message := nestedStringValue(payload, "error", "message"); message != "" {
-		result["error"] = map[string]string{"message": message}
-	}
-	if len(result) == 0 {
-		return nil, "", false
-	}
-	encoded, err := json.Marshal(result)
-	return encoded, "application/json", err == nil
-}
-
-func cacheVideoGenerationsB64JSON(payload map[string]any) string {
-	data, ok := payload["data"].([]any)
-	if !ok || len(data) == 0 {
-		return ""
-	}
-	item, ok := data[0].(map[string]any)
-	if !ok {
-		return ""
-	}
-	text := firstStringValue(item, "b64_json")
-	if text == "" {
-		return ""
-	}
-	body, err := base64.StdEncoding.DecodeString(text)
-	if err != nil {
-		return ""
-	}
-	mimeType := "video/mp4"
-	if strings.HasPrefix(http.DetectContentType(body), "video/") {
-		mimeType = http.DetectContentType(body)
-	}
-	return cacheVideoGeneration(body, mimeType)
-}
-
 func videoGenerationsStatus(payload map[string]any) string {
 	status := strings.ToLower(firstStringValue(payload, "status"))
 	if done, ok := payload["done"].(bool); ok {
@@ -2658,32 +2425,6 @@ func videoGenerationsResponsePayload(body []byte) map[string]any {
 		return data
 	}
 	return payload
-}
-
-func videoGenerationsContentURL(body []byte) string {
-	var payload map[string]any
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return ""
-	}
-	if url := firstStringValue(payload, "url", "video_url"); url != "" {
-		return url
-	}
-	if url := nestedStringValue(payload, "content", "video_url"); url != "" {
-		return url
-	}
-	if url := nestedStringValue(payload, "video", "url"); url != "" {
-		return url
-	}
-	if data, ok := payload["data"].([]any); ok {
-		for _, item := range data {
-			if object, ok := item.(map[string]any); ok {
-				if url := firstStringValue(object, "url", "video_url"); url != "" {
-					return url
-				}
-			}
-		}
-	}
-	return ""
 }
 
 func firstStringValue(payload map[string]any, keys ...string) string {

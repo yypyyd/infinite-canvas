@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/qiniu/go-sdk/v7/auth/qbox"
@@ -29,6 +30,43 @@ type userStorageObjectInfo struct {
 	Hash     string
 	MimeType string
 	Size     int64
+}
+
+type localHashCacheEntry struct {
+	size        int64
+	modTimeNano int64
+	hash        string
+}
+
+var (
+	localHashCacheMu sync.RWMutex
+	localHashCache   = map[string]localHashCacheEntry{}
+)
+
+func getCachedLocalFileHash(path string, info os.FileInfo) (string, bool) {
+	localHashCacheMu.RLock()
+	entry, ok := localHashCache[path]
+	localHashCacheMu.RUnlock()
+	if ok && entry.size == info.Size() && entry.modTimeNano == info.ModTime().UnixNano() {
+		return entry.hash, true
+	}
+	return "", false
+}
+
+func setCachedLocalFileHash(path string, info os.FileInfo, hash string) {
+	if hash == "" || info == nil {
+		return
+	}
+	localHashCacheMu.Lock()
+	if len(localHashCache) >= 4096 {
+		clear(localHashCache)
+	}
+	localHashCache[path] = localHashCacheEntry{
+		size:        info.Size(),
+		modTimeNano: info.ModTime().UnixNano(),
+		hash:        hash,
+	}
+	localHashCacheMu.Unlock()
 }
 
 func currentUserStorageSetting() (model.StorageSetting, error) {
@@ -66,11 +104,16 @@ func statUserStorageObject(setting model.StorageSetting, driver, objectKey strin
 		if err != nil || info.IsDir() {
 			return userStorageObjectInfo{}, errors.New("local storage object is invalid")
 		}
+		if cachedHash, ok := getCachedLocalFileHash(path, info); ok {
+			return userStorageObjectInfo{Hash: cachedHash, MimeType: mimeTypeByObjectPath(objectKey), Size: info.Size()}, nil
+		}
 		hash := sha256.New()
 		if _, err := io.Copy(hash, file); err != nil {
 			return userStorageObjectInfo{}, err
 		}
-		return userStorageObjectInfo{Hash: hex.EncodeToString(hash.Sum(nil)), MimeType: mimeTypeByObjectPath(objectKey), Size: info.Size()}, nil
+		sum := hex.EncodeToString(hash.Sum(nil))
+		setCachedLocalFileHash(path, info, sum)
+		return userStorageObjectInfo{Hash: sum, MimeType: mimeTypeByObjectPath(objectKey), Size: info.Size()}, nil
 	}
 	info, err := qiniuBucketManager(setting).Stat(setting.QiniuBucket, objectKey)
 	if err != nil {
@@ -122,6 +165,9 @@ func putUserStorageObject(ctx context.Context, setting model.StorageSetting, dri
 				return userStorageObjectInfo{}, err
 			}
 			return existing, nil
+		}
+		if st, statErr := os.Stat(path); statErr == nil {
+			setCachedLocalFileHash(path, st, hashValue)
 		}
 		return userStorageObjectInfo{Hash: hashValue, MimeType: mimeType, Size: size}, nil
 	}

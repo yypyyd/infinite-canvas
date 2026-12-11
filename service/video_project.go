@@ -223,8 +223,8 @@ func validateVideoTimeline(organizationID string, timeline model.VideoTimeline, 
 		issues = append(issues, model.ProductionPreflightIssue{Severity: "error", Code: "SHOT_COUNT", Message: "镜头数需 3-100"})
 	}
 	for _, shot := range timeline.Shots {
-		if shot.ID == "" || shotIDs[shot.ID] {
-			issues = append(issues, model.ProductionPreflightIssue{Severity: "error", Code: "SHOT_ID", Message: "镜头编号不能为空且不能重复"})
+		if !validVideoShotID(shot.ID) || shotIDs[shot.ID] {
+			issues = append(issues, model.ProductionPreflightIssue{Severity: "error", Code: "SHOT_ID", Message: "镜头编号无效或重复"})
 		}
 		shotIDs[shot.ID] = true
 		if shot.DurationMs <= 0 || shot.DurationMs > 60000 || (shot.CropMode != "cover" && shot.CropMode != "contain") {

@@ -93,39 +93,80 @@ func EnsureDefaultOrganization(user model.AuthUser, organizationID string, membe
 	return organization, membership, err
 }
 
-func GetOrganizationContext(userID string) (model.Organization, model.OrganizationMember, bool, error) {
-	db, err := DB()
-	if err != nil {
-		return model.Organization{}, model.OrganizationMember{}, false, err
+type orgContextJoinRow struct {
+	model.Organization
+	MemberID        string                 `gorm:"column:member_id"`
+	MemberRole      model.OrganizationRole `gorm:"column:member_role"`
+	MemberVersion   int64                  `gorm:"column:member_version"`
+	MemberCreatedAt string                 `gorm:"column:member_created_at"`
+	MemberUpdatedAt string                 `gorm:"column:member_updated_at"`
+}
+
+func queryOrganizationContextJoin(db *gorm.DB, userID, organizationID string) (model.Organization, model.OrganizationMember, bool, error) {
+	tx := db.Table("organization_members AS m").
+		Select("o.*, m.id AS member_id, m.role AS member_role, m.version AS member_version, m.created_at AS member_created_at, m.updated_at AS member_updated_at").
+		Joins("JOIN organizations AS o ON o.id = m.organization_id AND o.status = ?", "active").
+		Where("m.user_id = ?", userID)
+	if organizationID != "" {
+		tx = tx.Where("m.organization_id = ?", organizationID)
 	}
-	var user model.User
-	if err := db.First(&user, "id = ?", userID).Error; err != nil {
-		return model.Organization{}, model.OrganizationMember{}, false, err
-	}
-	var membership model.OrganizationMember
-	findMembership := func(organizationID string) error {
-		tx := db.Table("organization_members AS m").Select("m.*").Joins("JOIN organizations AS o ON o.id = m.organization_id AND o.status = ?", "active").Where("m.user_id = ?", userID)
-		if organizationID != "" {
-			tx = tx.Where("m.organization_id = ?", organizationID)
-		}
-		return tx.Order("m.created_at asc").First(&membership).Error
-	}
-	err = gorm.ErrRecordNotFound
-	if user.OrganizationID != "" {
-		err = findMembership(user.OrganizationID)
-	}
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		err = findMembership("")
-	}
+	var row orgContextJoinRow
+	err := tx.Order("m.created_at asc").Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return model.Organization{}, model.OrganizationMember{}, false, nil
 	}
 	if err != nil {
 		return model.Organization{}, model.OrganizationMember{}, false, err
 	}
-	var organization model.Organization
-	err = db.First(&organization, "id = ?", membership.OrganizationID).Error
-	return organization, membership, err == nil, err
+	membership := model.OrganizationMember{
+		ID:             row.MemberID,
+		OrganizationID: row.Organization.ID,
+		UserID:         userID,
+		Role:           row.MemberRole,
+		Version:        row.MemberVersion,
+		CreatedAt:      row.MemberCreatedAt,
+		UpdatedAt:      row.MemberUpdatedAt,
+	}
+	return row.Organization, membership, true, nil
+}
+
+// GetOrganizationContextByPreferred resolves an active organization and membership
+// for userID in a single JOIN query when preferredOrgID is already known.
+func GetOrganizationContextByPreferred(userID, preferredOrgID string) (model.Organization, model.OrganizationMember, bool, error) {
+	db, err := DB()
+	if err != nil {
+		return model.Organization{}, model.OrganizationMember{}, false, err
+	}
+	if preferredOrgID != "" {
+		if org, member, ok, err := queryOrganizationContextJoin(db, userID, preferredOrgID); err != nil || ok {
+			return org, member, ok, err
+		}
+	}
+	return queryOrganizationContextJoin(db, userID, "")
+}
+
+// GetActiveOrganizationAccess loads an active organization and membership for
+// (organizationID, userID) in a single JOIN query.
+func GetActiveOrganizationAccess(organizationID, userID string) (model.Organization, model.OrganizationMember, bool, error) {
+	db, err := DB()
+	if err != nil {
+		return model.Organization{}, model.OrganizationMember{}, false, err
+	}
+	return queryOrganizationContextJoin(db, userID, organizationID)
+}
+
+func GetOrganizationContext(userID string) (model.Organization, model.OrganizationMember, bool, error) {
+	db, err := DB()
+	if err != nil {
+		return model.Organization{}, model.OrganizationMember{}, false, err
+	}
+	var user struct {
+		OrganizationID string
+	}
+	if err := db.Model(&model.User{}).Select("organization_id").Where("id = ?", userID).First(&user).Error; err != nil {
+		return model.Organization{}, model.OrganizationMember{}, false, err
+	}
+	return GetOrganizationContextByPreferred(userID, user.OrganizationID)
 }
 
 func GetOrganization(id string) (model.Organization, bool, error) {
@@ -1118,7 +1159,7 @@ func TransferCreditsToOrganization(organizationID string, userID string, amount 
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, "id = ?", userID).Error; err != nil {
 			return err
 		}
-		result := tx.Model(&model.User{}).Where("id = ? AND credits >= ?", userID, amount).Updates(map[string]any{"credits": gorm.Expr("credits - ?", amount), "updated_at": timestamp})
+		result := tx.Model(&model.User{}).Where("id = ? AND credits - reserved_credits >= ?", userID, amount).Updates(map[string]any{"credits": gorm.Expr("credits - ?", amount), "updated_at": timestamp})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -1784,6 +1825,9 @@ func CancelBatchProductionJob(organizationID string, id string, timestamp string
 		if err := tx.Model(&model.BatchProductionItem{}).Where("organization_id = ? AND job_id = ? AND status IN ?", organizationID, id, []model.BatchProductionStatus{model.BatchProductionStatusQueued, model.BatchProductionStatusRunning}).Updates(map[string]any{"status": model.BatchProductionStatusCancelled, "error_code": model.BatchProductionErrorCancelledLeaseLost, "retryable": false, "next_attempt_at": "", "lease_token": "", "lease_expires_at": "", "locked_at": "", "finished_at": timestamp, "updated_at": timestamp}).Error; err != nil {
 			return err
 		}
+		if err := failRunningBatchItemGenerationTasksTx(tx, organizationID, id, nil, "批量任务已取消", timestamp); err != nil {
+			return err
+		}
 		job.Status = model.BatchProductionStatusCancelled
 		if err := aggregateBatchProductionJob(tx, &job, timestamp); err != nil {
 			return err
@@ -2183,6 +2227,9 @@ func failExhaustedBatchProductionItems(db *gorm.DB, timestamp string, maxAttempt
 				return err
 			}
 			if err := tx.Model(&model.BatchProductionItem{}).Where("id IN ? AND organization_id = ? AND job_id = ? AND status = ? AND attempts >= ? AND lease_expires_at <= ?", ids, item.OrganizationID, item.JobID, model.BatchProductionStatusRunning, maxAttempts, timestamp).Updates(map[string]any{"status": model.BatchProductionStatusFailed, "error_code": model.BatchProductionErrorCancelledLeaseLost, "retryable": false, "next_attempt_at": "", "error_message": "执行租约连续超时", "lease_token": "", "lease_expires_at": "", "locked_at": "", "finished_at": timestamp, "updated_at": timestamp}).Error; err != nil {
+				return err
+			}
+			if err := failRunningBatchItemGenerationTasksTx(tx, item.OrganizationID, item.JobID, ids, "执行租约连续超时", timestamp); err != nil {
 				return err
 			}
 			if err := aggregateBatchProductionJob(tx, &job, timestamp); err != nil {

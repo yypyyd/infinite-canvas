@@ -872,48 +872,65 @@ function InfiniteCanvasPage() {
         };
     }, [activeChatId, backgroundMode, chatSessions, connections, createHistoryEntry, nodes, projectLoaded, showImageInfo]);
 
-    const scheduleAutoSave = useCallback(() => {
-        if (!projectLoaded || historyPausedRef.current) return;
-        const next = createSaveSnapshot();
-        const previous = lastSavedProjectRef.current;
-        if (previous && isSameSaveSnapshot(previous, next)) {
-            if (canvasSaveTimerRef.current) {
-                clearTimeout(canvasSaveTimerRef.current);
-                canvasSaveTimerRef.current = null;
+    const scheduleAutoSave = useCallback(
+        (viewportOnly = false) => {
+            if (!projectLoaded || historyPausedRef.current) return;
+            const next = createSaveSnapshot();
+            const previous = lastSavedProjectRef.current;
+            if (previous && isSameSaveSnapshot(previous, next)) {
+                if (canvasSaveTimerRef.current) {
+                    clearTimeout(canvasSaveTimerRef.current);
+                    canvasSaveTimerRef.current = null;
+                }
+                return;
             }
-            return;
-        }
 
-        restoreRequestRef.current += 1;
-        hasUnsavedChangesRef.current = true;
-        setHasUnsavedChanges(true);
+            restoreRequestRef.current += 1;
+            hasUnsavedChangesRef.current = true;
+            setHasUnsavedChanges(true);
 
-        if (!autoSaveEnabled) {
-            if (canvasSaveTimerRef.current) {
-                clearTimeout(canvasSaveTimerRef.current);
-                canvasSaveTimerRef.current = null;
+            if (!autoSaveEnabled) {
+                if (canvasSaveTimerRef.current) {
+                    clearTimeout(canvasSaveTimerRef.current);
+                    canvasSaveTimerRef.current = null;
+                }
+                return;
             }
-            return;
-        }
 
-        // 节流而非防抖：连续拖动时最多每 500ms 保存一次，到点保存最新快照；松手后的最终状态在下一次计时内保存
-        if (canvasSaveTimerRef.current) return;
-        canvasSaveTimerRef.current = setTimeout(() => {
-            canvasSaveTimerRef.current = null;
-            const latest = createSaveSnapshotRef.current();
-            updateProject(projectId, { ...latest, autoSaveEnabled });
-            lastSavedProjectRef.current = latest;
-            hasUnsavedChangesRef.current = false;
-            setHasUnsavedChanges(false);
-        }, 500);
-    }, [autoSaveEnabled, createSaveSnapshot, projectId, projectLoaded, updateProject]);
+            // 视口平移/缩放使用 5s 防抖避免刷爆后端保存；实际内容变更沿用 500ms 节流
+            if (viewportOnly) {
+                if (canvasSaveTimerRef.current) clearTimeout(canvasSaveTimerRef.current);
+                canvasSaveTimerRef.current = setTimeout(() => {
+                    canvasSaveTimerRef.current = null;
+                    const latest = createSaveSnapshotRef.current();
+                    updateProject(projectId, { ...latest, autoSaveEnabled });
+                    lastSavedProjectRef.current = latest;
+                    hasUnsavedChangesRef.current = false;
+                    setHasUnsavedChanges(false);
+                }, 5000);
+                return;
+            }
+
+            // 节流而非防抖：连续拖动时最多每 500ms 保存一次，到点保存最新快照；松手后的最终状态在下一次计时内保存
+            if (canvasSaveTimerRef.current) return;
+            canvasSaveTimerRef.current = setTimeout(() => {
+                canvasSaveTimerRef.current = null;
+                const latest = createSaveSnapshotRef.current();
+                updateProject(projectId, { ...latest, autoSaveEnabled });
+                lastSavedProjectRef.current = latest;
+                hasUnsavedChangesRef.current = false;
+                setHasUnsavedChanges(false);
+            }, 500);
+        },
+        [autoSaveEnabled, createSaveSnapshot, projectId, projectLoaded, updateProject],
+    );
 
     useEffect(() => {
-        scheduleAutoSave();
+        scheduleAutoSave(false);
     }, [activeChatId, backgroundMode, chatSessions, connections, nodes, scheduleAutoSave, showImageInfo]);
 
-    // 视口变化不触发主页面渲染，直接订阅 store 走同一套自动保存
-    useEffect(() => useCanvasViewportStore.subscribe(scheduleAutoSave), [scheduleAutoSave]);
+    // 视口变化不触发主页面渲染，直接订阅 store 走 5s 防抖保存
+    useEffect(() => useCanvasViewportStore.subscribe(() => scheduleAutoSave(true)), [scheduleAutoSave]);
 
     useEffect(
         () => () => {
@@ -1097,27 +1114,28 @@ function InfiniteCanvasPage() {
             let bestNodeId: string | null = null;
             let bestPriority = Number.POSITIVE_INFINITY;
 
-            [...nodesRef.current]
-                .filter((node) => !isHiddenBatchChild(node, nodesRef.current))
-                .reverse()
-                .forEach((node) => {
-                    const anchor = getConnectionTargetAnchor(node, current);
-                    const dx = world.x - anchor.x;
-                    const dy = world.y - anchor.y;
-                    const hitsHandle = dx * dx + dy * dy <= handleRadius * handleRadius;
-                    const hitsInside = world.x >= node.position.x && world.x <= node.position.x + node.width && world.y >= node.position.y && world.y <= node.position.y + node.height;
-                    const hitsExpanded = world.x >= node.position.x - padding && world.x <= node.position.x + node.width + padding && world.y >= node.position.y - padding && world.y <= node.position.y + node.height + padding;
+            const allNodes = nodesRef.current;
+            const byId = new Map(allNodes.map((n) => [n.id, n]));
+            for (let i = allNodes.length - 1; i >= 0; i -= 1) {
+                const node = allNodes[i];
+                if (isHiddenBatchConnectionEndpoint(node, byId)) continue;
+                const anchor = getConnectionTargetAnchor(node, current);
+                const dx = world.x - anchor.x;
+                const dy = world.y - anchor.y;
+                const hitsHandle = dx * dx + dy * dy <= handleRadius * handleRadius;
+                const hitsInside = world.x >= node.position.x && world.x <= node.position.x + node.width && world.y >= node.position.y && world.y <= node.position.y + node.height;
+                const hitsExpanded = world.x >= node.position.x - padding && world.x <= node.position.x + node.width + padding && world.y >= node.position.y - padding && world.y <= node.position.y + node.height + padding;
 
-                    if (!hitsHandle && !hitsInside && !hitsExpanded) return;
-                    isNearNode = true;
-                    if (node.id === current.nodeId || !normalizeConnection(current.nodeId, node.id, nodesRef.current, current.handleType)) return;
+                if (!hitsHandle && !hitsInside && !hitsExpanded) continue;
+                isNearNode = true;
+                if (node.id === current.nodeId || !normalizeConnection(current.nodeId, node.id, allNodes, current.handleType)) continue;
 
-                    const priority = hitsInside ? 0 : hitsHandle ? 1 : 2;
-                    if (priority < bestPriority) {
-                        bestNodeId = node.id;
-                        bestPriority = priority;
-                    }
-                });
+                const priority = hitsInside ? 0 : hitsHandle ? 1 : 2;
+                if (priority < bestPriority) {
+                    bestNodeId = node.id;
+                    bestPriority = priority;
+                }
+            }
 
             return { nodeId: bestNodeId, isNearNode };
         },

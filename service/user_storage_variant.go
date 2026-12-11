@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/yypyyd/infinite-canvas/model"
@@ -14,12 +15,16 @@ import (
 
 	"github.com/disintegration/imaging"
 	_ "golang.org/x/image/webp"
+	"golang.org/x/sync/singleflight"
 )
 
 // Local storage has no image-processing service like Qiniu's imageView2, so list thumbnails
 // and previews used to download full-size originals. Variants are generated once and cached
 // beside (not inside) the storage root so quota accounting and object keys stay untouched.
-var localImageVariantSlots = make(chan struct{}, 2)
+var (
+	localImageVariantSlots = make(chan struct{}, max(2, min(runtime.NumCPU(), 8)))
+	localImageVariantGroup singleflight.Group
+)
 
 const localImageVariantMaxSourceBytes = 64 << 20
 
@@ -51,19 +56,31 @@ func openLocalUserWorkspaceImageVariant(user model.AuthUser, storageKey, variant
 	if err != nil {
 		return nil, "", model.UserFile{}, false
 	}
-	if file, mimeType, ok := openLocalImageVariant(cacheBase); ok {
-		return file, mimeType, item, true
-	}
-	localImageVariantSlots <- struct{}{}
-	defer func() { <-localImageVariantSlots }()
-	if file, mimeType, ok := openLocalImageVariant(cacheBase); ok {
-		return file, mimeType, item, true
-	}
-	if err := writeLocalImageVariant(source, cacheBase, variant); err != nil {
-		return nil, "", model.UserFile{}, false
-	}
-	file, mimeType, ok := openLocalImageVariant(cacheBase)
+	file, mimeType, ok := ensureLocalImageVariant(source, cacheBase, variant)
 	return file, mimeType, item, ok
+}
+
+func ensureLocalImageVariant(source, cacheBase, variant string) (*os.File, string, bool) {
+	if file, mimeType, ok := openLocalImageVariant(cacheBase); ok {
+		return file, mimeType, true
+	}
+	_, err, _ := localImageVariantGroup.Do(cacheBase, func() (any, error) {
+		if file, _, ok := openLocalImageVariant(cacheBase); ok {
+			_ = file.Close()
+			return nil, nil
+		}
+		localImageVariantSlots <- struct{}{}
+		defer func() { <-localImageVariantSlots }()
+		if file, _, ok := openLocalImageVariant(cacheBase); ok {
+			_ = file.Close()
+			return nil, nil
+		}
+		return nil, writeLocalImageVariant(source, cacheBase, variant)
+	})
+	if err != nil {
+		return nil, "", false
+	}
+	return openLocalImageVariant(cacheBase)
 }
 
 func localImageVariantSupported(mimeType string) bool {

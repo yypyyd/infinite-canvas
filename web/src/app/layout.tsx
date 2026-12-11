@@ -55,6 +55,7 @@ async function loadInitialTheme(): Promise<ThemeName> {
         const apiBaseUrl = process.env.API_BASE_URL || "http://127.0.0.1:8080";
         const response = await fetch(`${apiBaseUrl.replace(/\/$/, "")}/api/preferences`, {
             cache: "no-store",
+            signal: AbortSignal.timeout(400),
             headers: { accept: "application/json", cookie: `infinite_canvas_session=${session}` },
         });
         const result = (await response.json()) as { code?: number; data?: { theme?: ThemeName } };

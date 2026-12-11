@@ -192,6 +192,10 @@ func serveWorkspaceFile(w http.ResponseWriter, r *http.Request, user model.AuthU
 			http.NotFound(w, r)
 			return
 		}
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Add("Vary", "Cookie")
+		w.Header().Add("Vary", "Authorization")
+		w.Header().Add("Vary", "X-Organization-ID")
 		w.WriteHeader(http.StatusOK)
 		return
 	}

@@ -533,6 +533,11 @@ func (c *Client) GenerateVideo(ctx context.Context, sessionKey, token, arpSessio
 }
 
 func (c *Client) submitVideo(ctx context.Context, sess *tlsSession, sessionKey, token, arpSessionToken, endpoint string, payload map[string]any) ([]byte, string, error) {
+	prompt, _ := payload["prompt"].(string)
+	return c.submitJob(ctx, sess, sessionKey, token, arpSessionToken, prompt, endpoint, payload, true)
+}
+
+func (c *Client) submitJob(ctx context.Context, sess *tlsSession, sessionKey, token, arpSessionToken, prompt, endpoint string, payload map[string]any, isVideo bool) ([]byte, string, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, "", err
@@ -579,7 +584,7 @@ func (c *Client) submitVideo(ctx context.Context, sess *tlsSession, sessionKey, 
 	if arpSessionToken = strings.TrimSpace(arpSessionToken); arpSessionToken != "" {
 		req.Header.Set("x-arp-session-id", arpSessionToken)
 	}
-	if prompt, _ := payload["prompt"].(string); prompt != "" {
+	if prompt != "" {
 		if nonce := buildSubmitNonce(token, prompt); nonce != "" {
 			req.Header.Set("x-nonce", nonce)
 		}
@@ -598,7 +603,10 @@ func (c *Client) submitVideo(ctx context.Context, sess *tlsSession, sessionKey, 
 	logUpstreamResponse("submit "+endpoint, sessionKey, len(strings.TrimSpace(arpSessionToken)), resp.StatusCode, respBody)
 	if resp.StatusCode == 401 || resp.StatusCode == 403 {
 		if strings.EqualFold(resp.Header.Get("x-access-error"), "taste_exhausted") {
-			return respBody, "", ErrTrialExhausted
+			if isVideo || (stringValue(payload["modelId"]) == "gpt-image" && stringValue(payload["modelVersion"]) == "2") {
+				return respBody, "", ErrTrialExhausted
+			}
+			return respBody, "", ErrQuotaExhausted
 		}
 		return respBody, "", accessError(resp.StatusCode, resp.Header.Get("x-access-error"), respBody)
 	}
@@ -608,40 +616,74 @@ func (c *Client) submitVideo(ctx context.Context, sess *tlsSession, sessionKey, 
 	if b := string(respBody); strings.Contains(b, "system under load") || strings.Contains(b, "timeout_error") {
 		return respBody, "", ErrSystemUnderLoad
 	}
-	if resp.StatusCode == 408 || resp.StatusCode == 429 || resp.StatusCode == 451 || resp.StatusCode >= 500 {
-		return respBody, "", fmt.Errorf("%w (submit %d: %s)", ErrDeadUpstream, resp.StatusCode, clip(respBody, 300))
+	if (isVideo && resp.StatusCode == 408) || resp.StatusCode == 429 || resp.StatusCode == 451 || resp.StatusCode >= 500 {
+		if isVideo {
+			return respBody, "", fmt.Errorf("%w (submit %d: %s)", ErrDeadUpstream, resp.StatusCode, clip(respBody, 300))
+		}
+		return respBody, "", ErrDeadUpstream
 	}
-	if resp.StatusCode == 400 || resp.StatusCode == 422 {
+	if isVideo && (resp.StatusCode == 400 || resp.StatusCode == 422) {
 		return respBody, "", fmt.Errorf("%w: video submit %d: %s", ErrInvalidParams, resp.StatusCode, clip(respBody, 300))
 	}
 	if resp.StatusCode != 200 {
-		return respBody, "", fmt.Errorf("video submit rejected: %d %s", resp.StatusCode, clip(respBody, 300))
+		if isVideo {
+			return respBody, "", fmt.Errorf("video submit rejected: %d %s", resp.StatusCode, clip(respBody, 300))
+		}
+		return respBody, "", errors.New("submit rejected")
 	}
 
 	var payloadResp map[string]any
 	if err := json.Unmarshal(respBody, &payloadResp); err != nil {
 		return respBody, "", err
 	}
+	formatPollURL := func(raw string) string {
+		if isVideo {
+			return normalizeVideoPollURL(raw)
+		}
+		return raw
+	}
 	if override := strings.TrimSpace(resp.Header.Get("x-override-status-link")); override != "" {
-		return respBody, normalizeVideoPollURL(override), nil
+		return respBody, formatPollURL(override), nil
 	}
 	if links, ok := payloadResp["links"].(map[string]any); ok {
 		if result, ok := links["result"].(map[string]any); ok {
 			if href := strings.TrimSpace(stringValue(result["href"])); href != "" {
-				return respBody, normalizeVideoPollURL(href), nil
+				return respBody, formatPollURL(href), nil
 			}
 		}
 		if href := strings.TrimSpace(stringValue(links["result"])); href != "" {
-			return respBody, normalizeVideoPollURL(href), nil
+			return respBody, formatPollURL(href), nil
 		}
 	}
-	return respBody, "", errors.New("video submit ok but no poll url")
+	if isVideo {
+		return respBody, "", errors.New("video submit ok but no poll url")
+	}
+	return respBody, "", errors.New("submit ok but no poll url")
+}
+
+const maxAdobePollTransientErrors = 5
+
+func waitAdobePoll(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func (c *Client) pollVideo(ctx context.Context, sess, downloadSess *tlsSession, token, pollURL string, downloadResult bool) (map[string]any, []byte, error) {
+	return c.pollJob(ctx, sess, downloadSess, token, pollURL, "video", downloadResult)
+}
+
+func (c *Client) pollJob(ctx context.Context, sess, downloadSess *tlsSession, token, pollURL, mediaKind string, downloadResult bool) (map[string]any, []byte, error) {
+	urlKey := mediaKind + "_url"
+	transientErrors := 0
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, fmt.Errorf("adobe video generation timed out: %w", err)
+			return nil, nil, fmt.Errorf("adobe %s generation timed out: %w", mediaKind, err)
 		}
 
 		req, err := http.NewRequest(http.MethodGet, pollURL, nil)
@@ -666,11 +708,27 @@ func (c *Client) pollVideo(ctx context.Context, sess, downloadSess *tlsSession, 
 
 		resp, err := sess.client.Do(req)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%w: %v", ErrTemporaryUpstream, err)
+			transientErrors++
+			if transientErrors <= maxAdobePollTransientErrors {
+				if waitErr := waitAdobePoll(ctx, 3*time.Second); waitErr != nil {
+					return nil, nil, fmt.Errorf("adobe %s poll timed out: %w", mediaKind, waitErr)
+				}
+				continue
+			}
+			// Job was already accepted; do not wrap ErrTemporaryUpstream so the pool
+			// never submits a duplicate paid job on another account.
+			return nil, nil, fmt.Errorf("adobe %s poll transport error: %v", mediaKind, err)
 		}
 		body, readErr := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if readErr != nil {
+			transientErrors++
+			if transientErrors <= maxAdobePollTransientErrors {
+				if waitErr := waitAdobePoll(ctx, 3*time.Second); waitErr != nil {
+					return nil, nil, fmt.Errorf("adobe %s poll timed out: %w", mediaKind, waitErr)
+				}
+				continue
+			}
 			return nil, nil, readErr
 		}
 		logUpstreamResponse("poll", "", 0, resp.StatusCode, body)
@@ -686,12 +744,23 @@ func (c *Client) pollVideo(ctx context.Context, sess, downloadSess *tlsSession, 
 		if rejectErr := contentRejectionError(resp.StatusCode, string(body)); rejectErr != nil {
 			return nil, nil, rejectErr
 		}
-		if resp.StatusCode == 429 || resp.StatusCode == 451 || resp.StatusCode >= 500 {
+		if resp.StatusCode == 429 || resp.StatusCode >= 500 {
+			transientErrors++
+			if transientErrors <= maxAdobePollTransientErrors {
+				if waitErr := waitAdobePoll(ctx, 3*time.Second); waitErr != nil {
+					return nil, nil, fmt.Errorf("adobe %s poll timed out: %w", mediaKind, waitErr)
+				}
+				continue
+			}
+			return nil, nil, fmt.Errorf("adobe %s poll unavailable (%d: %s)", mediaKind, resp.StatusCode, clip(body, 300))
+		}
+		if resp.StatusCode == 451 {
 			return nil, nil, fmt.Errorf("%w (poll %d: %s)", ErrDeadUpstream, resp.StatusCode, clip(body, 300))
 		}
 		if resp.StatusCode != 200 {
-			return nil, nil, fmt.Errorf("adobe video poll failed: %d %s", resp.StatusCode, clip(body, 300))
+			return nil, nil, fmt.Errorf("adobe %s poll failed: %d %s", mediaKind, resp.StatusCode, clip(body, 300))
 		}
+		transientErrors = 0
 
 		var payload map[string]any
 		if err := json.Unmarshal(body, &payload); err != nil {
@@ -699,9 +768,9 @@ func (c *Client) pollVideo(ctx context.Context, sess, downloadSess *tlsSession, 
 		}
 		if outputs, ok := payload["outputs"].([]any); ok && len(outputs) > 0 {
 			if first, ok := outputs[0].(map[string]any); ok {
-				if video, ok := first["video"].(map[string]any); ok {
-					if raw := strings.TrimSpace(stringValue(video["presignedUrl"])); raw != "" {
-						payload["video_url"] = raw
+				if media, ok := first[mediaKind].(map[string]any); ok {
+					if raw := strings.TrimSpace(stringValue(media["presignedUrl"])); raw != "" {
+						payload[urlKey] = raw
 						if !downloadResult {
 							return payload, nil, nil
 						}
@@ -717,9 +786,11 @@ func (c *Client) pollVideo(ctx context.Context, sess, downloadSess *tlsSession, 
 
 		status := strings.ToUpper(strings.TrimSpace(stringValue(payload["status"])))
 		if status == "FAILED" || status == "CANCELLED" || status == "ERROR" {
-			return nil, nil, fmt.Errorf("adobe video job failed: %s", clip(body, 300))
+			return nil, nil, fmt.Errorf("adobe %s job failed: %s", mediaKind, clip(body, 300))
 		}
-		time.Sleep(3 * time.Second)
+		if err := waitAdobePoll(ctx, 3*time.Second); err != nil {
+			return nil, nil, fmt.Errorf("adobe %s generation timed out: %w", mediaKind, err)
+		}
 	}
 }
 
@@ -925,193 +996,11 @@ func (c *Client) FetchCreditsBalance(ctx context.Context, sessionKey, token stri
 }
 
 func (c *Client) submitImage(ctx context.Context, sess *tlsSession, sessionKey, token, arpSessionToken, prompt, endpoint string, payload map[string]any) ([]byte, string, error) {
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return nil, "", err
-	}
-	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return nil, "", err
-	}
-	req = req.WithContext(ctx)
-	req.Header = http.Header{
-		"authorization":      {"Bearer " + strings.TrimSpace(token)},
-		"x-api-key":          {c.apiKey},
-		"content-type":       {"application/json"},
-		"accept":             {"*/*"},
-		"origin":             {"https://firefly.adobe.com"},
-		"referer":            {"https://firefly.adobe.com/"},
-		"accept-language":    {"en-US,en;q=0.9"},
-		"sec-ch-ua":          {sess.fp.secCHUA},
-		"sec-ch-ua-mobile":   {"?0"},
-		"sec-ch-ua-platform": {sess.fp.platform},
-		// firefly.adobe.com and *.ff.adobe.io have different registrable
-		// domains, so Chrome classifies this CORS request as cross-site.
-		"sec-fetch-site": {"cross-site"},
-		"sec-fetch-mode": {"cors"},
-		"sec-fetch-dest": {"empty"},
-		"user-agent":     {sess.fp.userAgent},
-		http.HeaderOrderKey: {
-			"authorization",
-			"x-api-key",
-			"content-type",
-			"accept",
-			"origin",
-			"referer",
-			"accept-language",
-			"sec-ch-ua",
-			"sec-ch-ua-mobile",
-			"sec-ch-ua-platform",
-			"sec-fetch-site",
-			"sec-fetch-mode",
-			"sec-fetch-dest",
-			"user-agent",
-			"x-arp-session-id",
-			"x-nonce",
-		},
-	}
-	if arpSessionToken = strings.TrimSpace(arpSessionToken); arpSessionToken != "" {
-		req.Header.Set("x-arp-session-id", arpSessionToken)
-	}
-	if nonce := buildSubmitNonce(token, prompt); nonce != "" {
-		req.Header.Set("x-nonce", nonce)
-	}
-
-	resp, err := sess.client.Do(req)
-	if err != nil {
-		return nil, "", fmt.Errorf("%w: %v", ErrTemporaryUpstream, err)
-	}
-	defer resp.Body.Close()
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, "", err
-	}
-	logUpstreamResponse("submit "+endpoint, sessionKey, len(strings.TrimSpace(arpSessionToken)), resp.StatusCode, respBody)
-	if resp.StatusCode == 401 || resp.StatusCode == 403 {
-		if strings.EqualFold(resp.Header.Get("x-access-error"), "taste_exhausted") {
-			if stringValue(payload["modelId"]) == "gpt-image" && stringValue(payload["modelVersion"]) == "2" {
-				return respBody, "", ErrTrialExhausted
-			}
-			return respBody, "", ErrQuotaExhausted
-		}
-		return respBody, "", accessError(resp.StatusCode, resp.Header.Get("x-access-error"), respBody)
-	}
-	// Adobe may report overload in a nominal response. It remains a regular
-	// temporary upstream error: there is no client-side breaker or submit pacing.
-	if b := string(respBody); strings.Contains(b, "system under load") || strings.Contains(b, "timeout_error") {
-		return respBody, "", ErrSystemUnderLoad
-	}
-	if rejectErr := contentRejectionError(resp.StatusCode, string(respBody)); rejectErr != nil {
-		return respBody, "", rejectErr
-	}
-	if resp.StatusCode == 429 || resp.StatusCode == 451 || resp.StatusCode >= 500 {
-		return respBody, "", ErrDeadUpstream
-	}
-	if resp.StatusCode != 200 {
-		return respBody, "", errors.New("submit rejected")
-	}
-
-	var payloadResp map[string]any
-	if err := json.Unmarshal(respBody, &payloadResp); err != nil {
-		return respBody, "", err
-	}
-	if override := strings.TrimSpace(resp.Header.Get("x-override-status-link")); override != "" {
-		return respBody, override, nil
-	}
-	if links, ok := payloadResp["links"].(map[string]any); ok {
-		if result, ok := links["result"].(map[string]any); ok {
-			if href := strings.TrimSpace(stringValue(result["href"])); href != "" {
-				return respBody, href, nil
-			}
-		}
-		if href := strings.TrimSpace(stringValue(links["result"])); href != "" {
-			return respBody, href, nil
-		}
-	}
-	return respBody, "", errors.New("submit ok but no poll url")
+	return c.submitJob(ctx, sess, sessionKey, token, arpSessionToken, prompt, endpoint, payload, false)
 }
 
 func (c *Client) pollImage(ctx context.Context, sess, downloadSess *tlsSession, token, pollURL string, downloadResult bool) (map[string]any, []byte, error) {
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, fmt.Errorf("adobe generation timed out: %w", err)
-		}
-
-		req, err := http.NewRequest(http.MethodGet, pollURL, nil)
-		if err != nil {
-			return nil, nil, err
-		}
-		req = req.WithContext(ctx)
-		req.Header = http.Header{
-			"authorization": {"Bearer " + strings.TrimSpace(token)},
-			"accept":        {"*/*"},
-			"origin":        {"https://firefly.adobe.com"},
-			"referer":       {"https://firefly.adobe.com/"},
-			"user-agent":    {sess.fp.userAgent},
-			http.HeaderOrderKey: {
-				"authorization",
-				"accept",
-				"origin",
-				"referer",
-				"user-agent",
-			},
-		}
-
-		resp, err := sess.client.Do(req)
-		if err != nil {
-			return nil, nil, fmt.Errorf("%w: %v", ErrTemporaryUpstream, err)
-		}
-		body, readErr := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if readErr != nil {
-			return nil, nil, readErr
-		}
-		logUpstreamResponse("poll", "", 0, resp.StatusCode, body)
-		if b := string(body); strings.Contains(b, "system under load") || strings.Contains(b, "timeout_error") {
-			return nil, nil, ErrSystemUnderLoad
-		}
-		if resp.StatusCode == 401 || resp.StatusCode == 403 {
-			return nil, nil, accessError(resp.StatusCode, resp.Header.Get("x-access-error"), body)
-		}
-		if rejectErr := contentRejectionError(resp.StatusCode, string(body)); rejectErr != nil {
-			return nil, nil, rejectErr
-		}
-		if resp.StatusCode == 429 || resp.StatusCode == 451 || resp.StatusCode >= 500 {
-			return nil, nil, fmt.Errorf("%w (poll %d: %s)", ErrDeadUpstream, resp.StatusCode, clip(body, 300))
-		}
-		if resp.StatusCode != 200 {
-			return nil, nil, fmt.Errorf("adobe poll failed: %d %s", resp.StatusCode, clip(body, 300))
-		}
-
-		var payload map[string]any
-		if err := json.Unmarshal(body, &payload); err != nil {
-			return nil, nil, err
-		}
-		if outputs, ok := payload["outputs"].([]any); ok && len(outputs) > 0 {
-			if first, ok := outputs[0].(map[string]any); ok {
-				if image, ok := first["image"].(map[string]any); ok {
-					if url := strings.TrimSpace(stringValue(image["presignedUrl"])); url != "" {
-						// Expose the presigned URL for callers that want it directly.
-						payload["image_url"] = url
-						if !downloadResult {
-							return payload, nil, nil
-						}
-						data, err := c.download(ctx, downloadSess, url)
-						if err != nil {
-							return nil, nil, err
-						}
-						return payload, data, nil
-					}
-				}
-			}
-		}
-
-		status := strings.ToUpper(strings.TrimSpace(stringValue(payload["status"])))
-		if status == "FAILED" || status == "CANCELLED" || status == "ERROR" {
-			return nil, nil, fmt.Errorf("adobe job failed: %s", clip(body, 300))
-		}
-		time.Sleep(3 * time.Second)
-	}
+	return c.pollJob(ctx, sess, downloadSess, token, pollURL, "image", downloadResult)
 }
 
 const downloadTimeout = 3 * time.Minute
@@ -1238,8 +1127,10 @@ func (c *Client) newTLSSession(fp fingerprint, useProxy bool, account string) (*
 		tlsclient.WithNotFollowRedirects(),
 		tlsclient.WithRandomTLSExtensionOrder(),
 	}
-	if proxy := c.egressProxy(account); useProxy && proxy != "" {
-		options = append(options, tlsclient.WithProxyUrl(proxy))
+	if useProxy {
+		if proxy := c.egressProxy(account); proxy != "" {
+			options = append(options, tlsclient.WithProxyUrl(proxy))
+		}
 	}
 	client, err := tlsclient.NewHttpClient(tlsclient.NewNoopLogger(), options...)
 	if err != nil {

@@ -178,7 +178,7 @@ func (s *V1Service) runPoolWithFailoverPolicy(ctx context.Context, eventID, pool
 	_ = retryTemporary
 	requestState := policy.accountRequest(ctx, pool)
 	excludedAccounts := requestState.excluded
-	var refreshedAt time.Time
+	refreshedAt := time.Now()
 	var tempState tempFailoverState
 	var durableErr error
 	queueDeadline := time.Now().Add(providerAccountQueueWait)
@@ -238,9 +238,9 @@ func (s *V1Service) runPoolWithFailoverPolicy(ctx context.Context, eventID, pool
 			}
 			_, retry := attemptedAccounts[token.ID]
 			attemptedAccounts[token.ID] = struct{}{}
-			// release via defer so a panic in tryAccount can't leak the job slot.
+			// release via defer so a panic or ctx cancel in tryAccount can't leak the job slot.
 			data, failover, tempDead, err := func() ([]byte, bool, bool, error) {
-				defer s.acctRelease(ctx, token.ID, eventID)
+				defer s.acctRelease(context.WithoutCancel(ctx), token.ID, eventID)
 				return s.tryAccount(ctx, eventID, pool, token, kind, attempt, classify, refreshOnAuth, tempFailover, retry)
 			}()
 			if err == nil {
@@ -310,6 +310,9 @@ func (s *V1Service) runPoolWithFailoverPolicy(ctx context.Context, eventID, pool
 			return nil, lastErr
 		}
 		if busy == 0 {
+			if durableErr != nil {
+				return nil, durableErr
+			}
 			return nil, ErrProviderExecution
 		}
 		if policy.fastFailover && !bytePlusBetaRetry.active {
@@ -779,7 +782,7 @@ func (s *V1Service) markTokenFailure(ctx context.Context, pool string, token mod
 		// only tracked for rotation ordering. (A chatgpt *auth* failure still marks
 		// the token dead in the isAuth case above; that is a genuinely dead token.)
 	}
-	_, updateErr := s.tokens.Update(ctx, pool, token.ID, patch)
+	_, updateErr := s.tokens.Update(context.WithoutCancel(ctx), pool, token.ID, patch)
 	recordBookkeepingError("record account failure", updateErr)
 }
 
@@ -789,7 +792,7 @@ func (s *V1Service) markTokenFailure(ctx context.Context, pool string, token mod
 // charging it to fails/fail_total makes a perfectly healthy pool look dead in
 // the admin UI (and drowns real per-account problems in noise).
 func (s *V1Service) markTokenUpstreamFailure(ctx context.Context, pool string, token model.TokenAccount) {
-	_, updateErr := s.tokens.Update(ctx, pool, token.ID, map[string]any{
+	_, updateErr := s.tokens.Update(context.WithoutCancel(ctx), pool, token.ID, map[string]any{
 		"last_used_at":   time.Now(),
 		"upstream_fails": gorm.Expr("upstream_fails + 1"),
 	})
@@ -797,24 +800,29 @@ func (s *V1Service) markTokenUpstreamFailure(ctx context.Context, pool string, t
 }
 
 func (s *V1Service) markAdobeFreeTrialExhausted(ctx context.Context, pool string, token model.TokenAccount, kind string) {
+	if kind != "image" && kind != "video" {
+		return
+	}
+	otherCol := "video_limited"
+	if kind == "video" {
+		otherCol = "image_limited"
+	}
 	patch := map[string]any{
 		"last_used_at":     time.Now(),
 		"fail_total":       gorm.Expr("fail_total + 1"),
 		"fails":            gorm.Expr("fails + 1"),
 		"quota_recover_at": nil,
 		kind + "_limited":  true,
+		"status":           gorm.Expr("CASE WHEN " + otherCol + " THEN 'quota' ELSE status END"),
 	}
-	if kind == "image" && token.VideoLimited || kind == "video" && token.ImageLimited {
-		patch["status"] = "quota"
-	}
-	err := s.tokens.UpdateMergingMeta(ctx, pool, token.ID, map[string]any{"adobe_" + kind + "_trial_exhausted": true}, patch)
+	err := s.tokens.UpdateMergingMeta(context.WithoutCancel(ctx), pool, token.ID, map[string]any{"adobe_" + kind + "_trial_exhausted": true}, patch)
 	recordBookkeepingError("mark adobe model trial exhausted", err)
 }
 
 // markTokenDead disables an account and marks it dead on a fatal upstream error
 // (a non-overload temporary Adobe failure that ops policy treats as account death).
 func (s *V1Service) markTokenDead(ctx context.Context, pool string, token model.TokenAccount, kind string) {
-	_, updateErr := s.tokens.Update(ctx, pool, token.ID, map[string]any{
+	_, updateErr := s.tokens.Update(context.WithoutCancel(ctx), pool, token.ID, map[string]any{
 		"last_used_at": time.Now(),
 		"fail_total":   gorm.Expr("fail_total + 1"),
 		"fails":        gorm.Expr("fails + 1"),

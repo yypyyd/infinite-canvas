@@ -162,14 +162,6 @@ func ListRecentAgentMessages(organizationID, userID, sessionID string, limit int
 	return messages, err
 }
 
-func SaveAgentMemory(memory model.AgentMemory) (model.AgentMemory, error) {
-	db, err := DB()
-	if err != nil {
-		return memory, err
-	}
-	return saveAgentMemory(db, memory)
-}
-
 func saveAgentMemory(db *gorm.DB, memory model.AgentMemory) (model.AgentMemory, error) {
 	err := db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "organization_id"}, {Name: "user_id"}, {Name: "project_id"}, {Name: "key"}},
@@ -197,27 +189,6 @@ func ListActiveAgentMemories(organizationID, userID, projectID string, limit int
 		organizationID, userID, model.AgentMemoryStatusActive, 0.35, projectID, now,
 	).Order("confidence desc, updated_at desc").Limit(limit).Find(&memories).Error
 	return memories, err
-}
-
-func ForgetAgentMemory(organizationID, userID, projectID, key, timestamp string) (model.AgentMemory, error) {
-	db, err := DB()
-	if err != nil {
-		return model.AgentMemory{}, err
-	}
-	var memory model.AgentMemory
-	err = transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
-		if err := tx.Where("organization_id = ? AND user_id = ? AND project_id = ? AND key = ?", organizationID, userID, projectID, key).First(&memory).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil
-			}
-			return err
-		}
-		if memory.Status != model.AgentMemoryStatusActive {
-			return nil
-		}
-		return tx.Model(&memory).Updates(map[string]any{"status": model.AgentMemoryStatusForgotten, "forgotten_at": timestamp, "updated_at": timestamp}).Error
-	})
-	return memory, err
 }
 
 func CompleteAgentRun(organizationID, userID, runID, messageID, deltaEventID, completedEventID, content, deltaPayload, timestamp string) error {
@@ -259,10 +230,6 @@ func CompleteAgentRun(organizationID, userID, runID, messageID, deltaEventID, co
 		}
 		return nil
 	})
-}
-
-func WaitAgentRunForTool(organizationID, userID, runID, completionOutput string, toolStep model.AgentStep, timestamp string, events ...model.AgentEvent) error {
-	return WaitAgentRunForTools(organizationID, userID, runID, completionOutput, []model.AgentStep{toolStep}, timestamp, events...)
 }
 
 // WaitAgentRunForTools 一次登记本轮并行下发的全部工具步骤，运行进入等待工具结果状态。
@@ -1030,16 +997,6 @@ func ListOrphanedAgentToolSteps(toolNames []string, deadline string, limit int) 
 		Where("run_id IN (?)", db.Model(&model.AgentRun{}).Select("id").Where("status = ?", model.AgentRunStatusWaitingTool)).
 		Order("created_at asc").Limit(limit).Find(&steps).Error
 	return steps, err
-}
-
-func GetAgentToolOutput(organizationID, userID, runID, callID string) (string, error) {
-	db, err := DB()
-	if err != nil {
-		return "", err
-	}
-	var step model.AgentStep
-	err = db.Select("output").Where("organization_id = ? AND user_id = ? AND run_id = ? AND tool_call_id = ? AND type = ? AND status = ?", organizationID, userID, runID, callID, model.AgentStepTypeTool, model.AgentStepStatusCompleted).First(&step).Error
-	return step.Output, err
 }
 
 func ListAgentEvents(organizationID, userID, runID string, after int64, limit int) ([]model.AgentEvent, error) {

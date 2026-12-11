@@ -43,9 +43,9 @@ type GenerationTask struct {
 	PublicUserID     *int64                      `json:"publicUserId,omitempty" gorm:"->;-:migration"`
 	ID               string                      `json:"id" gorm:"primaryKey"`
 	OrganizationID   string                      `json:"organizationId" gorm:"index;uniqueIndex:idx_generation_task_request"`
-	UserID           string                      `json:"userId" gorm:"index;uniqueIndex:idx_generation_task_request"`
+	UserID           string                      `json:"userId" gorm:"index;uniqueIndex:idx_generation_task_request;index:idx_gen_task_user_status_key,priority:1"`
 	RequestID        string                      `json:"requestId" gorm:"size:191;uniqueIndex:idx_generation_task_request"`
-	APIKeyID         string                      `json:"-" gorm:"size:191"`
+	APIKeyID         string                      `json:"-" gorm:"size:191;index:idx_gen_task_user_status_key,priority:3"`
 	BatchJobID       string                      `json:"batchJobId,omitempty" gorm:"index"`
 	BatchItemID      string                      `json:"batchItemId,omitempty" gorm:"index"`
 	Model            string                      `json:"model" gorm:"index"`
@@ -60,7 +60,7 @@ type GenerationTask struct {
 	Credits          int                         `json:"credits"`
 	PricingSnapshot  PricingSnapshot             `json:"-" gorm:"serializer:json;type:text"`
 	CreditSource     CreditSource                `json:"creditSource" gorm:"size:16;not null;default:personal;index"`
-	Status           GenerationTaskStatus        `json:"status" gorm:"index"`
+	Status           GenerationTaskStatus        `json:"status" gorm:"index;index:idx_gen_task_user_status_key,priority:2"`
 	UpstreamTaskID   string                      `json:"-" gorm:"index"`
 	ProtocolSnapshot *GenerationProtocolSnapshot `json:"-" gorm:"serializer:json"`
 	ResultJSON       string                      `json:"-"`
@@ -68,7 +68,7 @@ type GenerationTask struct {
 	ErrorMessage     string                      `json:"errorMessage" gorm:"type:text"`
 	DurationMs       int64                       `json:"durationMs"`
 	CreatedAt        string                      `json:"createdAt" gorm:"index"`
-	UpdatedAt        string                      `json:"updatedAt"`
+	UpdatedAt        string                      `json:"updatedAt" gorm:"index"`
 
 	ReconcileLeaseToken     string `json:"-"`
 	ReconcileLeaseExpiresAt string `json:"-" gorm:"not null;default:'';index"`

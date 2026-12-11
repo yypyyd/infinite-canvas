@@ -91,29 +91,38 @@ func loadProviderProxies(ctx context.Context, settings settingValueReader) (prov
 	if settings == nil {
 		return snap, nil
 	}
-	fallback, err := settings.GetValue(ctx, settingProxyURL)
-	if err != nil {
-		return snap, err
+	providers := proxyAwareProviders()
+	keys := make([]string, 0, 2+len(providers)*2)
+	keys = append(keys, settingProxyURL, settingExtractAPI)
+	for _, pool := range providers {
+		keys = append(keys, providerProxySettingKey(pool), providerExtractSettingKey(pool))
 	}
-	snap.Default = strings.TrimSpace(fallback)
-	defaultExtract, err := settings.GetValue(ctx, settingExtractAPI)
-	if err != nil {
-		return snap, err
-	}
-	snap.DefaultExtract = strings.TrimSpace(defaultExtract)
-	for _, pool := range proxyAwareProviders() {
-		raw, getErr := settings.GetValue(ctx, providerProxySettingKey(pool))
-		if getErr != nil {
-			return snap, getErr
+	var values map[string]string
+	if batch, ok := settings.(interface {
+		GetValues(context.Context, []string) (map[string]string, error)
+	}); ok {
+		var err error
+		values, err = batch.GetValues(ctx, keys)
+		if err != nil {
+			return snap, err
 		}
-		raw = strings.TrimSpace(raw)
+	} else {
+		values = make(map[string]string, len(keys))
+		for _, key := range keys {
+			v, err := settings.GetValue(ctx, key)
+			if err != nil {
+				return snap, err
+			}
+			values[key] = v
+		}
+	}
+	snap.Default = strings.TrimSpace(values[settingProxyURL])
+	snap.DefaultExtract = strings.TrimSpace(values[settingExtractAPI])
+	for _, pool := range providers {
+		raw := strings.TrimSpace(values[providerProxySettingKey(pool)])
 		snap.Stored[pool] = raw
 		snap.ByProvider[pool] = resolveProviderProxy(pool, raw, snap.Default)
-		extract, getErr := settings.GetValue(ctx, providerExtractSettingKey(pool))
-		if getErr != nil {
-			return snap, getErr
-		}
-		extract = strings.TrimSpace(extract)
+		extract := strings.TrimSpace(values[providerExtractSettingKey(pool)])
 		snap.ExtractStored[pool] = extract
 		snap.ExtractByProvider[pool] = resolveProviderExtract(pool, extract, snap.DefaultExtract)
 	}

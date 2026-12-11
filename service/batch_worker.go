@@ -593,33 +593,41 @@ func archiveBatchProductionResult(ctx context.Context, item model.BatchProductio
 	return file.StorageKey, nil
 }
 
+var (
+	sharedBatchResultTransportOnce sync.Once
+	sharedBatchResultTransport     *http.Transport
+)
+
 func batchResultTransport() *http.Transport {
-	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-	return &http.Transport{TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 30 * time.Second, DisableCompression: true, DialContext: gateway.WrapDialContext(func(ctx context.Context, network string, address string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(address)
-		if err != nil {
-			return nil, err
-		}
-		addresses, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-		if err != nil {
-			return nil, err
-		}
-		var lastErr error
-		for _, resolved := range addresses {
-			if !publicBatchResultIP(resolved.IP) {
-				continue
+	sharedBatchResultTransportOnce.Do(func() {
+		dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+		sharedBatchResultTransport = &http.Transport{TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 30 * time.Second, MaxIdleConns: 64, MaxIdleConnsPerHost: 16, DisableCompression: true, DialContext: gateway.WrapDialContext(func(ctx context.Context, network string, address string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(address)
+			if err != nil {
+				return nil, err
 			}
-			connection, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(resolved.IP.String(), port))
-			if dialErr == nil {
-				return connection, nil
+			addresses, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil {
+				return nil, err
 			}
-			lastErr = dialErr
-		}
-		if lastErr != nil {
-			return nil, lastErr
-		}
-		return nil, errors.New("batch result host resolves to a private address")
-	})}
+			var lastErr error
+			for _, resolved := range addresses {
+				if !publicBatchResultIP(resolved.IP) {
+					continue
+				}
+				connection, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(resolved.IP.String(), port))
+				if dialErr == nil {
+					return connection, nil
+				}
+				lastErr = dialErr
+			}
+			if lastErr != nil {
+				return nil, lastErr
+			}
+			return nil, errors.New("batch result host resolves to a private address")
+		})}
+	})
+	return sharedBatchResultTransport
 }
 
 func publicBatchResultIP(ip net.IP) bool {

@@ -44,9 +44,10 @@ var acquireScript = redis.NewScript(`
 local t = redis.call('TIME')
 local now = tonumber(t[1])
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+local held = redis.call('ZSCORE', KEYS[1], ARGV[3])
 local n = redis.call('ZCARD', KEYS[1])
 local max = tonumber(ARGV[1])
-if max > 0 and n >= max then return 0 end
+if not held and max > 0 and n >= max then return 0 end
 redis.call('ZADD', KEYS[1], now + tonumber(ARGV[2]), ARGV[3])
 redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
 return 1

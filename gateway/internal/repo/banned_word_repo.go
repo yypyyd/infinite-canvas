@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -11,18 +12,46 @@ import (
 	"gorm.io/gorm"
 )
 
+const bannedWordCacheTTL = 15 * time.Second
+
 type BannedWordRepository struct {
 	db *gorm.DB
+
+	mu        sync.RWMutex
+	cached    []model.BannedWord
+	expiresAt int64
 }
 
 func NewBannedWordRepository(db *gorm.DB) *BannedWordRepository {
 	return &BannedWordRepository{db: db}
 }
 
+func (r *BannedWordRepository) invalidateCache() {
+	r.mu.Lock()
+	r.cached = nil
+	r.expiresAt = 0
+	r.mu.Unlock()
+}
+
 func (r *BannedWordRepository) List(ctx context.Context) ([]model.BannedWord, error) {
+	nowNano := time.Now().UnixNano()
+	r.mu.RLock()
+	if r.expiresAt > nowNano {
+		out := append([]model.BannedWord(nil), r.cached...)
+		r.mu.RUnlock()
+		return out, nil
+	}
+	r.mu.RUnlock()
+
 	var items []model.BannedWord
-	err := r.db.WithContext(ctx).Order("created_at DESC, hits DESC").Find(&items).Error
-	return items, err
+	if err := r.db.WithContext(ctx).Order("created_at DESC, hits DESC").Find(&items).Error; err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	r.cached = append([]model.BannedWord(nil), items...)
+	r.expiresAt = nowNano + int64(bannedWordCacheTTL)
+	r.mu.Unlock()
+	return items, nil
 }
 
 func (r *BannedWordRepository) Create(ctx context.Context, word string) (*model.BannedWord, error) {
@@ -39,6 +68,7 @@ func (r *BannedWordRepository) Create(ctx context.Context, word string) (*model.
 	if err := r.db.WithContext(ctx).Create(item).Error; err != nil {
 		return nil, errors.New("添加失败(可能已存在)")
 	}
+	r.invalidateCache()
 	return item, nil
 }
 
@@ -76,11 +106,17 @@ func (r *BannedWordRepository) BulkCreate(ctx context.Context, words []string) (
 		seen[key] = true
 		added++
 	}
+	if added > 0 {
+		r.invalidateCache()
+	}
 	return added, skipped, nil
 }
 
 func (r *BannedWordRepository) Delete(ctx context.Context, id string) (int64, error) {
 	res := r.db.WithContext(ctx).Delete(&model.BannedWord{}, "id = ?", id)
+	if res.RowsAffected > 0 {
+		r.invalidateCache()
+	}
 	return res.RowsAffected, res.Error
 }
 
@@ -90,6 +126,7 @@ func (r *BannedWordRepository) Delete(ctx context.Context, id string) (int64, er
 func (r *BannedWordRepository) RecordHit(ctx context.Context, wordID, word, userID, userName, prompt string) {
 	_ = r.db.WithContext(ctx).Model(&model.BannedWord{}).Where("id = ?", wordID).
 		UpdateColumn("hits", gorm.Expr("hits + 1")).Error
+	r.invalidateCache()
 	_ = r.db.WithContext(ctx).Create(&model.BannedWordHit{
 		ID:        strings.ReplaceAll(uuid.NewString(), "-", "")[:32],
 		WordID:    wordID,

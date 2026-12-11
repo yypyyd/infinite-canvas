@@ -161,6 +161,14 @@ func conversationRejected(conversation map[string]any) bool {
 		if recipient := strings.TrimSpace(stringValue(message["recipient"])); recipient != "" && recipient != "all" {
 			continue
 		}
+		if channel := strings.ToLower(strings.TrimSpace(stringValue(message["channel"]))); channel == "analysis" {
+			continue
+		}
+		if content, ok := message["content"].(map[string]any); ok {
+			if contentType := strings.ToLower(strings.TrimSpace(stringValue(content["content_type"]))); contentType == "thoughts" || contentType == "reasoning_recap" {
+				continue
+			}
+		}
 		var sb strings.Builder
 		collectText(message["content"], &sb)
 		if detectContentPolicyRejection(sb.String()) {

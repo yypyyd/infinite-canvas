@@ -123,17 +123,17 @@ const (
 type CreditLog struct {
 	PublicUserID   *int64        `json:"publicUserId,omitempty" gorm:"->;-:migration"`
 	ID             string        `json:"id" gorm:"primaryKey"`
-	UserID         string        `json:"userId" gorm:"index"`
+	UserID         string        `json:"userId" gorm:"index;index:idx_credit_log_user_created,priority:1"`
 	Username       string        `json:"username" gorm:"->;-:migration"`
 	OrganizationID string        `json:"organizationId" gorm:"index"`
 	CreditSource   CreditSource  `json:"creditSource" gorm:"size:16;not null;default:personal;index"`
-	Type           CreditLogType `json:"type"`
+	Type           CreditLogType `json:"type" gorm:"index"`
 	Amount         int           `json:"amount"`
 	Balance        int           `json:"balance"`
-	RelatedID      string        `json:"relatedId"`
+	RelatedID      string        `json:"relatedId" gorm:"index"`
 	Remark         string        `json:"remark"`
 	Extra          string        `json:"extra" gorm:"type:text"`
-	CreatedAt      string        `json:"createdAt"`
+	CreatedAt      string        `json:"createdAt" gorm:"index;index:idx_credit_log_user_created,priority:2"`
 }
 
 type CreditLogList struct {

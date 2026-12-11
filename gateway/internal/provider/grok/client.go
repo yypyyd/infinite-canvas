@@ -38,6 +38,7 @@ import (
 	"github.com/bogdanfinn/tls-client/profiles"
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
+	"google.golang.org/protobuf/encoding/protowire"
 )
 
 const (
@@ -841,12 +842,15 @@ func parseCreditsConfig(buf []byte) (remaining int, resetUnix string, ok bool) {
 			continue
 		}
 		// payload: expect field 1 (wire type 2) wrapping the config message.
-		fn, wt, val, rest, good := readField(payload)
-		if !good || fn != 1 || wt != 2 {
+		num, typ, n := protowire.ConsumeTag(payload)
+		if n < 0 || num != 1 || typ != protowire.BytesType {
+			continue
+		}
+		val, m := protowire.ConsumeBytes(payload[n:])
+		if m < 0 {
 			continue
 		}
 		rem, reset, found := scanConfigMessage(val)
-		_ = rest
 		if found {
 			return rem, reset, true
 		}
@@ -858,19 +862,35 @@ func scanConfigMessage(msg []byte) (used int, resetUnix string, ok bool) {
 	var usedF float32
 	seen := false
 	for len(msg) > 0 {
-		fn, wt, val, rest, good := readField(msg)
-		if !good {
+		num, typ, n := protowire.ConsumeTag(msg)
+		if n < 0 {
 			break
 		}
-		msg = rest
+		msg = msg[n:]
 		seen = true
 		switch {
-		case fn == 1 && wt == 5: // float32 credits USED this period
-			usedF = float32FromLE(val)
-		case fn == 5 && wt == 2: // reset timestamp message { #1 varint=seconds }
+		case num == 1 && typ == protowire.Fixed32Type: // float32 credits USED this period
+			bits, m := protowire.ConsumeFixed32(msg)
+			if m < 0 {
+				return int(usedF), resetUnix, seen
+			}
+			usedF = math.Float32frombits(bits)
+			msg = msg[m:]
+		case num == 5 && typ == protowire.BytesType: // reset timestamp message { #1 varint=seconds }
+			val, m := protowire.ConsumeBytes(msg)
+			if m < 0 {
+				return int(usedF), resetUnix, seen
+			}
+			msg = msg[m:]
 			if sec, sok := firstVarint(val); sok {
 				resetUnix = strconv.FormatInt(sec, 10)
 			}
+		default:
+			m := protowire.ConsumeFieldValue(num, typ, msg)
+			if m < 0 {
+				return int(usedF), resetUnix, seen
+			}
+			msg = msg[m:]
 		}
 	}
 	// A valid config message may OMIT field #1 when used == 0 (proto3 drops zero
@@ -879,73 +899,16 @@ func scanConfigMessage(msg []byte) (used int, resetUnix string, ok bool) {
 	return int(usedF), resetUnix, seen
 }
 
-// readField reads one protobuf field: returns (fieldNum, wireType, value, rest, ok).
-// For wt 2 value is the length-delimited bytes; wt 5 the 4 LE bytes; wt 0 the
-// raw varint bytes; wt 1 the 8 bytes.
-func readField(b []byte) (fn int, wt int, val []byte, rest []byte, ok bool) {
-	tag, n := readVarint(b)
-	if n == 0 {
-		return 0, 0, nil, b, false
-	}
-	b = b[n:]
-	fn = int(tag >> 3)
-	wt = int(tag & 7)
-	switch wt {
-	case 0:
-		_, m := readVarint(b)
-		if m == 0 {
-			return 0, 0, nil, b, false
-		}
-		return fn, wt, b[:m], b[m:], true
-	case 1:
-		if len(b) < 8 {
-			return 0, 0, nil, b, false
-		}
-		return fn, wt, b[:8], b[8:], true
-	case 2:
-		ln, m := readVarint(b)
-		if m == 0 || int(ln) > len(b)-m {
-			return 0, 0, nil, b, false
-		}
-		return fn, wt, b[m : m+int(ln)], b[m+int(ln):], true
-	case 5:
-		if len(b) < 4 {
-			return 0, 0, nil, b, false
-		}
-		return fn, wt, b[:4], b[4:], true
-	default:
-		return 0, 0, nil, b, false
-	}
-}
-
 func firstVarint(b []byte) (int64, bool) {
-	fn, wt, val, _, ok := readField(b)
-	if !ok || fn != 1 || wt != 0 {
+	num, typ, n := protowire.ConsumeTag(b)
+	if n < 0 || num != 1 || typ != protowire.VarintType {
 		return 0, false
 	}
-	v, _ := readVarint(val)
+	v, m := protowire.ConsumeVarint(b[n:])
+	if m < 0 {
+		return 0, false
+	}
 	return int64(v), true
-}
-
-func readVarint(b []byte) (uint64, int) {
-	var v uint64
-	var s uint
-	for i := 0; i < len(b); i++ {
-		v |= uint64(b[i]&0x7f) << s
-		if b[i]&0x80 == 0 {
-			return v, i + 1
-		}
-		s += 7
-	}
-	return 0, 0
-}
-
-func float32FromLE(b []byte) float32 {
-	if len(b) < 4 {
-		return 0
-	}
-	bits := uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24
-	return math.Float32frombits(bits)
 }
 
 // --- small helpers (mirror the other provider clients) ---

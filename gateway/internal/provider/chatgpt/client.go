@@ -1801,16 +1801,16 @@ func (c *Client) pollForImage(ctx context.Context, session tlsclient.HttpClient,
 			nextRead = 20 * time.Second
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, nil, err
-	}
 	if recentLimits != 0 {
 		// A long Retry-After can split four reads across rounds. Keep the evidence
-		// with this conversation, without retaining abandoned requests indefinitely.
+		// with this conversation, even when the outer ctx expires first.
 		last := new(uint8)
 		*last = recentLimits
 		c.imagePollHistory.Store(key, last)
 		time.AfterFunc(time.Hour, func() { c.imagePollHistory.CompareAndDelete(key, last) })
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
 	}
 	return nil, nil, &observation
 }

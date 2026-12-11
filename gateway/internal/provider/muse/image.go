@@ -191,12 +191,12 @@ func (c *Client) runMediaTurn(ctx context.Context, cookie, promptText string, re
 	ackCh := make(chan turnAck, 1)
 	go func() {
 		defer close(ackCh)
-		first := true
+		acked := false
 		_ = turn.lines(turnCtx, func(line []byte) error {
-			if first {
-				first = false
+			if !acked {
 				var ack turnAck
 				if json.Unmarshal(line, &ack) == nil && ack.MessageID != "" {
+					acked = true
 					select {
 					case ackCh <- ack:
 					default:
@@ -628,8 +628,12 @@ func randomSuffix() string {
 
 func truncate(value string, limit int) string {
 	value = strings.TrimSpace(value)
-	if len(value) <= limit {
+	if limit <= 0 {
+		return ""
+	}
+	runes := []rune(value)
+	if len(runes) <= limit {
 		return value
 	}
-	return value[:limit] + "…"
+	return string(runes[:limit]) + "…"
 }

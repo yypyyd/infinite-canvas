@@ -870,6 +870,12 @@ func (s *V1Service) prepareChatCompletion(ctx context.Context, principal *APIPri
 			userHeld = false
 		}
 	}
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			releaseUser()
+		}
+	}()
 
 	eventID, err := s.logPendingEvent(bookCtx, "text", logicalItem, principal, prompt, "", "", "", 0, "", source, nil, false, "", "")
 	if err != nil {
@@ -921,138 +927,163 @@ func (s *V1Service) prepareChatCompletion(ctx context.Context, principal *APIPri
 				busy++
 				continue
 			}
-			current, admissionErr := s.revalidateDispatchAccount(routeCtx, pool, token.ID, "text", false)
-			if admissionErr != nil {
-				s.acctRelease(bookCtx, token.ID, eventID)
-				if errors.Is(admissionErr, ErrNoProviderAccount) || routeFailoverSafe(admissionErr) {
-					lastErr = admissionErr
-					continue
-				}
-				return nil, admissionErr
-			}
-			token = current
-			recordBookkeepingError("set chat account", s.events.SetAccount(bookCtx, eventID, token.ID, token.AccountEmail))
-			recordBookkeepingError("touch chat account", s.tokens.TouchLastUsed(bookCtx, token.ID))
-			dispatch, dispatchErr := s.models.Dispatch().Start(bookCtx, eventID, route.ID, token.ID)
-			if dispatchErr != nil {
-				s.acctRelease(bookCtx, token.ID, eventID)
-				return nil, dispatchErr
-			}
-			var responseHeader http.Header
-			var responseBody io.ReadCloser
-			responseStream := stream
-			var callErr error
-			switch pool {
-
-			case "grok":
-				var text string
-				if grok.IsBuildTextModel(upstreamModel) {
-					var accessToken string
-					accessToken, callErr = s.ensureGrokBuildCredential(ctx, token)
-					if callErr == nil {
-						text, callErr = s.grok.GenerateBuildText(ctx, accessToken, prompt, upstreamModel)
+			var attemptResp *V1ChatResponse
+			var attemptErr error
+			continuePool := false
+			func() {
+				acctHandedOff := false
+				defer func() {
+					if !acctHandedOff {
+						s.acctRelease(bookCtx, token.ID, eventID)
 					}
-				} else {
-					text, callErr = s.grok.GenerateText(ctx, token.Value, prompt, grok.ChatModeForModel(upstreamModel))
-				}
-				if callErr == nil && len(tools) > 0 && !generateTextHasToolCalls(text, tools) {
-					retryPrompt := forcedToolRetryPrompt(prompt, text, tools)
-					var retryText string
-					var retryErr error
-					if grok.IsBuildTextModel(upstreamModel) {
-						var accessToken string
-						accessToken, retryErr = s.ensureGrokBuildCredential(ctx, token)
-						if retryErr == nil {
-							retryText, retryErr = s.grok.GenerateBuildText(ctx, accessToken, retryPrompt, upstreamModel)
-						}
-					} else {
-						retryText, retryErr = s.grok.GenerateText(ctx, token.Value, retryPrompt, grok.ChatModeForModel(upstreamModel))
+				}()
+				current, admissionErr := s.revalidateDispatchAccount(routeCtx, pool, token.ID, "text", false)
+				if admissionErr != nil {
+					if errors.Is(admissionErr, ErrNoProviderAccount) || routeFailoverSafe(admissionErr) {
+						lastErr = admissionErr
+						continuePool = true
+						return
 					}
-					if retryErr == nil {
-						text = retryText
-					}
-				}
-				if callErr == nil {
-					responseHeader, responseBody = reshapeGenerateTextWithTools(modelItem.EffectiveName(), text, tools, stream)
-				}
-			case "chatgpt":
-				var text string
-				text, callErr = s.chatgpt.GenerateText(ctx, token.Value, prompt, upstreamModel)
-				if callErr == nil && len(tools) > 0 && !generateTextHasToolCalls(text, tools) {
-					retryPrompt := forcedToolRetryPrompt(prompt, text, tools)
-					if retryText, retryErr := s.chatgpt.GenerateText(ctx, token.Value, retryPrompt, upstreamModel); retryErr == nil {
-						text = retryText
-					}
-				}
-				if callErr == nil {
-					responseHeader, responseBody = reshapeGenerateTextWithTools(modelItem.EffectiveName(), text, tools, stream)
-				}
-			}
-			if callErr == nil && responseBody == nil {
-				callErr = ErrProviderExecution
-			}
-			// Every real text attempt participates in the same quota refresh
-			// contract. Text-only balances remain independent from media quota.
-			_ = s.refreshDispatchQuota(routeCtx, pool, token, "text")
-			if callErr != nil {
-				s.acctRelease(bookCtx, token.ID, eventID)
-				lastErr = callErr
-				state, failureClass := dispatchFailureClass(callErr)
-				recordBookkeepingError("finish failed chat dispatch", s.models.Dispatch().Finish(bookCtx, dispatch.ID, state, failureClass, "", publicGenerationError(callErr)))
-				recordBookkeepingError("record failed chat route", s.models.Routes().RecordAccountRouteResult(bookCtx, token.ID, route.ID, failureClass, false))
-				switch {
-				case errors.Is(callErr, grok.ErrChallenge):
-					// Statsig is process-wide and account-independent. Rotating a
-					// route would repeat the rejected signature.
-					return nil, callErr
-				case errors.Is(callErr, chatgpt.ErrAuth), errors.Is(callErr, grok.ErrAuth):
-					s.markTokenFailure(bookCtx, pool, token, "text", true, false)
-					s.coolDownAccountWithToken(pool, token)
-					continue
-				case errors.Is(callErr, grok.ErrQuotaExhausted):
-					// Grok chat throttling is separate from its media credits.
-					s.markTokenFailure(bookCtx, pool, token, "text", false, false)
-					s.coolDownAccountWithToken(pool, token)
-					continue
-				case errors.Is(callErr, chatgpt.ErrQuotaExhausted):
-					s.markTokenFailure(bookCtx, pool, token, "text", false, true)
-					s.coolDownAccountWithToken(pool, token)
-					continue
-				case errors.Is(callErr, chatgpt.ErrTemporaryUpstream), errors.Is(callErr, grok.ErrTemporaryUpstream):
-					s.markTokenFailure(bookCtx, pool, token, "text", false, false)
-					s.coolDownAccountWithToken(pool, token)
-					continue
-				default:
-					return nil, callErr
-				}
-			}
-
-			body := &chatAccountingBody{inner: responseBody, stream: responseStream}
-			body.finish = func(success bool, reason string, upstreamFailure bool) {
-				defer s.acctRelease(bookCtx, token.ID, eventID)
-				defer releaseUser()
-				elapsed := int(time.Since(startedAt).Milliseconds())
-				if success {
-					_, updateErr := s.tokens.Update(bookCtx, pool, token.ID, map[string]any{
-						"last_used_at": time.Now(), "success_total": gorm.Expr("success_total + 1"), "fails": 0,
-					})
-					recordBookkeepingError("record chat account success", updateErr)
-					recordBookkeepingError("complete chat event", s.events.UpdateStatus(bookCtx, eventID, "success", "", elapsed))
-					recordBookkeepingError("complete chat dispatch", s.models.Dispatch().Finish(bookCtx, dispatch.ID, "succeeded", "", "", nil))
-					recordBookkeepingError("record chat route success", s.models.Routes().RecordAccountRouteResult(bookCtx, token.ID, route.ID, "", true))
-					recordBookkeepingError("increment chat generation", s.models.IncrementGenerationCount(bookCtx, logicalItem.ID))
+					attemptErr = admissionErr
 					return
 				}
-				failureClass := "request"
-				if upstreamFailure {
-					s.markTokenFailure(bookCtx, pool, token, "text", false, false)
-					failureClass = "temporary"
+				token = current
+				recordBookkeepingError("set chat account", s.events.SetAccount(bookCtx, eventID, token.ID, token.AccountEmail))
+				recordBookkeepingError("touch chat account", s.tokens.TouchLastUsed(bookCtx, token.ID))
+				dispatch, dispatchErr := s.models.Dispatch().Start(bookCtx, eventID, route.ID, token.ID)
+				if dispatchErr != nil {
+					attemptErr = dispatchErr
+					return
 				}
-				recordBookkeepingError("fail chat event", s.events.UpdateStatus(bookCtx, eventID, "failed", safeStoredGenerationError(reason), elapsed))
-				recordBookkeepingError("fail chat dispatch", s.models.Dispatch().Finish(bookCtx, dispatch.ID, "failed", failureClass, "", errors.New(reason)))
-				recordBookkeepingError("record failed chat stream route", s.models.Routes().RecordAccountRouteResult(bookCtx, token.ID, route.ID, failureClass, false))
+				var responseHeader http.Header
+				var responseBody io.ReadCloser
+				responseStream := stream
+				var callErr error
+				switch pool {
+
+				case "grok":
+					var text string
+					if grok.IsBuildTextModel(upstreamModel) {
+						var accessToken string
+						accessToken, callErr = s.ensureGrokBuildCredential(ctx, token)
+						if callErr == nil {
+							text, callErr = s.grok.GenerateBuildText(ctx, accessToken, prompt, upstreamModel)
+						}
+					} else {
+						text, callErr = s.grok.GenerateText(ctx, token.Value, prompt, grok.ChatModeForModel(upstreamModel))
+					}
+					if callErr == nil && len(tools) > 0 && !generateTextHasToolCalls(text, tools) {
+						retryPrompt := forcedToolRetryPrompt(prompt, text, tools)
+						var retryText string
+						var retryErr error
+						if grok.IsBuildTextModel(upstreamModel) {
+							var accessToken string
+							accessToken, retryErr = s.ensureGrokBuildCredential(ctx, token)
+							if retryErr == nil {
+								retryText, retryErr = s.grok.GenerateBuildText(ctx, accessToken, retryPrompt, upstreamModel)
+							}
+						} else {
+							retryText, retryErr = s.grok.GenerateText(ctx, token.Value, retryPrompt, grok.ChatModeForModel(upstreamModel))
+						}
+						if retryErr == nil {
+							text = retryText
+						}
+					}
+					if callErr == nil {
+						responseHeader, responseBody = reshapeGenerateTextWithTools(modelItem.EffectiveName(), text, tools, stream)
+					}
+				case "chatgpt":
+					var text string
+					text, callErr = s.chatgpt.GenerateText(ctx, token.Value, prompt, upstreamModel)
+					if callErr == nil && len(tools) > 0 && !generateTextHasToolCalls(text, tools) {
+						retryPrompt := forcedToolRetryPrompt(prompt, text, tools)
+						if retryText, retryErr := s.chatgpt.GenerateText(ctx, token.Value, retryPrompt, upstreamModel); retryErr == nil {
+							text = retryText
+						}
+					}
+					if callErr == nil {
+						responseHeader, responseBody = reshapeGenerateTextWithTools(modelItem.EffectiveName(), text, tools, stream)
+					}
+				}
+				if callErr == nil && responseBody == nil {
+					callErr = ErrProviderExecution
+				}
+				// Every real text attempt participates in the same quota refresh
+				// contract. Text-only balances remain independent from media quota.
+				_ = s.refreshDispatchQuota(routeCtx, pool, token, "text")
+				if callErr != nil {
+					lastErr = callErr
+					state, failureClass := dispatchFailureClass(callErr)
+					recordBookkeepingError("finish failed chat dispatch", s.models.Dispatch().Finish(bookCtx, dispatch.ID, state, failureClass, "", publicGenerationError(callErr)))
+					recordBookkeepingError("record failed chat route", s.models.Routes().RecordAccountRouteResult(bookCtx, token.ID, route.ID, failureClass, false))
+					switch {
+					case errors.Is(callErr, grok.ErrChallenge):
+						// Statsig is process-wide and account-independent. Rotating a
+						// route would repeat the rejected signature.
+						attemptErr = callErr
+						return
+					case errors.Is(callErr, chatgpt.ErrAuth), errors.Is(callErr, grok.ErrAuth):
+						s.markTokenFailure(bookCtx, pool, token, "text", true, false)
+						s.coolDownAccountWithToken(pool, token)
+						continuePool = true
+						return
+					case errors.Is(callErr, grok.ErrQuotaExhausted):
+						// Grok chat throttling is separate from its media credits.
+						s.markTokenFailure(bookCtx, pool, token, "text", false, false)
+						s.coolDownAccountWithToken(pool, token)
+						continuePool = true
+						return
+					case errors.Is(callErr, chatgpt.ErrQuotaExhausted):
+						s.markTokenFailure(bookCtx, pool, token, "text", false, true)
+						s.coolDownAccountWithToken(pool, token)
+						continuePool = true
+						return
+					case errors.Is(callErr, chatgpt.ErrTemporaryUpstream), errors.Is(callErr, grok.ErrTemporaryUpstream):
+						s.markTokenFailure(bookCtx, pool, token, "text", false, false)
+						s.coolDownAccountWithToken(pool, token)
+						continuePool = true
+						return
+					default:
+						attemptErr = callErr
+						return
+					}
+				}
+
+				body := &chatAccountingBody{inner: responseBody, stream: responseStream}
+				body.finish = func(success bool, reason string, upstreamFailure bool) {
+					defer s.acctRelease(bookCtx, token.ID, eventID)
+					defer releaseUser()
+					elapsed := int(time.Since(startedAt).Milliseconds())
+					if success {
+						_, updateErr := s.tokens.Update(bookCtx, pool, token.ID, map[string]any{
+							"last_used_at": time.Now(), "success_total": gorm.Expr("success_total + 1"), "fails": 0,
+						})
+						recordBookkeepingError("record chat account success", updateErr)
+						recordBookkeepingError("complete chat event", s.events.UpdateStatus(bookCtx, eventID, "success", "", elapsed))
+						recordBookkeepingError("complete chat dispatch", s.models.Dispatch().Finish(bookCtx, dispatch.ID, "succeeded", "", "", nil))
+						recordBookkeepingError("record chat route success", s.models.Routes().RecordAccountRouteResult(bookCtx, token.ID, route.ID, "", true))
+						recordBookkeepingError("increment chat generation", s.models.IncrementGenerationCount(bookCtx, logicalItem.ID))
+						return
+					}
+					failureClass := "request"
+					if upstreamFailure {
+						s.markTokenFailure(bookCtx, pool, token, "text", false, false)
+						failureClass = "temporary"
+					}
+					recordBookkeepingError("fail chat event", s.events.UpdateStatus(bookCtx, eventID, "failed", safeStoredGenerationError(reason), elapsed))
+					recordBookkeepingError("fail chat dispatch", s.models.Dispatch().Finish(bookCtx, dispatch.ID, "failed", failureClass, "", errors.New(reason)))
+					recordBookkeepingError("record failed chat stream route", s.models.Routes().RecordAccountRouteResult(bookCtx, token.ID, route.ID, failureClass, false))
+				}
+				acctHandedOff = true
+				handedOff = true
+				attemptResp = &V1ChatResponse{Header: responseHeader, Body: body, Stream: responseStream}
+			}()
+			if continuePool {
+				continue
 			}
-			return &V1ChatResponse{Header: responseHeader, Body: body, Stream: responseStream}, nil
+			if attemptErr != nil || attemptResp != nil {
+				return attemptResp, attemptErr
+			}
 		}
 		if lastErr != nil {
 			return nil, lastErr
@@ -1188,22 +1219,33 @@ func (s *V1Service) PrepareImageRequest(ctx context.Context, principal *APIPrinc
 	lockToken := randomUpper(24)
 	lockAcquired, lockErr := s.conc.Acquire(ctx, lockKey, 1, lockToken)
 	if lockErr != nil {
+		candidate.complete(nil, lockErr)
 		s.imageJobs.CompareAndDelete(key, candidate)
 		return nil, lockErr
 	}
 	if !lockAcquired {
+		candidate.complete(nil, ErrProviderTemporary)
 		s.imageJobs.CompareAndDelete(key, candidate)
 		return s.waitForImageResult(ctx, principal, in.RequestID, fingerprint, nil)
 	}
-	response, execErr := s.prepareImageExecution(ctx, principal, in, "v1", fingerprint)
+	var response map[string]any
+	var execErr error
+	completed := false
+	defer func() {
+		if !completed {
+			candidate.complete(nil, ErrProviderExecution)
+		}
+		s.conc.Release(context.Background(), lockKey, lockToken)
+		time.AfterFunc(asyncImageJobRetention, func() { s.imageJobs.CompareAndDelete(key, candidate) })
+	}()
+	response, execErr = s.prepareImageExecution(ctx, principal, in, "v1", fingerprint)
 	if execErr != nil {
 		if existing, lookupErr := s.imageTaskFromEvent(ctx, principal, in.RequestID, fingerprint); lookupErr == nil {
 			response, execErr = s.waitForImageResult(ctx, principal, in.RequestID, fingerprint, existing)
 		}
 	}
 	candidate.complete(response, execErr)
-	s.conc.Release(context.Background(), lockKey, lockToken)
-	time.AfterFunc(asyncImageJobRetention, func() { s.imageJobs.CompareAndDelete(key, candidate) })
+	completed = true
 	return response, execErr
 }
 
@@ -1250,10 +1292,12 @@ func (s *V1Service) StartImageRequest(ctx context.Context, principal *APIPrincip
 	lockToken := randomUpper(24)
 	lockAcquired, lockErr := s.conc.Acquire(ctx, lockKey, 1, lockToken)
 	if lockErr != nil {
+		candidate.complete(nil, lockErr)
 		s.imageJobs.CompareAndDelete(key, candidate)
 		return nil, false, lockErr
 	}
 	if !lockAcquired {
+		candidate.complete(nil, ErrProviderTemporary)
 		s.imageJobs.CompareAndDelete(key, candidate)
 		if existing, err := s.imageTaskFromEvent(ctx, principal, in.RequestID, fingerprint); err == nil {
 			return existing, false, nil
@@ -1265,12 +1309,20 @@ func (s *V1Service) StartImageRequest(ctx context.Context, principal *APIPrincip
 
 	executionCtx := context.WithoutCancel(ctx)
 	go func() {
-		response, err := s.prepareImageExecution(executionCtx, principal, in, "v1", fingerprint)
-		candidate.complete(response, err)
-		s.conc.Release(context.Background(), lockKey, lockToken)
-		time.AfterFunc(asyncImageJobRetention, func() {
-			s.imageJobs.CompareAndDelete(key, candidate)
-		})
+		var response map[string]any
+		var err error
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				log.Printf("account pool: async image worker panicked (request_id=%s): %v", in.RequestID, recovered)
+				response, err = nil, ErrProviderExecution
+			}
+			candidate.complete(response, err)
+			s.conc.Release(context.Background(), lockKey, lockToken)
+			time.AfterFunc(asyncImageJobRetention, func() {
+				s.imageJobs.CompareAndDelete(key, candidate)
+			})
+		}()
+		response, err = s.prepareImageExecution(executionCtx, principal, in, "v1", fingerprint)
 	}()
 
 	return asyncImagePendingResponse(in.RequestID, s.imageTaskURL(in.RequestID, in.BaseURL)), true, nil
@@ -1555,15 +1607,22 @@ func (s *V1Service) prepareImageExecution(ctx context.Context, principal *APIPri
 		fileURL = publicImageContentURL(in.BaseURL, eventID)
 	}
 	// Register so the maintenance sweep can cancel this generation if it abandons
-	// the row; deregister on return.
+	// the row; deregister on return (or before handing off to background recovery).
 	s.inflight.Add(eventID, cancel)
-	defer s.inflight.Done(eventID)
+	inflightReleased := false
+	releaseInflight := func() {
+		if !inflightReleased {
+			inflightReleased = true
+			s.inflight.Done(eventID)
+		}
+	}
+	defer releaseInflight()
 	startedAt := time.Now()
 
 	imageBytes, upstreamURL, execErr := s.dispatchImageRoutes(genCtx, eventID, modelItem, in, aspectRatio, resolution, urlOnly)
 	if execErr != nil {
 		if noRouteFailover(execErr) {
-			if errors.Is(execErr, chatgpt.ErrContentPolicy) || errors.Is(execErr, chatgpt.ErrNoImageOutput) || errors.Is(execErr, muse.ErrTaskSubmissionUnknown) {
+			if errors.Is(execErr, chatgpt.ErrContentPolicy) || errors.Is(execErr, chatgpt.ErrNoImageOutput) || errors.Is(execErr, muse.ErrTaskSubmissionUnknown) || errors.Is(execErr, muse.ErrTaskFailed) {
 				publicErr := publicGenerationError(execErr)
 				recordBookkeepingError("finish image without output", s.events.UpdateStatus(ctx, eventID, "failed", publicErr.Error(), int(time.Since(startedAt).Milliseconds())))
 				return nil, publicErr
@@ -1582,6 +1641,7 @@ func (s *V1Service) prepareImageExecution(ctx context.Context, principal *APIPri
 				if errors.Is(execErr, chatgpt.ErrTaskAccepted) {
 					log.Printf("account pool: image event %s accepted upstream, continuing in recovery (%s)", eventID, chatgpt.FailureSummary(execErr))
 				}
+				releaseInflight()
 				if event, lookupErr := s.events.GetByID(ctx, eventID); lookupErr == nil {
 					s.startAcceptedImageRecovery(ctx, event)
 				} else {
@@ -1641,10 +1701,18 @@ func (s *V1Service) prepareImageExecution(ctx context.Context, principal *APIPri
 			return nil, ErrProviderExecution
 		}
 		// Best-effort thumbnail for list views; the image serving route falls
-		// back to the original when the thumb object is missing.
-		if thumb, terr := makeThumbnail(imageBytes); terr == nil {
-			_ = s.store.Put(genCtx, ThumbKey(relativePath), thumb, "image/jpeg")
-		}
+		// back to the original when the thumb object is missing. Build it
+		// asynchronously so thumbnail encoding never blocks image delivery.
+		thumbKey := ThumbKey(relativePath)
+		thumbBytes := imageBytes
+		store := s.store
+		go func() {
+			if thumb, terr := makeThumbnail(thumbBytes); terr == nil {
+				thumbCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				_ = store.Put(thumbCtx, thumbKey, thumb, "image/jpeg")
+			}
+		}()
 	}
 	elapsedMS := int(time.Since(startedAt).Milliseconds())
 	if err := s.events.UpdateStatus(ctx, eventID, "success", "", elapsedMS); err != nil {
@@ -1715,6 +1783,19 @@ func (s *V1Service) prepareImageExecution(ctx context.Context, principal *APIPri
 		"elapsed_ms": elapsedMS,
 		"credits":    principalCredits(principal),
 	}, nil
+}
+
+// ImageJobDone returns the completion channel for an active in-process image job,
+// or nil when no in-flight job is tracked for this request ID.
+func (s *V1Service) ImageJobDone(principal *APIPrincipal, requestID string) <-chan struct{} {
+	requestID = strings.TrimSpace(requestID)
+	if principal == nil || principal.Credential == nil || requestID == "" {
+		return nil
+	}
+	if value, ok := s.imageJobs.Load(imageJobKey(principal.Credential.ID, requestID)); ok {
+		return value.(*asyncImageJob).done
+	}
+	return nil
 }
 
 // ImageTask recovers an API image request by its idempotency key. Results are
@@ -2113,17 +2194,6 @@ type VideoContent struct {
 	AcceptRanges  string
 }
 
-// OpenVideoContent keeps the original no-range service contract for internal
-// callers. HTTP handlers use OpenVideoContentRange so browser range metadata is
-// preserved end to end.
-func (s *V1Service) OpenVideoContent(ctx context.Context, principal *APIPrincipal, id string) (io.ReadCloser, string, error) {
-	content, err := s.OpenVideoContentRange(ctx, principal, id, "")
-	if err != nil {
-		return nil, "", err
-	}
-	return content.Body, content.ContentType, nil
-}
-
 // OpenVideoContentRange streams a completed video's requested byte range.
 func (s *V1Service) OpenVideoContentRange(ctx context.Context, principal *APIPrincipal, id, rawRange string) (*VideoContent, error) {
 	_ = s.applyGlobalProxy(ctx)
@@ -2310,19 +2380,6 @@ func videoContentFromResponse(resp *http.Response, requestedRange string) (*Vide
 		Body: body, ContentType: contentType, StatusCode: resp.StatusCode,
 		ContentLength: contentLength, ContentRange: contentRange, AcceptRanges: acceptRanges,
 	}, nil
-}
-
-// OpenAdminArtifact streams a successful event artifact through the same
-// provider-aware, SSRF-hardened path used by the public API. The administrator
-// session is checked by the router; this method derives the historical API-key
-// principal solely to reuse the event ownership guard without sending that key
-// to the browser.
-func (s *V1Service) OpenAdminArtifact(ctx context.Context, id string) (io.ReadCloser, string, error) {
-	content, err := s.OpenAdminArtifactRange(ctx, id, "")
-	if err != nil {
-		return nil, "", err
-	}
-	return content.Body, content.ContentType, nil
 }
 
 // OpenAdminArtifactRange preserves video range metadata for the administrator
@@ -3180,17 +3237,19 @@ func (s *V1Service) generateAdobeVideo(ctx context.Context, eventID string, mode
 		bytes, meta, genErr := s.adobe.GenerateVideo(ctx, token.ID, token.Value, submitARP, engine, in.Prompt, aspectRatio, durationSeconds, resolution, referenceMode, upstreamModel, inputs, false)
 		if genErr == nil {
 			videoURL = strings.TrimSpace(stringValue(meta["video_url"]))
-			if downloadResult {
-				bytes, _, genErr = downloadPublicArtifact(ctx, videoURL, staticAssetHosts("adobe"), "", netguard.MediaVideo, netguard.MaxVideoBytes)
-				if genErr != nil {
-					genErr = fmt.Errorf("%w: invalid video artifact", adobe.ErrTemporaryUpstream)
-				}
-			}
 		}
 		return bytes, genErr
 	}, adobeErrClass, func(id string) (model.TokenAccount, bool) {
 		return s.refreshAdobeToken(ctx, id)
 	}, true, strings.TrimSpace(in.AccountID) == "")
+	if err == nil && downloadResult {
+		// Generation already succeeded; keep the URL and retry only download, never resubmit.
+		recordBookkeepingError("retain generated video URL", s.events.SetFile(context.WithoutCancel(ctx), eventID, videoURL))
+		data, err = downloadGeneratedArtifact(ctx, videoURL, func(ctx context.Context, url string) ([]byte, error) {
+			data, _, err := downloadPublicArtifact(ctx, url, staticAssetHosts("adobe"), "", netguard.MediaVideo, netguard.MaxVideoBytes)
+			return data, err
+		})
+	}
 	return data, videoURL, err
 }
 
@@ -3305,23 +3364,27 @@ func (s *V1Service) generateGrokImage(ctx context.Context, eventID string, model
 	}
 
 	var imageURL string
+	var winnerToken string
 	data, err := s.runPoolWithFailover(ctx, eventID, "grok", active, "image", func(token model.TokenAccount) ([]byte, error) {
 		blob, meta, genErr := s.grok.GenerateImage(ctx, token.Value, in.Prompt, aspectRatio, false)
 		if genErr == nil {
 			imageURL = strings.TrimSpace(stringValue(meta["image_url"]))
-			if !urlOnly {
-				body, contentType, openErr := s.grok.OpenAsset(ctx, token.Value, imageURL)
-				if openErr != nil {
-					return nil, openErr
-				}
-				blob, genErr = readProviderArtifact(body, contentType, netguard.MediaImage, netguard.MaxImageBytes)
-				if genErr != nil {
-					genErr = fmt.Errorf("%w: invalid image artifact", grok.ErrTemporaryUpstream)
-				}
-			}
+			winnerToken = token.Value
 		}
 		return blob, genErr
 	}, grokErrClass, nil, true)
+	if err == nil && !urlOnly {
+		// Generation already completed on Grok; download outside failover so an
+		// asset fetch blip never submits a second paid image on another account.
+		recordBookkeepingError("retain generated image URL", s.events.SetFile(context.WithoutCancel(ctx), eventID, imageURL))
+		data, err = downloadGeneratedArtifact(ctx, imageURL, func(ctx context.Context, url string) ([]byte, error) {
+			body, contentType, openErr := s.grok.OpenAsset(ctx, winnerToken, url)
+			if openErr != nil {
+				return nil, openErr
+			}
+			return readProviderArtifact(body, contentType, netguard.MediaImage, netguard.MaxImageBytes)
+		})
+	}
 	return data, imageURL, err
 }
 
@@ -3378,8 +3441,8 @@ func (s *V1Service) generateChatGPTImage(ctx context.Context, eventID string, mo
 				d, genErr = readProviderArtifact(body, contentType, netguard.MediaImage, netguard.MaxImageBytes)
 				if genErr != nil {
 					genErr = chatgpt.AcceptedFailure(stringValue(meta["conversation_id"]), genErr)
-				} else {
-					genErr = checkImageOutput(d, in.Background, in.OutputFormat)
+				} else if outErr := checkImageOutput(d, in.Background, in.OutputFormat); outErr != nil {
+					genErr = chatgpt.AcceptedFailure(stringValue(meta["conversation_id"]), outErr)
 				}
 			}
 		}
@@ -3480,7 +3543,7 @@ func (s *V1Service) generateMuseVideo(ctx context.Context, eventID string, model
 }
 
 func museErrClass(err error) (isAuth, isQuota, isTemporary, isDead bool) {
-	if errors.Is(err, muse.ErrTaskSubmissionUnknown) {
+	if errors.Is(err, muse.ErrTaskSubmissionUnknown) || errors.Is(err, muse.ErrTaskFailed) {
 		return false, false, false, false
 	}
 	return errors.Is(err, muse.ErrAuth), errors.Is(err, muse.ErrQuotaExhausted), errors.Is(err, muse.ErrTemporaryUpstream), false

@@ -51,7 +51,7 @@ func UserAuth(c *gin.Context) {
 		c.Abort()
 		return
 	}
-	if organizationID := strings.TrimSpace(c.GetHeader("X-Organization-ID")); organizationID != "" {
+	if organizationID := strings.TrimSpace(c.GetHeader("X-Organization-ID")); organizationID != "" && organizationID != user.OrganizationID {
 		organization, _, err := service.ResolveOrganizationAccess(user, organizationID)
 		if err != nil {
 			handler.FailError(c.Writer, err)

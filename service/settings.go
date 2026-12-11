@@ -174,8 +174,21 @@ func SaveSettings(settings model.Settings) (model.Settings, error) {
 	if err := validateModelChannels(settings.Private.Channels); err != nil {
 		return model.Settings{}, err
 	}
-	if err := validatePoolModelAliases(settings.Private.PoolModelAliases, saved.Private.PoolModelAliases, builtinPoolModels()); err != nil {
+	poolModels := builtinPoolModels()
+	if err := validatePoolModelAliases(settings.Private.PoolModelAliases, saved.Private.PoolModelAliases, poolModels); err != nil {
 		return model.Settings{}, err
+	}
+	savedProviderMappings := map[string][]model.PoolModelAlias{}
+	for _, src := range saved.Private.BuiltinProviders {
+		savedProviderMappings[normalizeBuiltinProvider(src.Provider)] = src.ModelMappings
+	}
+	for _, src := range settings.Private.BuiltinProviders {
+		if len(src.ModelMappings) == 0 {
+			continue
+		}
+		if err := validatePoolModelAliases(src.ModelMappings, savedProviderMappings[normalizeBuiltinProvider(src.Provider)], poolModels); err != nil {
+			return model.Settings{}, err
+		}
 	}
 	if err := validateEmailSetting(settings.Private.Email); err != nil {
 		return model.Settings{}, err
@@ -316,34 +329,35 @@ func publishedAnnouncements(setting model.AnnouncementSetting) []model.Announcem
 	return result
 }
 
-func CalculateRequestCredits(request PricingRequest) (int, error) {
-	return CalculateRequestCreditsForGroup(request, "default")
-}
-
-func CalculateRequestCreditsForGroup(request PricingRequest, userGroup string) (int, error) {
-	resolver, err := NewPricingResolver("", userGroup)
-	if err != nil {
-		return 0, err
-	}
-	result, err := resolver.Resolve(request)
-	return result.Credits, err
-}
+const maxSafeRuleCredits = math.MaxInt32
 
 func calculateRuleCredits(rule model.PricingRule, quantity int, ratio float64) int {
 	if quantity < 1 {
 		quantity = 1
 	}
-	if ratio <= 0 {
+	if ratio <= 0 || math.IsNaN(ratio) || math.IsInf(ratio, 0) {
 		ratio = 1
 	}
+	var raw float64
 	if rule.BillingMode == "ratio" {
 		modelRatio := rule.ModelRatio
-		if modelRatio <= 0 {
+		if modelRatio <= 0 || math.IsNaN(modelRatio) || math.IsInf(modelRatio, 0) {
 			modelRatio = 1
 		}
-		return int(math.Ceil(float64(quantity) * modelRatio * ratio))
+		raw = float64(quantity) * modelRatio * ratio
+	} else {
+		if rule.Credits <= 0 {
+			return 0
+		}
+		raw = float64(rule.Credits) * float64(quantity) * ratio
 	}
-	return int(math.Ceil(float64(rule.Credits*quantity) * ratio))
+	if math.IsNaN(raw) || raw <= 0 {
+		return 0
+	}
+	if math.IsInf(raw, 1) || raw >= float64(maxSafeRuleCredits) {
+		return maxSafeRuleCredits
+	}
+	return int(math.Ceil(raw))
 }
 
 // normalizePricingRules cleans rules and moves rules keyed by legacy
@@ -788,16 +802,8 @@ func normalizePricingRequest(request PricingRequest) PricingRequest {
 	request.Modality = normalizePricingToken(request.Modality)
 	request.Operation = normalizePricingToken(request.Operation)
 	request.Unit = normalizePricingToken(request.Unit)
-	request.ResolutionTier = normalizeResolutionTier(request.ResolutionTier)
+	request.ResolutionTier = resolveEffectiveResolutionTier(request.Modality, request.ResolutionTier, request.Resolution, request.Size)
 	request.AspectRatio = normalizeVideoAspectRatio(firstPricingNonEmpty(request.AspectRatio, request.Size))
-	if request.ResolutionTier == "" {
-		switch request.Modality {
-		case "image":
-			request.ResolutionTier = normalizeImageResolutionTier(request.Size)
-		case "video":
-			request.ResolutionTier = normalizeVideoResolutionTier(firstPricingNonEmpty(request.Resolution, request.Size))
-		}
-	}
 	if request.Quantity < 1 {
 		request.Quantity = 1
 	}
@@ -830,10 +836,7 @@ func VideoBillingUnitAndQuantity(modelName string, resolutionTier string, resolu
 
 func videoBillingUnitAndQuantityFromRules(rules []model.PricingRule, modelName string, resolutionTier string, resolution string, duration int) (string, int) {
 	modelName = strings.TrimSpace(modelName)
-	tier := normalizeResolutionTier(resolutionTier)
-	if tier == "" {
-		tier = normalizeVideoResolutionTier(resolution)
-	}
+	tier := resolveEffectiveResolutionTier("video", resolutionTier, resolution, "")
 	if duration < 1 {
 		duration = 1
 	}
@@ -940,6 +943,124 @@ func normalizeModelAspectRatios(items map[string][]string) map[string][]string {
 
 func normalizePricingToken(value string) string {
 	return strings.ToLower(strings.TrimSpace(value))
+}
+
+func resolveEffectiveResolutionTier(modality, resolutionTier, resolution, size string) string {
+	switch modality {
+	case "image":
+		best := explicitImageResolutionTier(resolutionTier)
+		if resTier := explicitImageResolutionTier(resolution); resTier != "" {
+			best = higherResolutionTier(best, resTier)
+		}
+		if sizeTier := explicitImageResolutionTier(size); sizeTier != "" {
+			best = higherResolutionTier(best, sizeTier)
+		}
+		if best == "" {
+			return "1k"
+		}
+		return best
+	case "video":
+		best := explicitVideoResolutionTier(resolutionTier)
+		if resTier := explicitVideoResolutionTier(resolution); resTier != "" {
+			best = higherResolutionTier(best, resTier)
+		}
+		if sizeTier := explicitVideoResolutionTier(size); sizeTier != "" {
+			best = higherResolutionTier(best, sizeTier)
+		}
+		if best == "" {
+			return "720p"
+		}
+		return best
+	default:
+		return normalizeResolutionTier(resolutionTier)
+	}
+}
+
+func explicitImageResolutionTier(value string) string {
+	token := normalizePricingToken(value)
+	if token == "" {
+		return ""
+	}
+	if _, _, ok := parsePricingDimensions(token); ok {
+		return normalizeImageResolutionTier(token)
+	}
+	switch normalizeResolutionTier(token) {
+	case "1k":
+		return "1k"
+	case "2k":
+		return "2k"
+	case "4k":
+		return "4k"
+	default:
+		return ""
+	}
+}
+
+func explicitVideoResolutionTier(value string) string {
+	token := normalizePricingToken(value)
+	if token == "" || token == "auto" {
+		return ""
+	}
+	if width, height, ok := parsePricingDimensions(token); ok {
+		longSide, shortSide := max(width, height), min(width, height)
+		switch {
+		case longSide >= 3840 || shortSide >= 2160:
+			return "4k"
+		case shortSide >= 1080 || longSide >= 1920:
+			return "1080p"
+		case shortSide >= 720 || longSide >= 1280:
+			return "720p"
+		default:
+			return "480p"
+		}
+	}
+	if strings.Contains(token, ":") {
+		return ""
+	}
+	switch normalizeVideoResolutionTier(token) {
+	case "480p":
+		return "480p"
+	case "720p":
+		return "720p"
+	case "1080p":
+		return "1080p"
+	case "4k":
+		return "4k"
+	default:
+		return ""
+	}
+}
+
+func resolutionTierRank(tier string) int {
+	switch tier {
+	case "480p":
+		return 1
+	case "720p":
+		return 2
+	case "1080p":
+		return 3
+	case "1k":
+		return 10
+	case "2k":
+		return 20
+	case "4k":
+		return 40
+	default:
+		return 0
+	}
+}
+
+func higherResolutionTier(a, b string) string {
+	if a == "" {
+		return b
+	}
+	if b == "" {
+		return a
+	}
+	if resolutionTierRank(b) > resolutionTierRank(a) {
+		return b
+	}
+	return a
 }
 
 func normalizeResolutionTier(value string) string {

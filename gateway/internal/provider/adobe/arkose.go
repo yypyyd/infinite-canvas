@@ -1,10 +1,13 @@
 package adobe
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,7 +35,82 @@ var arkoseProfile json.RawMessage
 
 var ErrGenerationSession = fmt.Errorf("%w: Adobe generation session unavailable", ErrTemporaryUpstream)
 
-var arkoseEncryptionSlots = make(chan struct{}, 4)
+var (
+	arkoseEncryptionSlots = make(chan struct{}, 4)
+	arkoseWorkerIdlePool  = make(chan *arkoseNodeWorker, 4)
+)
+
+const arkoseWorkerMaxUses = 500
+
+type arkoseNodeWorker struct {
+	cmd       *exec.Cmd
+	stdin     io.WriteCloser
+	stdout    *bufio.Reader
+	sourceKey string
+	uses      int
+}
+
+func startArkoseNodeWorker() (*arkoseNodeWorker, error) {
+	node := strings.TrimSpace(os.Getenv("ADOBE_NODE_BINARY"))
+	if node == "" {
+		node = "node"
+	}
+	cmd := exec.Command(node, "--max-old-space-size=128", "-e", arkoseEncryptScript)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		return nil, err
+	}
+	return &arkoseNodeWorker{
+		cmd:    cmd,
+		stdin:  stdin,
+		stdout: bufio.NewReaderSize(stdout, 64<<10),
+	}, nil
+}
+
+func (w *arkoseNodeWorker) close() {
+	if w == nil {
+		return
+	}
+	_ = w.stdin.Close()
+	if w.cmd != nil && w.cmd.Process != nil {
+		_ = w.cmd.Process.Kill()
+		_ = w.cmd.Wait()
+	}
+}
+
+func acquireArkoseWorker() (*arkoseNodeWorker, bool, error) {
+	select {
+	case w := <-arkoseWorkerIdlePool:
+		return w, true, nil
+	default:
+		w, err := startArkoseNodeWorker()
+		return w, false, err
+	}
+}
+
+func releaseArkoseWorker(w *arkoseNodeWorker) {
+	if w == nil {
+		return
+	}
+	if w.uses >= arkoseWorkerMaxUses {
+		w.close()
+		return
+	}
+	select {
+	case arkoseWorkerIdlePool <- w:
+	default:
+		w.close()
+	}
+}
 
 type encryptedArkose struct {
 	Data      string `json:"data"`
@@ -44,15 +122,16 @@ type encryptedArkose struct {
 
 var arkoseSDKCache struct {
 	sync.Mutex
-	source  string
-	expires time.Time
+	source    string
+	sourceKey string
+	expires   time.Time
 }
 
 // generationSession obtains a fresh server-issued token on the same HTTP client
 // and egress as submission. Node performs only the SDK's encryption; no browser
 // or remote browser service is started and no stored ARP is trusted as fresh.
 func generationSession(ctx context.Context, sess *tlsSession) (string, error) {
-	source, err := loadArkoseSDK(ctx, sess)
+	source, sourceKey, err := loadArkoseSDK(ctx, sess)
 	if err != nil {
 		log.Printf("adobe generation session stage=sdk error=%v", err)
 		return "", err
@@ -62,8 +141,10 @@ func generationSession(ctx context.Context, sess *tlsSession) (string, error) {
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
-	encrypted, err := encryptArkose(ctx, source, sess.fp.userAgent)
-	<-arkoseEncryptionSlots
+	encrypted, err := func() (encryptedArkose, error) {
+		defer func() { <-arkoseEncryptionSlots }()
+		return encryptArkose(ctx, source, sourceKey, sess.fp.userAgent)
+	}()
 	if err != nil {
 		log.Printf("adobe generation session stage=encrypt error=%v", err)
 		return "", err
@@ -75,41 +156,96 @@ func generationSession(ctx context.Context, sess *tlsSession) (string, error) {
 	return token, err
 }
 
-func encryptArkose(ctx context.Context, source, userAgent string) (encryptedArkose, error) {
-	var encrypted encryptedArkose
-	input, err := json.Marshal(map[string]any{
-		"source": source, "profile": arkoseProfile,
-		"userAgent": userAgent, "publicKey": fireflyArkoseKey,
-	})
-	if err != nil {
-		return encrypted, ErrGenerationSession
+func encryptArkose(ctx context.Context, source, sourceKey, userAgent string) (encryptedArkose, error) {
+	for attempt := 0; attempt < 2; attempt++ {
+		worker, reused, err := acquireArkoseWorker()
+		if err != nil {
+			return encryptedArkose{}, fmt.Errorf("%w: Node.js process could not start", ErrGenerationSession)
+		}
+		encrypted, transportErr, err := runArkoseWorkerRequest(ctx, worker, source, sourceKey, userAgent)
+		if err == nil {
+			releaseArkoseWorker(worker)
+			return encrypted, nil
+		}
+		worker.close()
+		if reused && transportErr && attempt == 0 && ctx.Err() == nil {
+			continue
+		}
+		return encryptedArkose{}, err
 	}
+	return encryptedArkose{}, ErrGenerationSession
+}
+
+func runArkoseWorkerRequest(ctx context.Context, w *arkoseNodeWorker, source, sourceKey, userAgent string) (encryptedArkose, bool, error) {
+	var encrypted encryptedArkose
+	payload := map[string]any{
+		"sourceKey": sourceKey,
+		"profile":   arkoseProfile,
+		"userAgent": userAgent,
+		"publicKey": fireflyArkoseKey,
+	}
+	if w.sourceKey != sourceKey {
+		payload["source"] = source
+	}
+	line, err := json.Marshal(payload)
+	if err != nil {
+		return encrypted, false, ErrGenerationSession
+	}
+	line = append(line, '\n')
+
 	runCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	node := strings.TrimSpace(os.Getenv("ADOBE_NODE_BINARY"))
-	if node == "" {
-		node = "node"
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-runCtx.Done():
+			if w.cmd != nil && w.cmd.Process != nil {
+				_ = w.cmd.Process.Kill()
+			}
+		case <-done:
+		}
+	}()
+
+	if _, err := w.stdin.Write(line); err != nil {
+		if runCtx.Err() != nil {
+			return encrypted, false, fmt.Errorf("%w: SDK computation timed out or was canceled", ErrGenerationSession)
+		}
+		return encrypted, true, fmt.Errorf("%w: worker stdin failed", ErrGenerationSession)
 	}
-	cmd := exec.CommandContext(runCtx, node, "--max-old-space-size=128", "-e", arkoseEncryptScript)
-	cmd.Stdin = bytes.NewReader(input)
-	result, err := cmd.Output()
+	replyBytes, err := w.stdout.ReadBytes('\n')
 	if err != nil {
 		if runCtx.Err() != nil {
-			return encrypted, fmt.Errorf("%w: SDK computation timed out or was canceled", ErrGenerationSession)
+			return encrypted, false, fmt.Errorf("%w: SDK computation timed out or was canceled", ErrGenerationSession)
 		}
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			if exitErr.ExitCode() == 2 {
-				return encrypted, fmt.Errorf("%w: unsupported SDK encryption entry or exports", ErrGenerationSession)
-			}
-			return encrypted, fmt.Errorf("%w: SDK computation failed (exit=%d)", ErrGenerationSession, exitErr.ExitCode())
+		return encrypted, true, fmt.Errorf("%w: worker stdout failed", ErrGenerationSession)
+	}
+	var reply struct {
+		OK     bool            `json:"ok"`
+		Stage  string          `json:"stage"`
+		Error  string          `json:"error"`
+		Result encryptedArkose `json:"result"`
+	}
+	if json.Unmarshal(replyBytes, &reply) != nil {
+		return encrypted, false, fmt.Errorf("%w: invalid SDK output (bytes=%d valid_json=%t)", ErrGenerationSession, len(replyBytes), json.Valid(replyBytes))
+	}
+	if !reply.OK {
+		if reply.Stage == "need_source" {
+			w.sourceKey = ""
+			return encrypted, true, fmt.Errorf("%w: worker requested SDK reload", ErrGenerationSession)
 		}
-		return encrypted, fmt.Errorf("%w: Node.js process could not start", ErrGenerationSession)
+		if reply.Stage == "sdk" {
+			return encrypted, false, fmt.Errorf("%w: unsupported SDK encryption entry or exports", ErrGenerationSession)
+		}
+		return encrypted, false, fmt.Errorf("%w: SDK computation failed (%s)", ErrGenerationSession, reply.Error)
 	}
-	if json.Unmarshal(result, &encrypted) != nil || encrypted.Data == "" || encrypted.Timestamp <= 0 || encrypted.SessionID == "" || encrypted.BuildID == "" || encrypted.Version == "" {
-		return encrypted, fmt.Errorf("%w: invalid SDK output (bytes=%d valid_json=%t)", ErrGenerationSession, len(result), json.Valid(result))
+	encrypted = reply.Result
+	if encrypted.Data == "" || encrypted.Timestamp <= 0 || encrypted.SessionID == "" || encrypted.BuildID == "" || encrypted.Version == "" {
+		return encrypted, false, fmt.Errorf("%w: invalid SDK output (bytes=%d valid_json=true)", ErrGenerationSession, len(replyBytes))
 	}
-	return encrypted, nil
+	w.sourceKey = sourceKey
+	w.uses++
+	return encrypted, false, nil
 }
 
 func requestArkoseSession(ctx context.Context, sess *tlsSession, encrypted encryptedArkose) (string, error) {
@@ -172,26 +308,28 @@ func passiveArkoseToken(token string) bool {
 	return fields["pk"] == fireflyArkoseKey && fields["sup"] == "1"
 }
 
-func loadArkoseSDK(ctx context.Context, sess *tlsSession) (string, error) {
+func loadArkoseSDK(ctx context.Context, sess *tlsSession) (string, string, error) {
 	arkoseSDKCache.Lock()
 	defer arkoseSDKCache.Unlock()
 	if arkoseSDKCache.source != "" && time.Now().Before(arkoseSDKCache.expires) {
-		return arkoseSDKCache.source, nil
+		return arkoseSDKCache.source, arkoseSDKCache.sourceKey, nil
 	}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, fireflyArkoseHost+"/v2/"+fireflyArkoseKey+"/api.js", nil)
 	req.Header = http.Header{"user-agent": {sess.fp.userAgent}, "referer": {"https://firefly.adobe.com/"}, "accept": {"*/*"}}
 	resp, err := sess.client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("%w: SDK transport failed", ErrGenerationSession)
+		return "", "", fmt.Errorf("%w: SDK transport failed", ErrGenerationSession)
 	}
 	defer resp.Body.Close()
 	source, err := io.ReadAll(io.LimitReader(resp.Body, (2<<20)+1))
 	if err != nil || resp.StatusCode != http.StatusOK || len(source) > 2<<20 || !bytes.Contains(source, []byte(",Pn=n(4166),In=n(2389)")) {
-		return "", fmt.Errorf("%w: unsupported SDK response (HTTP %d read_failed=%t bytes=%d marker=%t)", ErrGenerationSession, resp.StatusCode, err != nil, len(source), bytes.Contains(source, []byte(",Pn=n(4166),In=n(2389)")))
+		return "", "", fmt.Errorf("%w: unsupported SDK response (HTTP %d read_failed=%t bytes=%d marker=%t)", ErrGenerationSession, resp.StatusCode, err != nil, len(source), bytes.Contains(source, []byte(",Pn=n(4166),In=n(2389)")))
 	}
+	sum := sha256.Sum256(source)
 	arkoseSDKCache.source = string(source)
+	arkoseSDKCache.sourceKey = hex.EncodeToString(sum[:])
 	arkoseSDKCache.expires = time.Now().Add(time.Hour)
-	return arkoseSDKCache.source, nil
+	return arkoseSDKCache.source, arkoseSDKCache.sourceKey, nil
 }
 
 func isGPTImage2(modelID string) bool {

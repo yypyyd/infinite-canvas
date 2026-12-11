@@ -152,9 +152,40 @@ func truncateVideoRenderError(message string) string {
 	return message
 }
 
+func validVideoShotID(id string) bool {
+	if len(id) == 0 || len(id) > 64 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		isDigit := c >= '0' && c <= '9'
+		if !isAlpha && !isDigit && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func safeWorkDirFilePath(workDir, name string) (string, error) {
+	if name == "" || strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
+		return "", fmt.Errorf("invalid work file name: %q", name)
+	}
+	base := filepath.Clean(workDir)
+	dest := filepath.Join(base, name)
+	rel, err := filepath.Rel(base, dest)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("work file path escapes workDir: %q", name)
+	}
+	return dest, nil
+}
+
 func materializeVideoRenderAssets(ctx context.Context, organizationID, workDir string, timeline model.VideoTimeline) (map[string]string, string, error) {
 	shotFiles := map[string]string{}
 	for _, shot := range timeline.Shots {
+		if !validVideoShotID(shot.ID) {
+			return nil, "", fmt.Errorf("invalid shot id: %q", shot.ID)
+		}
 		path, err := downloadOrganizationFileTo(ctx, organizationID, shot.Source.StorageKey, workDir, "shot-"+shot.ID)
 		if err != nil {
 			return nil, "", err
@@ -184,7 +215,10 @@ func downloadOrganizationFileTo(ctx context.Context, organizationID, storageKey,
 	if ext == "" {
 		ext = assetFileExt(item.MimeType)
 	}
-	dest := filepath.Join(workDir, basename+ext)
+	dest, err := safeWorkDirFilePath(workDir, basename+ext)
+	if err != nil {
+		return "", err
+	}
 	setting, err := currentUserStorageSetting()
 	if err != nil {
 		return "", err

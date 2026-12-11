@@ -1,17 +1,17 @@
 "use client";
 
+import { memo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { cn } from "@/lib/utils";
-import { useThemeStore } from "@/stores/use-theme-store";
+import { useThemeStore, type ThemeName } from "@/stores/use-theme-store";
 
 const REMARK_PLUGINS = [remarkGfm];
 
-export function CanvasAgentMarkdown({ text, compact = false, muted = false }: { text: string; compact?: boolean; muted?: boolean }) {
-    const theme = canvasThemes[useThemeStore((state) => state.theme)];
-    const components: Components = {
+function buildMarkdownComponents(theme: (typeof canvasThemes)[ThemeName]): Components {
+    return {
         p: ({ children }) => <p className="my-1.5 first:mt-0 last:mb-0">{children}</p>,
         ul: ({ children }) => <ul className="my-1.5 list-disc space-y-1 pl-5">{children}</ul>,
         ol: ({ children }) => <ol className="my-1.5 list-decimal space-y-1 pl-5">{children}</ol>,
@@ -63,11 +63,21 @@ export function CanvasAgentMarkdown({ text, compact = false, muted = false }: { 
             </td>
         ),
     };
+}
+
+const COMPONENTS_BY_THEME: Record<ThemeName, Components> = {
+    light: buildMarkdownComponents(canvasThemes.light),
+    dark: buildMarkdownComponents(canvasThemes.dark),
+};
+
+export const CanvasAgentMarkdown = memo(function CanvasAgentMarkdown({ text, compact = false, muted = false }: { text: string; compact?: boolean; muted?: boolean }) {
+    const themeName = useThemeStore((state) => state.theme);
+    const theme = canvasThemes[themeName];
     return (
         <div className={cn("min-w-0 break-words [overflow-wrap:anywhere]", compact ? "text-[13px] leading-6" : "text-sm leading-7")} style={{ color: muted ? theme.node.muted : theme.node.text }}>
-            <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
+            <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={COMPONENTS_BY_THEME[themeName]}>
                 {text}
             </ReactMarkdown>
         </div>
     );
-}
+});

@@ -53,28 +53,6 @@ func (idx routeAccountCountIndex) lookup(routeID, pool string) (total, healthy i
 	return counts[0], counts[1]
 }
 
-// routeAccountCounts replaces two COUNT queries per route. Errors degrade to
-// zero counts, as the previous implementation ignored count errors too.
-func (s *AdminConsoleService) routeAccountCounts(ctx context.Context) routeAccountCountIndex {
-	byRoute := s.db.Migrator().HasTable(&model.AccountModelRoute{})
-	healthy := "COUNT(*) FILTER (WHERE provider_accounts.status = 'active' AND provider_accounts.dead = false) AS healthy"
-	var rows []routeAccountCountRow
-	query := s.db.WithContext(ctx).Model(&model.TokenAccount{})
-	if byRoute {
-		query = query.Select("amr.model_route_id AS route_id, provider_accounts.pool AS pool, COUNT(*) AS total, "+healthy).
-			Joins("JOIN account_model_routes amr ON amr.account_id = provider_accounts.id").
-			Where("amr.enabled = ? AND amr.entitled = ?", true, true).
-			Group("amr.model_route_id, provider_accounts.pool")
-	} else {
-		query = query.Select("provider_accounts.pool AS pool, COUNT(*) AS total, " + healthy).
-			Group("provider_accounts.pool")
-	}
-	if err := query.Scan(&rows).Error; err != nil {
-		rows = nil
-	}
-	return newRouteAccountCountIndex(byRoute, rows)
-}
-
 // usableCatalogRoutes keeps only routes the dispatcher could serve right now:
 // the provider pool is enabled and at least one account is dispatchable for
 // the route. /v1/models therefore lists only models that currently work; the

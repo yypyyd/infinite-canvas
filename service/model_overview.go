@@ -372,6 +372,23 @@ func buildModelOverview(settings model.Settings, routes []gateway.RouteDetail, r
 					}
 					renamed = renamed || cm.UpstreamModel == name
 				}
+				if !renamed && provider != "" {
+					for _, src := range settings.Private.BuiltinProviders {
+						if normalizeBuiltinProvider(src.Provider) != provider {
+							continue
+						}
+						mappings := src.ModelMappings
+						if mappings == nil {
+							mappings = settings.Private.PoolModelAliases
+						}
+						for _, alias := range normalizePoolModelAliases(mappings) {
+							if alias.Enabled && alias.Target == name && alias.Name != "" && alias.Name != name {
+								renamed = true
+								break
+							}
+						}
+					}
+				}
 				// An alias is exposed only by the provider that defines it, and a
 				// provider that renamed this model no longer supplies its original name.
 				if !hasModel && (name != target || renamed) {

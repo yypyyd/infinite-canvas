@@ -17,10 +17,25 @@ import (
 
 type ModelRouteRepository struct {
 	db *gorm.DB
-	// tablesReady caches a positive routing-table probe. Migrations only ever
-	// add these tables, so once present the two catalog queries per call (on
-	// the dispatch hot path via MatchRoutes) can be skipped.
-	tablesReady atomic.Bool
+	// tablesReady / accountRoutesReady cache positive routing-table probes.
+	// Migrations only ever add these tables, so once present the catalog queries
+	// per call on the dispatch hot path are skipped.
+	tablesReady        atomic.Bool
+	accountRoutesReady atomic.Bool
+}
+
+func (r *ModelRouteRepository) hasAccountRoutesTable() bool {
+	if r == nil || r.db == nil {
+		return false
+	}
+	if r.accountRoutesReady.Load() {
+		return true
+	}
+	if r.db.Migrator().HasTable(&model.AccountModelRoute{}) {
+		r.accountRoutesReady.Store(true)
+		return true
+	}
+	return false
 }
 
 func NewModelRouteRepository(db *gorm.DB) *ModelRouteRepository {
@@ -208,7 +223,7 @@ func (r *ModelRouteRepository) accountAllowsRoute(ctx context.Context, accountID
 	if strings.TrimSpace(accountID) == "" || strings.TrimSpace(routeID) == "" {
 		return false, nil
 	}
-	if r == nil || r.db == nil || !r.db.Migrator().HasTable(&model.AccountModelRoute{}) {
+	if !r.hasAccountRoutesTable() {
 		return true, nil // compatibility until account entitlements are imported
 	}
 	var binding model.AccountModelRoute
@@ -251,7 +266,7 @@ func (r *ModelRouteRepository) AccountRoute(ctx context.Context, accountID, rout
 	if strings.TrimSpace(accountID) == "" || strings.TrimSpace(routeID) == "" {
 		return nil, gorm.ErrRecordNotFound
 	}
-	if r == nil || r.db == nil || !r.db.Migrator().HasTable(&model.AccountModelRoute{}) {
+	if !r.hasAccountRoutesTable() {
 		return nil, gorm.ErrRecordNotFound
 	}
 	var binding model.AccountModelRoute
@@ -269,7 +284,7 @@ func (r *ModelRouteRepository) AccountRoutesForRoute(ctx context.Context, accoun
 	if len(accountIDs) == 0 || strings.TrimSpace(routeID) == "" {
 		return out, nil
 	}
-	if r == nil || r.db == nil || !r.db.Migrator().HasTable(&model.AccountModelRoute{}) {
+	if !r.hasAccountRoutesTable() {
 		return out, gorm.ErrRecordNotFound
 	}
 	var bindings []model.AccountModelRoute
@@ -285,7 +300,7 @@ func (r *ModelRouteRepository) AccountRoutesForRoute(ctx context.Context, accoun
 }
 
 func (r *ModelRouteRepository) GetRoute(ctx context.Context, routeID string) (*model.ModelRoute, error) {
-	if r == nil || r.db == nil || strings.TrimSpace(routeID) == "" || !r.db.Migrator().HasTable(&model.ModelRoute{}) {
+	if r == nil || r.db == nil || strings.TrimSpace(routeID) == "" || !r.hasRoutingTables() {
 		return nil, gorm.ErrRecordNotFound
 	}
 	var route model.ModelRoute
@@ -317,7 +332,7 @@ func (r *ModelRouteRepository) SetAccountRoute(ctx context.Context, binding *mod
 // create_task outcomes - those are pending recovery, not demotions (see
 // routeBookkeepingAfterDispatch).
 func (r *ModelRouteRepository) RecordAccountRouteResult(ctx context.Context, accountID, routeID, failureClass string, success bool) error {
-	if strings.TrimSpace(accountID) == "" || strings.TrimSpace(routeID) == "" || r == nil || r.db == nil || !r.db.Migrator().HasTable(&model.AccountModelRoute{}) {
+	if strings.TrimSpace(accountID) == "" || strings.TrimSpace(routeID) == "" || !r.hasAccountRoutesTable() {
 		return nil
 	}
 	now := time.Now()

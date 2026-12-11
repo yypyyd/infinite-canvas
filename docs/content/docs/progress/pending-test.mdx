@@ -5,6 +5,29 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## 隐式不变量反例修复、属性测试套件与代码库瘦身
+
+- **核心后端计费、账本与安全边界修复**：
+  - 计费防篡改与防溢出：`calculateRuleCredits` 增加溢出保护并封顶，请求层统一校验 `n`（1–16）与视频时长（1–600s）并对齐 `seconds > duration > videoSeconds` 优先级；`resolveEffectiveResolutionTier` 禁止客户端通过 `resolutionTier` 对图片/视频实际规格降档计费；图片与同步响应改为先成功结算任务再写回响应体，视频 `/content` 仅在归档与任务更新双成功时标记 `success`。
+  - 账本与并发一致性：`TransferCreditsToOrganization` 强制校验可用未冻结算力 `credits - reserved_credits`；`SaveUser` 仅更新可编辑资料字段不再覆写资金/算力列，新增事务内原子 `AdjustUserCredits`；`CancelBatchProductionJob` 与重试耗尽路径事务内同步失败并退还关联运行中 `generation_tasks`；`ListLateDeliveryCandidatesForChannels` 排除批量生产任务；`SettleHeldCredits` 共享组织路径补齐跨月预算锁与重置；`CreateBatchGenerationTaskWithCharge` 扣减 `released_credits` 并接入 SQLite 锁冲突重试。
+  - 多租户与隔离边界：`/api/v1/videos/:id*` 严格校验 `videoID` 格式并要求当前用户/组织任务归属，阻断跨租户 IDOR 与上游路径穿越；视频工程镜头下载校验 `shotID` 与工作目录包含边界；画布 Agent 拒绝非法 `runID` 字符并阻断客户端伪造认领/提交服务端与后台工具结果；AI 响应与云端 `HEAD /api/workspace/files/:storageKey` 剥离上游缓存头并强制私有缓存策略；修复旧号池渠道与模型概览在重命名别名后仍暴露原名、以及单供应源清空 `ModelMappings: []` 时误继承全局别名的问题。
+- **网关号池、租赁与 Provider 协议修复**：
+  - 调度与租约：`prepareChatCompletion`、`PrepareImageRequest`/`StartImageRequest`、`arkoseEncryptionSlots` 均补齐 `defer`（含 panic 保护）释放租约；`startAcceptedImageRecovery` 前先释放请求级 in-flight 锁；Redis 并发 Lua 脚本补齐 `ZSCORE` 幂等重入；ChatGPT 图像调度将 `ImageDispatchRound` 与派发次数优先级提到 `known` 之前并改为先筛选后轮转；`AbandonVideoJob` 同步关闭活跃 `dispatch_attempts` 且 `ListAcceptedVideos`/`MarkVideoReady` 跳过已放弃事件；修复 `AdobeFreeAccount()` 误将未探测付费账号归类为免费账号、`RecoverQuota` 复活已耗尽免费号、以及 `pool_dispatch` 吞掉持久错误等问题。
+  - Provider 边界：Adobe 直连路径不再触发住宅代理提取，合并 `submitJob`/`pollJob` 并为轮询增加 `taste_exhausted` 判定、5 次临时故障重试与可取消休眠，将产物下载移出换号重试；Grok 生图下载移出换号重试；Muse 修复单帧响应 `waitHead` 竞态、空流/超限截断、重装帧去重与大小上限、UTF-8 截断以及 `ErrTaskFailed` 不再跨号重发；ChatGPT 拒绝检测跳过推理链 `analysis`/`thoughts`/`reasoning_recap`，`Retry-After` 退避封顶 10 分钟，并保留限流计数与前台 `AcceptedFailure`。
+- **Go 属性测试与模糊测试（已本地通过）**：
+  - 引入 `pgregory.net/rapid` 与 Go `testing/synctest` / `testing.F`，新增 7 组属性测试套件（`handler/ai_billing_security_pbt_test.go`、`service/billing_tenant_pbt_test.go`、`repository/ledger_pbt_test.go`、`gateway/internal/service/pool_invariants_pbt_test.go`、`gateway/internal/provider/muse/tunnel_pbt_test.go`、`gateway/internal/provider/adobe/adobe_pbt_test.go`、`gateway/internal/provider/chatgpt/chatgpt_pbt_test.go`），覆盖计费/账本/租约/路由/协议核心不变量，`go test` 全部通过。
+- **代码库安全瘦身与去重**：
+  - 清理 12 个零引用死文件与约 990 行未调用 Go 死函数，移除未使用的 `class-variance-authority` 依赖；将 6,121 行 `china-ip-ranges.ts` 转为紧凑 JSON 数据文件并修复 `proxy.ts` 三处 IP 匹配缺陷（`blockChinaAccess` 短路、IPv4-mapped IPv6 私有地址、7 段非法 IPv6）。
+  - Grok 改用标准库 `protowire` 替换手写 protobuf 解析；管理后台 4 个列表 Hook 统一复用 `useAdminQuery`；AI 生图与 AI 视频工作台抽取共用失败卡片、执行日志与参考图排序组件 `generation-workbench-shared.tsx`。
+- **P0 / P1 全链路性能优化**：
+  - **进程内即时通知与多级缓存**：内置号池生图恢复新增进程内 `WaitImageTask` 完成通道（免除 5s 盲睡），画布 Agent 后台生成新增 `subscribeGenerationTask` 结算唤醒（免除 3s 盲查 DB）；主站 `GetSettings` 增加 5s 原子内存快照缓存与写时失效；网关 `SiteSettingRepository` 增加 5s 本地缓存 + `GetValues` 批量查询（`loadProviderProxies` 折叠为 0/1 次查询），`ModelRouteRepository` 缓存 `accountRoutesReady` 消除每次请求 4–5 次 `information_schema` 查询，`BannedWordRepository` 增加 15s 内存缓存。
+  - **Adobe Arkose 常驻 Node Worker 池**：`arkose_encrypt.cjs` 与 `arkose.go` 改为最多 4 个常驻 NDJSON Node 进程池，按 `sourceKey` 复用已编译 VM 沙盒并跳过重复传输 1–2 MB SDK 源码，保持 `stdout.write` 回调完整输出（已通过 >18 KB 管道输出与热复用单测）。
+  - **数据库、工作区与鉴权优化**：配置 SQLite/PG/MySQL 连接池与 SQLite WAL `busy_timeout`/`synchronous=NORMAL`/`cache_size`/`temp_store=MEMORY`；启动旧组织回填改为按表空值探测免除 `6×N` 逐用户更新；为 `credit_logs`、`generation_tasks`、`user_file_references`、`dispatch_attempts` 补齐高频复合索引；工作区保存改为按文件引用 diff 增量更新且异步 30s 防抖 GC，本地上传缓存 `(path, size, mtime) -> sha256` 避免二次全量哈希；`UserAuth` 与 `EnsureSessionOrganization`/`ResolveOrganizationAccess` 合并为单次 JOIN 查询并在默认组织未切换时跳过重复鉴权查询。
+  - **图像/归档/前端渲染与轮询优化**：`applyDeAI` 改为 `draw.Draw` + 256 项 LUT + `xorshift64*` + `png.BestSpeed`；网关生图缩略图改为异步写入不阻塞出图返回，主站本地缩略图接入 `singleflight` 并供 Agent 规划预览直接复用 `.thumb.jpg`；多图归档支持 4 路并发有序归档，本地已归档媒体改为 `http.ServeContent` 直出免除公网自回环代理，批量结果下载复用单例 `http.Transport`；画布 `CanvasNode` 增加值比较 `React.memo` 并将长按 `window` 监听改为按需挂载，`getConnectionDropTarget` 降为 O(N)，视口平移/缩放改为 5s 防抖保存，`CanvasAssistantPanel`/`CanvasAgentMarkdown`/消息行接入 `memo` 与主题缓存，后台空转轮询调至 60s，SSR 主题预取加 400ms 超时兜底。
+- **待人工验证**：
+  - 验证 AI 生图/视频正常扣费、高分辨率不可降档、批量生产取消后运行中任务自动退款、跨账号查询他人视频 ID 返回拒绝、画布助手服务端工具不可被客户端伪造提交。
+  - 验证 `/image`、`/video` 工作台失败卡片/日志/参考图排序、管理后台 4 个列表页（素材/提示词/兑换码/用户）筛选与翻页、百节点画布拖拽/连线/缩放流畅度与助手流式渲染，以及 Adobe 常驻 Node 加密、本地视频 Range 直出和国内 IP 拦截表现。
+
 ## Meta Muse（muse.ai）内置图片与视频渠道
 
 - 新增内置号池平台 `muse`，公开模型 `muse-image`（1K，比例 1:1 / 16:9 / 9:16 / 4:3 / 3:4，最多 1 张参考图）与 `muse-video`（720p，固定原生 10s，原生带合成音频，比例 1:1 / 16:9 / 9:16 / 4:3 / 3:4，最多 4 张参考图，迁移 `000053` 自动为已有 `muse` 账号绑定视频路由）。生成不走独立 API：账号的云端 VM 里的 agent 执行一次自然语言对话轮次，比例与参考素材要求附加在提示词中，因此上游不保证精确尺寸。

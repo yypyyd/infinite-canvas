@@ -97,6 +97,30 @@ func DB() (*gorm.DB, error) {
 				dbErr = errors.New("failed to enable SQLite WAL")
 				return
 			}
+			for _, pragma := range []string{
+				"PRAGMA busy_timeout=5000",
+				"PRAGMA synchronous=NORMAL",
+				"PRAGMA cache_size=-32000",
+				"PRAGMA temp_store=MEMORY",
+			} {
+				_ = db.Exec(pragma).Error
+			}
+		}
+		if sqlDB, err := db.DB(); err == nil {
+			if driver == "sqlite" {
+				if strings.Contains(dsn, ":memory:") || strings.Contains(dsn, "mode=memory") {
+					sqlDB.SetMaxOpenConns(1)
+					sqlDB.SetMaxIdleConns(1)
+				} else {
+					sqlDB.SetMaxOpenConns(8)
+					sqlDB.SetMaxIdleConns(8)
+				}
+			} else {
+				sqlDB.SetMaxOpenConns(32)
+				sqlDB.SetMaxIdleConns(16)
+				sqlDB.SetConnMaxLifetime(30 * time.Minute)
+				sqlDB.SetConnMaxIdleTime(5 * time.Minute)
+			}
 		}
 		dbErr = db.AutoMigrate(
 			&model.User{},
@@ -186,9 +210,37 @@ func dropLegacyWorkspaceUniqueIndexes(db *gorm.DB) error {
 }
 
 func backfillLegacyOrganizationData(db *gorm.DB) error {
+	tables := []any{
+		&model.GenerationTask{},
+		&model.UserFile{},
+		&model.UserProject{},
+		&model.UserAsset{},
+		&model.UserGenerationRecord{},
+		&model.UserProjectVersion{},
+	}
+	userIDSet := map[string]struct{}{}
+	for _, item := range tables {
+		var missingUserIDs []string
+		if err := db.Model(item).
+			Where("(organization_id = '' OR organization_id IS NULL) AND user_id <> ''").
+			Distinct("user_id").
+			Pluck("user_id", &missingUserIDs).Error; err != nil {
+			return err
+		}
+		for _, id := range missingUserIDs {
+			userIDSet[id] = struct{}{}
+		}
+	}
+	if len(userIDSet) == 0 {
+		return nil
+	}
+	missingIDs := make([]string, 0, len(userIDSet))
+	for id := range userIDSet {
+		missingIDs = append(missingIDs, id)
+	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		var users []model.User
-		if err := tx.Select("id, organization_id").Where("organization_id <> ''").Find(&users).Error; err != nil {
+		if err := tx.Select("id, organization_id").Where("id IN ? AND organization_id <> ''", missingIDs).Find(&users).Error; err != nil {
 			return err
 		}
 		for _, user := range users {

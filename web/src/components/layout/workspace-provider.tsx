@@ -196,7 +196,7 @@ export function WorkspaceProvider() {
         window.addEventListener("online", scheduleReset);
         window.addEventListener("focus", saveWhenVisible);
         document.addEventListener("visibilitychange", saveWhenVisible);
-        const polling = window.setInterval(saveWhenVisible, 30000);
+        const polling = window.setInterval(saveWhenVisible, 60000);
         return () => {
             cancelled = true;
             if (timer) clearTimeout(timer);

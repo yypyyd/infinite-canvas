@@ -155,8 +155,8 @@ type QuotaReservation struct {
 type DispatchAttempt struct {
 	ID             string    `gorm:"primaryKey;size:64"`
 	EventID        string    `gorm:"size:64;not null;index"`
-	ModelRouteID   string    `gorm:"size:191;not null;index"`
-	AccountID      string    `gorm:"size:64;index"`
+	ModelRouteID   string    `gorm:"size:191;not null;index;index:idx_dispatch_route_account,priority:1"`
+	AccountID      string    `gorm:"size:64;index;index:idx_dispatch_route_account,priority:2"`
 	State          string    `gorm:"size:32;not null;index"` // created|submitting|accepted|unknown|succeeded|failed
 	FailureClass   string    `gorm:"size:32;index"`
 	UpstreamTaskID string    `gorm:"size:255"`

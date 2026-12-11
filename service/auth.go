@@ -414,27 +414,19 @@ func SaveUser(user model.User, password string) (model.User, error) {
 }
 
 func AdjustUserCredits(id string, credits int) (model.User, error) {
-	user, ok, err := repository.GetUserByID(id)
-	if err != nil || !ok {
-		if err != nil {
-			return user, err
-		}
-		return user, safeMessageError{message: "用户不存在"}
+	if credits < 0 {
+		return model.User{}, safeMessageError{message: "算力不能为负数"}
 	}
-	oldCredits := user.Credits
-	user.Credits = credits
-	user.UpdatedAt = now()
-	user, err = repository.SaveUser(user)
-	if err == nil && oldCredits != credits {
-		_, err = repository.SaveCreditLog(model.CreditLog{
-			ID:        newID("credit"),
-			UserID:    user.ID,
-			Type:      model.CreditLogTypeAdminAdjust,
-			Amount:    credits - oldCredits,
-			Balance:   credits,
-			Remark:    "后台手动调整",
-			CreatedAt: now(),
-		})
+	user, err := repository.AdjustUserCredits(id, credits, now(), model.CreditLog{
+		ID:     newID("credit"),
+		Type:   model.CreditLogTypeAdminAdjust,
+		Remark: "后台手动调整",
+	})
+	if errors.Is(err, repository.ErrUserNotFound) {
+		return model.User{}, safeMessageError{message: "用户不存在"}
+	}
+	if errors.Is(err, repository.ErrInsufficientUserCredits) {
+		return model.User{}, safeMessageError{message: "调整后的算力不能低于已预占算力"}
 	}
 	user.Password = ""
 	return user, err

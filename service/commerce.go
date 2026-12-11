@@ -26,7 +26,7 @@ func EnsureOrganization(user model.AuthUser) (model.Organization, model.Organiza
 }
 
 func EnsureSessionOrganization(user model.AuthUser) (model.Organization, model.OrganizationMember, error) {
-	if organization, membership, ok, err := repository.GetOrganizationContext(user.ID); err != nil || ok {
+	if organization, membership, ok, err := repository.GetOrganizationContextByPreferred(user.ID, strings.TrimSpace(user.OrganizationID)); err != nil || ok {
 		return organization, membership, err
 	}
 	timestamp, organizationID := now(), newID("org")
@@ -38,21 +38,18 @@ func ResolveOrganizationAccess(user model.AuthUser, organizationID string) (mode
 	if organizationID == "" {
 		return model.Organization{}, model.OrganizationMember{}, safeMessageError{message: "缺少企业上下文"}
 	}
-	membership, ok, err := repository.GetOrganizationMember(organizationID, user.ID)
-	if err != nil {
+	if organization, membership, ok, err := repository.GetActiveOrganizationAccess(organizationID, user.ID); err != nil {
 		return model.Organization{}, model.OrganizationMember{}, err
+	} else if ok {
+		return organization, membership, nil
 	}
-	if !ok {
+	// Distinguish non-member vs inactive organization only on the error path.
+	if _, ok, err := repository.GetOrganizationMember(organizationID, user.ID); err != nil {
+		return model.Organization{}, model.OrganizationMember{}, err
+	} else if !ok {
 		return model.Organization{}, model.OrganizationMember{}, safeMessageError{message: "你不是该企业成员"}
 	}
-	organization, ok, err := repository.GetOrganization(organizationID)
-	if err != nil {
-		return model.Organization{}, model.OrganizationMember{}, err
-	}
-	if !ok || organization.Status != "active" {
-		return model.Organization{}, model.OrganizationMember{}, safeMessageError{message: "企业不存在或已停用"}
-	}
-	return organization, membership, nil
+	return model.Organization{}, model.OrganizationMember{}, safeMessageError{message: "企业不存在或已停用"}
 }
 
 func RequireOrganizationWrite(user model.AuthUser) error {

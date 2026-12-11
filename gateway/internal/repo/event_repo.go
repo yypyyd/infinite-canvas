@@ -147,7 +147,7 @@ func (r *EventRepository) GetByRequestID(ctx context.Context, credentialID, kind
 func (r *EventRepository) MarkVideoReady(ctx context.Context, eventID, fileURL string, elapsedMS int) error {
 	return r.db.WithContext(ctx).
 		Model(&model.EventLog{}).
-		Where("id = ? AND status <> ?", eventID, "success").
+		Where("id = ? AND status <> ? AND COALESCE(error, '') <> ?", eventID, "success", "generation abandoned by caller").
 		Updates(map[string]any{
 			"status":     "success",
 			"phase":      "completed",
@@ -206,10 +206,13 @@ func (r *EventRepository) UpdateStatus(ctx context.Context, eventID, status, err
 	} else if status == "success" {
 		patch["error"] = ""
 	}
-	return r.db.WithContext(ctx).
-		Model(&model.EventLog{}).
-		Where("id = ? AND status <> ?", eventID, status).
-		Updates(patch).Error
+	query := r.db.WithContext(ctx).Model(&model.EventLog{})
+	if status == "success" {
+		query = query.Where("id = ? AND status = ?", eventID, "pending")
+	} else {
+		query = query.Where("id = ? AND status <> ?", eventID, status)
+	}
+	return query.Updates(patch).Error
 }
 
 // SetOutput records a requested transparent background or gif output.

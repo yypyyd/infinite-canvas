@@ -17,6 +17,7 @@ var (
 	ErrInsufficientOrganizationCredits  = errors.New("insufficient organization credits")
 	ErrOrganizationCreditBudgetExceeded = errors.New("organization credit budget exceeded")
 	ErrGenerationTaskRequestConflict    = errors.New("generation task request conflict")
+	ErrGenerationTaskNotRunning         = errors.New("generation task is no longer running")
 	ErrAgentCreditBudgetExceeded        = errors.New("agent credit budget exceeded")
 	ErrAgentRunNotActive                = errors.New("agent run is no longer active")
 )
@@ -170,7 +171,7 @@ func CreateBatchGenerationTaskWithCharge(task model.GenerationTask, log *model.C
 	if err != nil {
 		return task, err
 	}
-	err = db.Transaction(func(tx *gorm.DB) error {
+	err = transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
 		var existing model.GenerationTask
 		if err := tx.Where("organization_id = ? AND user_id = ? AND request_id = ?", task.OrganizationID, task.UserID, task.RequestID).First(&existing).Error; err == nil {
 			return ErrGenerationTaskRequestConflict
@@ -184,16 +185,11 @@ func CreateBatchGenerationTaskWithCharge(task model.GenerationTask, log *model.C
 		if err := tx.Where("organization_id = ? AND job_id = ? AND id = ? AND estimated_credits = ?", task.OrganizationID, task.BatchJobID, task.BatchItemID, task.Credits).First(&model.BatchProductionItem{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("organization_id = ? AND user_id = ? AND request_id = ?", task.OrganizationID, task.UserID, task.RequestID).First(&existing).Error; err == nil {
-			return ErrGenerationTaskRequestConflict
-		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
 		task.CreditSource = job.CreditSource
 		if log != nil {
 			log.CreditSource = job.CreditSource
 		}
-		if task.Credits < 0 || job.ReservedCredits-job.SettledCredits < task.Credits {
+		if task.Credits < 0 || job.ReservedCredits-job.SettledCredits-job.ReleasedCredits < task.Credits {
 			return errors.New("batch production reserved credits are insufficient")
 		}
 		if task.CreditSource == model.CreditSourceOrganization {
@@ -245,7 +241,7 @@ func CreateBatchGenerationTaskWithCharge(task model.GenerationTask, log *model.C
 		} else {
 			return errors.New("batch production credit source is invalid")
 		}
-		result := tx.Model(&model.BatchProductionJob{}).Where("organization_id = ? AND id = ? AND settled_credits + ? <= reserved_credits", task.OrganizationID, task.BatchJobID, task.Credits).Updates(map[string]any{"settled_credits": gorm.Expr("settled_credits + ?", task.Credits), "actual_credits": gorm.Expr("actual_credits + ?", task.Credits), "updated_at": task.UpdatedAt})
+		result := tx.Model(&model.BatchProductionJob{}).Where("organization_id = ? AND id = ? AND settled_credits + released_credits + ? <= reserved_credits", task.OrganizationID, task.BatchJobID, task.Credits).Updates(map[string]any{"settled_credits": gorm.Expr("settled_credits + ?", task.Credits), "actual_credits": gorm.Expr("actual_credits + ?", task.Credits), "updated_at": task.UpdatedAt})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -396,17 +392,26 @@ func CompleteGenerationTask(task model.GenerationTask) error {
 	if err != nil {
 		return err
 	}
-	return generationTaskReconcileScope(db.Model(&model.GenerationTask{}), task.ReconcileLeaseToken, task.UpdatedAt).Where("id = ? AND status = ?", task.ID, model.GenerationTaskStatusRunning).Updates(map[string]any{
+	result := generationTaskReconcileScope(db.Model(&model.GenerationTask{}), task.ReconcileLeaseToken, task.UpdatedAt).Where("id = ? AND status = ?", task.ID, model.GenerationTaskStatusRunning).Updates(map[string]any{
 		"status":        model.GenerationTaskStatusSuccess,
 		"error_message": "",
 		"duration_ms":   task.DurationMs,
 		"updated_at":    task.UpdatedAt,
-	}).Error
-}
-
-// UpdateRunningGenerationTaskChannel records the channel currently handling a running task.
-func UpdateRunningGenerationTaskChannel(taskID string, channelName string, upstreamModel string, updatedAt string) error {
-	return UpdateRunningGenerationTaskChannelRef(taskID, "", channelName, upstreamModel, updatedAt)
+	})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 1 {
+		return nil
+	}
+	var current model.GenerationTask
+	if err := db.Select("status").First(&current, "id = ?", task.ID).Error; err != nil {
+		return err
+	}
+	if current.Status == model.GenerationTaskStatusSuccess {
+		return nil
+	}
+	return ErrGenerationTaskNotRunning
 }
 
 func UpdateRunningGenerationTaskChannelRef(taskID, channelID, channelName, upstreamModel, updatedAt string) error {
@@ -499,97 +504,133 @@ func FailGenerationTaskAndRefund(task model.GenerationTask, log *model.CreditLog
 	}
 	refunded := false
 	err = transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
-		refunded = false
-		var saved model.GenerationTask
-		if err := generationTaskReconcileScope(tx, task.ReconcileLeaseToken, task.UpdatedAt).Clauses(clause.Locking{Strength: "UPDATE"}).First(&saved, "id = ?", task.ID).Error; err != nil {
-			return err
-		}
-		if saved.Status != model.GenerationTaskStatusRunning {
-			return nil
-		}
-		result := tx.Model(&model.GenerationTask{}).Where("id = ? AND status = ?", saved.ID, model.GenerationTaskStatusRunning).Updates(map[string]any{
-			"status":        model.GenerationTaskStatusFailed,
-			"error_message": task.ErrorMessage,
-			"duration_ms":   task.DurationMs,
-			"updated_at":    task.UpdatedAt,
-		})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return nil
-		}
-		if saved.Credits <= 0 {
-			return nil
-		}
-		if saved.BatchJobID != "" {
-			result := tx.Model(&model.BatchProductionJob{}).Where("organization_id = ? AND id = ? AND actual_credits >= ?", saved.OrganizationID, saved.BatchJobID, saved.Credits).Update("actual_credits", gorm.Expr("actual_credits - ?", saved.Credits))
-			if result.Error != nil {
-				return result.Error
-			}
-			if result.RowsAffected != 1 {
-				return errors.New("batch production actual credits refund conflict")
-			}
-		}
-		if saved.CreditSource == model.CreditSourceOrganization {
-			var organization model.Organization
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&organization, "id = ?", saved.OrganizationID).Error; err != nil {
-				return err
-			}
-			monthlyUsed := organization.MonthlyCreditsUsed
-			budgetMonth := creditBudgetMonth(task.UpdatedAt)
-			if organization.CreditBudgetMonth != budgetMonth {
-				monthlyUsed = 0
-			}
-			if creditBudgetMonth(saved.CreatedAt) == budgetMonth {
-				monthlyUsed -= saved.Credits
-				if monthlyUsed < 0 {
-					monthlyUsed = 0
-				}
-			}
-			result := tx.Model(&model.Organization{}).Where("id = ?", organization.ID).Updates(map[string]any{"credits": gorm.Expr("credits + ?", saved.Credits), "monthly_credits_used": monthlyUsed, "credit_budget_month": budgetMonth, "updated_at": task.UpdatedAt})
-			if result.Error != nil {
-				return result.Error
-			}
-			if result.RowsAffected != 1 {
-				return gorm.ErrRecordNotFound
-			}
-			if log != nil {
-				log.RelatedID, log.OrganizationID, log.CreditSource, log.Balance = saved.ID, saved.OrganizationID, model.CreditSourceOrganization, organization.Credits+saved.Credits
-				if err := tx.Create(log).Error; err != nil {
-					return err
-				}
-			}
-			refunded = true
-			return nil
-		}
-		result = tx.Model(&model.User{}).Where("id = ?", saved.UserID).Updates(map[string]any{
-			"credits":    gorm.Expr("credits + ?", saved.Credits),
-			"updated_at": task.UpdatedAt,
-		})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return gorm.ErrRecordNotFound
-		}
-		var user model.User
-		if err := tx.First(&user, "id = ?", saved.UserID).Error; err != nil {
-			return err
-		}
-		if log != nil {
-			log.RelatedID = saved.ID
-			log.OrganizationID = saved.OrganizationID
-			log.CreditSource = model.CreditSourcePersonal
-			log.Balance = user.Credits
-			if err := tx.Create(log).Error; err != nil {
-				return err
-			}
-		}
-		refunded = true
-		return nil
+		var txErr error
+		refunded, txErr = failGenerationTaskAndRefundTx(tx, task, log)
+		return txErr
 	})
 	return refunded, err
+}
+
+func failGenerationTaskAndRefundTx(tx *gorm.DB, task model.GenerationTask, log *model.CreditLog) (bool, error) {
+	var saved model.GenerationTask
+	if err := generationTaskReconcileScope(tx, task.ReconcileLeaseToken, task.UpdatedAt).Clauses(clause.Locking{Strength: "UPDATE"}).First(&saved, "id = ?", task.ID).Error; err != nil {
+		return false, err
+	}
+	if saved.Status != model.GenerationTaskStatusRunning {
+		return false, nil
+	}
+	result := tx.Model(&model.GenerationTask{}).Where("id = ? AND status = ?", saved.ID, model.GenerationTaskStatusRunning).Updates(map[string]any{
+		"status":        model.GenerationTaskStatusFailed,
+		"error_message": task.ErrorMessage,
+		"duration_ms":   task.DurationMs,
+		"updated_at":    task.UpdatedAt,
+	})
+	if result.Error != nil {
+		return false, result.Error
+	}
+	if result.RowsAffected != 1 {
+		return false, nil
+	}
+	if saved.Credits <= 0 {
+		return false, nil
+	}
+	if saved.BatchJobID != "" {
+		result := tx.Model(&model.BatchProductionJob{}).Where("organization_id = ? AND id = ? AND actual_credits >= ?", saved.OrganizationID, saved.BatchJobID, saved.Credits).Update("actual_credits", gorm.Expr("actual_credits - ?", saved.Credits))
+		if result.Error != nil {
+			return false, result.Error
+		}
+		if result.RowsAffected != 1 {
+			return false, errors.New("batch production actual credits refund conflict")
+		}
+	}
+	if saved.CreditSource == model.CreditSourceOrganization {
+		var organization model.Organization
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&organization, "id = ?", saved.OrganizationID).Error; err != nil {
+			return false, err
+		}
+		monthlyUsed := organization.MonthlyCreditsUsed
+		budgetMonth := creditBudgetMonth(task.UpdatedAt)
+		if organization.CreditBudgetMonth != budgetMonth {
+			monthlyUsed = 0
+		}
+		if creditBudgetMonth(saved.CreatedAt) == budgetMonth {
+			monthlyUsed -= saved.Credits
+			if monthlyUsed < 0 {
+				monthlyUsed = 0
+			}
+		}
+		result := tx.Model(&model.Organization{}).Where("id = ?", organization.ID).Updates(map[string]any{"credits": gorm.Expr("credits + ?", saved.Credits), "monthly_credits_used": monthlyUsed, "credit_budget_month": budgetMonth, "updated_at": task.UpdatedAt})
+		if result.Error != nil {
+			return false, result.Error
+		}
+		if result.RowsAffected != 1 {
+			return false, gorm.ErrRecordNotFound
+		}
+		if log != nil {
+			log.RelatedID, log.OrganizationID, log.CreditSource, log.Balance = saved.ID, saved.OrganizationID, model.CreditSourceOrganization, organization.Credits+saved.Credits
+			if err := tx.Create(log).Error; err != nil {
+				return false, err
+			}
+		}
+		return true, nil
+	}
+	result = tx.Model(&model.User{}).Where("id = ?", saved.UserID).Updates(map[string]any{
+		"credits":    gorm.Expr("credits + ?", saved.Credits),
+		"updated_at": task.UpdatedAt,
+	})
+	if result.Error != nil {
+		return false, result.Error
+	}
+	if result.RowsAffected != 1 {
+		return false, gorm.ErrRecordNotFound
+	}
+	var user model.User
+	if err := tx.First(&user, "id = ?", saved.UserID).Error; err != nil {
+		return false, err
+	}
+	if log != nil {
+		log.RelatedID = saved.ID
+		log.OrganizationID = saved.OrganizationID
+		log.CreditSource = model.CreditSourcePersonal
+		log.Balance = user.Credits
+		if err := tx.Create(log).Error; err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func failRunningBatchItemGenerationTasksTx(tx *gorm.DB, organizationID, jobID string, itemIDs []string, errMessage, timestamp string) error {
+	query := tx.Where("organization_id = ? AND batch_job_id = ? AND status = ?", organizationID, jobID, model.GenerationTaskStatusRunning)
+	if len(itemIDs) > 0 {
+		query = query.Where("batch_item_id IN ?", itemIDs)
+	}
+	var tasks []model.GenerationTask
+	if err := query.Order("id asc").Find(&tasks).Error; err != nil {
+		return err
+	}
+	for _, item := range tasks {
+		var creditLog *model.CreditLog
+		if item.Credits > 0 {
+			creditLog = &model.CreditLog{
+				ID:             newRepositoryID("credit"),
+				UserID:         item.UserID,
+				OrganizationID: item.OrganizationID,
+				CreditSource:   item.CreditSource,
+				Type:           model.CreditLogTypeAIRefund,
+				Amount:         item.Credits,
+				Remark:         "批量任务结束返还 " + item.Model,
+				CreatedAt:      timestamp,
+			}
+		}
+		item.ErrorMessage = errMessage
+		item.UpdatedAt = timestamp
+		item.ReconcileLeaseToken = ""
+		if _, err := failGenerationTaskAndRefundTx(tx, item, creditLog); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func creditBudgetMonth(timestamp string) string {
@@ -629,26 +670,6 @@ func CountRunningAPIKeyGenerationTasks(userID string) (int64, error) {
 	return total, err
 }
 
-func CountGenerationTasksSince(since string) (int64, error) {
-	db, err := DB()
-	if err != nil {
-		return 0, err
-	}
-	var total int64
-	err = db.Model(&model.GenerationTask{}).Where("created_at >= ?", since).Count(&total).Error
-	return total, err
-}
-
-func CountFailedGenerationTasksSince(since string) (int64, error) {
-	db, err := DB()
-	if err != nil {
-		return 0, err
-	}
-	var total int64
-	err = db.Model(&model.GenerationTask{}).Where("created_at >= ? AND status = ?", since, model.GenerationTaskStatusFailed).Count(&total).Error
-	return total, err
-}
-
 func SumConsumedCreditsSince(since string) (int64, error) {
 	db, err := DB()
 	if err != nil {
@@ -669,18 +690,6 @@ func SumRechargeCreditsSince(since string) (int64, error) {
 	return total, err
 }
 
-func TopGenerationTaskModelsSince(since string, limit int) ([]model.DashboardNameValue, error) {
-	return groupedGenerationTaskCounts(since, "model", "model <> ''", limit)
-}
-
-func ChannelGenerationErrorsSince(since string, limit int) ([]model.DashboardNameValue, error) {
-	return groupedGenerationTaskCounts(since, "channel_name", "status = 'failed' AND channel_name <> ''", limit)
-}
-
-func RecentGenerationTasks(limit int) ([]model.GenerationTask, error) {
-	return RecentGenerationTasksSince("", limit)
-}
-
 func RecentGenerationTasksSince(since string, limit int) ([]model.GenerationTask, error) {
 	db, err := DB()
 	if err != nil {
@@ -695,41 +704,6 @@ func RecentGenerationTasksSince(since string, limit int) ([]model.GenerationTask
 	return items, err
 }
 
-func RecentFailedGenerationTasks(limit int) ([]model.GenerationTask, error) {
-	db, err := DB()
-	if err != nil {
-		return nil, err
-	}
-	var items []model.GenerationTask
-	err = db.Where("status = ?", model.GenerationTaskStatusFailed).Order("created_at desc").Limit(limit).Find(&items).Error
-	return items, err
-}
-
-func groupedGenerationTaskCounts(since string, column string, extraWhere string, limit int) ([]model.DashboardNameValue, error) {
-	db, err := DB()
-	if err != nil {
-		return nil, err
-	}
-	type row struct {
-		Name  string
-		Value int64
-	}
-	var rows []row
-	tx := db.Model(&model.GenerationTask{}).Where("created_at >= ?", since)
-	if extraWhere != "" {
-		tx = tx.Where(extraWhere)
-	}
-	err = tx.Select(column + " AS name, COUNT(*) AS value").Group(column).Order("value desc").Limit(limit).Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	items := make([]model.DashboardNameValue, 0, len(rows))
-	for _, item := range rows {
-		items = append(items, model.DashboardNameValue{Name: item.Name, Value: item.Value})
-	}
-	return items, nil
-}
-
 func applyGenerationTaskFilters(tx *gorm.DB, q model.Query) *gorm.DB {
 	if q.Keyword != "" {
 		like := "%" + q.Keyword + "%"
@@ -742,16 +716,6 @@ func applyGenerationTaskFilters(tx *gorm.DB, q model.Query) *gorm.DB {
 		tx = tx.Where("modality = ?", q.Category)
 	}
 	return tx
-}
-
-func DayStartRFC3339() string {
-	return LocalDayStartUTC(0)
-}
-
-func LocalDayStartUTC(daysAgo int) string {
-	now := time.Now().In(dashboardLocation)
-	start := time.Date(now.Year(), now.Month(), now.Day()-daysAgo, 0, 0, 0, 0, dashboardLocation)
-	return start.UTC().Format("2006-01-02T15:04:05.000000000Z")
 }
 
 // 运营看板的「今天」按北京时间，不跟容器时区。任务时间入库是 UTC，按容器的 UTC 切小时会把晚上的生成画到上午。
@@ -778,12 +742,6 @@ func ListDashboardTaskRowsSince(since string) ([]DashboardTaskRow, error) {
 	return items, err
 }
 
-// ListGenerationTasksByChannelSince returns tasks of one channel created at or
-// after since (RFC3339), newest first, capped by limit.
-func ListGenerationTasksByChannelSince(channelName, since string, limit int) ([]model.GenerationTask, error) {
-	return ListGenerationTasksByChannelsSince([]string{channelName}, since, limit)
-}
-
 func ListGenerationTasksByChannelsSince(channelNames []string, since string, limit int) ([]model.GenerationTask, error) {
 	db, err := DB()
 	if err != nil {
@@ -801,19 +759,13 @@ func ListGenerationTasksByChannelsSince(channelNames []string, since string, lim
 	return items, err
 }
 
-// ListLateDeliveryCandidates lists failed tasks of one channel and modality
-// that failed at or after since and are due for a late-result check.
-func ListLateDeliveryCandidates(channelName, modality, since, timestamp string, limit int) ([]model.GenerationTask, error) {
-	return ListLateDeliveryCandidatesForChannels([]string{channelName}, modality, since, timestamp, limit)
-}
-
 func ListLateDeliveryCandidatesForChannels(channelNames []string, modality, since, timestamp string, limit int) ([]model.GenerationTask, error) {
 	db, err := DB()
 	if err != nil {
 		return nil, err
 	}
 	var tasks []model.GenerationTask
-	tx := db.Where("status = ? AND modality = ? AND updated_at >= ?", model.GenerationTaskStatusFailed, modality, since)
+	tx := db.Where("status = ? AND modality = ? AND batch_job_id = '' AND batch_item_id = '' AND updated_at >= ?", model.GenerationTaskStatusFailed, modality, since)
 	if len(channelNames) == 1 {
 		tx = tx.Where("channel_name = ? OR channel_id = ?", channelNames[0], channelNames[0])
 	} else if len(channelNames) > 1 {
@@ -910,7 +862,9 @@ func DeliverLateAndRecharge(taskID, resultJSON string, storageKeys []string, upd
 				return err
 			}
 			balance = organization.Credits - saved.Credits
-			log.CreditSource = model.CreditSourceOrganization
+			if log != nil {
+				log.CreditSource = model.CreditSourceOrganization
+			}
 		} else {
 			result := tx.Model(&model.User{}).Where("id = ?", saved.UserID).Updates(map[string]any{"credits": gorm.Expr("credits - ?", saved.Credits), "updated_at": updatedAt})
 			if result.Error != nil {
@@ -924,7 +878,12 @@ func DeliverLateAndRecharge(taskID, resultJSON string, storageKeys []string, upd
 				return err
 			}
 			balance = user.Credits
-			log.CreditSource = model.CreditSourcePersonal
+			if log != nil {
+				log.CreditSource = model.CreditSourcePersonal
+			}
+		}
+		if log == nil {
+			return nil
 		}
 		log.UserID, log.RelatedID, log.OrganizationID, log.Amount, log.Balance = saved.UserID, saved.ID, saved.OrganizationID, -saved.Credits, balance
 		if balance < 0 {

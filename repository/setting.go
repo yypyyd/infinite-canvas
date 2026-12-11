@@ -2,10 +2,41 @@ package repository
 
 import (
 	"encoding/json"
+	"sync/atomic"
+	"time"
 
 	"github.com/yypyyd/infinite-canvas/model"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+const settingsCacheTTL = 5 * time.Second
+
+type cachedSettingsSnapshot struct {
+	db         *gorm.DB
+	publicRaw  []byte
+	privateRaw []byte
+	expiresAt  int64
+}
+
+var settingsSnapshotCache atomic.Pointer[cachedSettingsSnapshot]
+
+// InvalidateSettingsCache drops the in-process settings snapshot so the next
+// GetSettings reads fresh rows from the database.
+func InvalidateSettingsCache() {
+	settingsSnapshotCache.Store(nil)
+}
+
+func decodeSettingsSnapshot(publicRaw, privateRaw []byte) model.Settings {
+	result := model.Settings{}
+	if len(privateRaw) > 0 {
+		_ = json.Unmarshal(privateRaw, &result.Private)
+	}
+	if len(publicRaw) > 0 {
+		_ = json.Unmarshal(publicRaw, &result.Public)
+	}
+	return result
+}
 
 // GetSettings 返回 public 和 private 两行配置。
 func GetSettings() (model.Settings, error) {
@@ -13,19 +44,29 @@ func GetSettings() (model.Settings, error) {
 	if err != nil {
 		return model.Settings{}, err
 	}
+	nowNano := time.Now().UnixNano()
+	if cached := settingsSnapshotCache.Load(); cached != nil && cached.db == db && cached.expiresAt > nowNano {
+		return decodeSettingsSnapshot(cached.publicRaw, cached.privateRaw), nil
+	}
 	var items []model.Setting
 	if err := db.Find(&items).Error; err != nil {
 		return model.Settings{}, err
 	}
-	result := model.Settings{}
+	var publicRaw, privateRaw []byte
 	for _, item := range items {
 		if item.Key == model.SettingKeyPrivate {
-			_ = json.Unmarshal(item.Value, &result.Private)
+			privateRaw = append([]byte(nil), item.Value...)
 		} else if item.Key == model.SettingKeyPublic {
-			_ = json.Unmarshal(item.Value, &result.Public)
+			publicRaw = append([]byte(nil), item.Value...)
 		}
 	}
-	return result, nil
+	settingsSnapshotCache.Store(&cachedSettingsSnapshot{
+		db:         db,
+		publicRaw:  publicRaw,
+		privateRaw: privateRaw,
+		expiresAt:  nowNano + int64(settingsCacheTTL),
+	})
+	return decodeSettingsSnapshot(publicRaw, privateRaw), nil
 }
 
 // SaveSettings 保存 public 和 private 两行配置。
@@ -44,5 +85,15 @@ func SaveSettings(settings model.Settings, now string) (model.Settings, error) {
 		Columns:   []clause.Column{{Name: "key"}},
 		DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"}),
 	}).Create(&items).Error
+	if err == nil {
+		settingsSnapshotCache.Store(&cachedSettingsSnapshot{
+			db:         db,
+			publicRaw:  append([]byte(nil), publicValue...),
+			privateRaw: append([]byte(nil), privateValue...),
+			expiresAt:  time.Now().Add(settingsCacheTTL).UnixNano(),
+		})
+	} else {
+		InvalidateSettingsCache()
+	}
 	return settings, err
 }

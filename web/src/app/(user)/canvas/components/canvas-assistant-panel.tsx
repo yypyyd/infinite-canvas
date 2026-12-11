@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ArrowUp, Bot, Check, Copy, History, Lightbulb, ListTree, LoaderCircle, LocateFixed, PanelRightClose, Plus, RotateCcw, Settings2, Sparkles, Square, ThumbsDown, ThumbsUp, Trash2, Undo2, Video, X } from "lucide-react";
 import { Button, InputNumber, Modal, Tooltip } from "antd";
 import { motion } from "motion/react";
@@ -135,7 +135,7 @@ type CanvasAssistantPanelProps = {
     onCollapse: () => void;
 };
 
-export function CanvasAssistantPanel({
+export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     projectId,
     nodes,
     connections,
@@ -1764,7 +1764,7 @@ export function CanvasAssistantPanel({
             </motion.aside>
         </motion.div>
     );
-}
+});
 
 function AssistantComposer({
     prompt,
@@ -1879,6 +1879,90 @@ function qualityLabel(value: string) {
     return ({ auto: "自动", high: "高", medium: "中", low: "低" } as Record<string, string>)[value] || value;
 }
 
+const AssistantMessageItem = memo(function AssistantMessageItem({
+    message,
+    onReplay,
+    onShowDiagnostics,
+    onInsertImage,
+    onInsertText,
+    onLocateNode,
+    onFeedback,
+}: {
+    message: CanvasAssistantMessage;
+    onReplay: (message: CanvasAssistantMessage) => void;
+    onShowDiagnostics: (runId: string) => void;
+    onInsertImage: (image: CanvasAssistantImage) => void;
+    onInsertText: (text: string) => void;
+    onLocateNode: (nodeId: string) => void;
+    onFeedback: (message: CanvasAssistantMessage, signal: "accepted" | "unhelpful") => void;
+}) {
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const copyText = useCopyText();
+
+    if (message.role === "user") {
+        return (
+            <div className="flex flex-col items-end gap-2">
+                <div className="max-w-[88%] whitespace-pre-wrap rounded-2xl px-3 py-2 text-sm leading-6" style={{ background: theme.toolbar.activeBg, color: theme.toolbar.activeText }}>
+                    {message.text}
+                </div>
+                {message.references?.length ? <MessageReferences message={message} /> : null}
+            </div>
+        );
+    }
+    // 助手回复不用气泡：上面是可折叠的工作轨迹，下面是 Markdown 正文和生成结果。
+    const rawDisplayText = message.text.trim().toLowerCase() === "network error" && message.stages?.some((stage) => stage.kind === "ask") ? "" : message.text;
+    const displayText = sanitizeAssistantDisplayText(rawDisplayText);
+    const alreadyOnCanvas = Boolean(message.stages?.some((stage) => ["config", "connect", "arrange", "text", "image", "video", "image_edit", "delete", "update_text"].includes(stage.kind)));
+    return (
+        <div className="flex min-w-0 flex-col items-start gap-2">
+            <CanvasAgentTrace message={message} />
+            {displayText ? <CanvasAgentMarkdown text={displayText} /> : null}
+            {message.images?.map((image) => (
+                <AssistantImageResult key={image.id} image={image} onInsert={() => onInsertImage(image)} onLocateNode={onLocateNode} />
+            ))}
+            {message.videos?.map((video) => (
+                <AssistantVideoResult key={`${video.agentToolCallId}:${video.nodeId || video.storageKey}`} video={video} onLocateNode={onLocateNode} />
+            ))}
+            {!assistantMessageIsActive(message) ? (
+                <div className="flex gap-1">
+                    {displayText ? <Button shape="circle" size="small" style={{ borderColor: theme.node.stroke }} icon={<Copy className="size-3.5" />} onClick={() => copyText(displayText, "已复制回答")} title="复制回答" aria-label="复制回答" /> : null}
+                    <Button shape="circle" size="small" style={{ borderColor: theme.node.stroke }} icon={<RotateCcw className="size-3.5" />} onClick={() => onReplay(message)} title="重新执行整轮" aria-label="重新执行整轮" />
+                    {message.runId ? (
+                        <Button shape="circle" size="small" style={{ borderColor: theme.node.stroke }} icon={<ListTree className="size-3.5" />} onClick={() => onShowDiagnostics(message.runId!)} title="运行详情" aria-label="运行详情" />
+                    ) : null}
+                    {message.runId ? (
+                        <Button
+                            type={message.feedback === "accepted" ? "primary" : "default"}
+                            shape="circle"
+                            size="small"
+                            style={{ borderColor: theme.node.stroke }}
+                            icon={<ThumbsUp className="size-3.5" />}
+                            onClick={() => onFeedback(message, "accepted")}
+                            title="采纳本轮结果"
+                            aria-label="采纳本轮结果"
+                        />
+                    ) : null}
+                    {message.runId ? (
+                        <Button
+                            danger={message.feedback === "unhelpful"}
+                            shape="circle"
+                            size="small"
+                            style={{ borderColor: theme.node.stroke }}
+                            icon={<ThumbsDown className="size-3.5" />}
+                            onClick={() => onFeedback(message, "unhelpful")}
+                            title="结果无用"
+                            aria-label="结果无用"
+                        />
+                    ) : null}
+                    {!alreadyOnCanvas && !message.images?.length && !message.videos?.length && displayText ? (
+                        <Button shape="circle" size="small" style={{ borderColor: theme.node.stroke }} icon={<Plus className="size-3.5" />} onClick={() => onInsertText(displayText)} title="插入画布" />
+                    ) : null}
+                </div>
+            ) : null}
+        </div>
+    );
+});
+
 function AssistantMessages({
     messages,
     onReplay,
@@ -1896,77 +1980,11 @@ function AssistantMessages({
     onLocateNode: (nodeId: string) => void;
     onFeedback: (message: CanvasAssistantMessage, signal: "accepted" | "unhelpful") => void;
 }) {
-    const theme = canvasThemes[useThemeStore((state) => state.theme)];
-    const copyText = useCopyText();
-
     return (
         <>
-            {messages.map((message) => {
-                if (message.role === "user") {
-                    return (
-                        <div key={message.id} className="flex flex-col items-end gap-2">
-                            <div className="max-w-[88%] whitespace-pre-wrap rounded-2xl px-3 py-2 text-sm leading-6" style={{ background: theme.toolbar.activeBg, color: theme.toolbar.activeText }}>
-                                {message.text}
-                            </div>
-                            {message.references?.length ? <MessageReferences message={message} /> : null}
-                        </div>
-                    );
-                }
-                // 助手回复不用气泡：上面是可折叠的工作轨迹，下面是 Markdown 正文和生成结果。
-                const rawDisplayText = message.text.trim().toLowerCase() === "network error" && message.stages?.some((stage) => stage.kind === "ask") ? "" : message.text;
-                const displayText = sanitizeAssistantDisplayText(rawDisplayText);
-                const alreadyOnCanvas = Boolean(message.stages?.some((stage) => ["config", "connect", "arrange", "text", "image", "video", "image_edit", "delete", "update_text"].includes(stage.kind)));
-                return (
-                    <div key={message.id} className="flex min-w-0 flex-col items-start gap-2">
-                        <CanvasAgentTrace message={message} />
-                        {displayText ? <CanvasAgentMarkdown text={displayText} /> : null}
-                        {message.images?.map((image) => (
-                            <AssistantImageResult key={image.id} image={image} onInsert={() => onInsertImage(image)} onLocateNode={onLocateNode} />
-                        ))}
-                        {message.videos?.map((video) => (
-                            <AssistantVideoResult key={`${video.agentToolCallId}:${video.nodeId || video.storageKey}`} video={video} onLocateNode={onLocateNode} />
-                        ))}
-                        {!assistantMessageIsActive(message) ? (
-                            <div className="flex gap-1">
-                                {displayText ? (
-                                    <Button shape="circle" size="small" style={{ borderColor: theme.node.stroke }} icon={<Copy className="size-3.5" />} onClick={() => copyText(displayText, "已复制回答")} title="复制回答" aria-label="复制回答" />
-                                ) : null}
-                                <Button shape="circle" size="small" style={{ borderColor: theme.node.stroke }} icon={<RotateCcw className="size-3.5" />} onClick={() => onReplay(message)} title="重新执行整轮" aria-label="重新执行整轮" />
-                                {message.runId ? (
-                                    <Button shape="circle" size="small" style={{ borderColor: theme.node.stroke }} icon={<ListTree className="size-3.5" />} onClick={() => onShowDiagnostics(message.runId!)} title="运行详情" aria-label="运行详情" />
-                                ) : null}
-                                {message.runId ? (
-                                    <Button
-                                        type={message.feedback === "accepted" ? "primary" : "default"}
-                                        shape="circle"
-                                        size="small"
-                                        style={{ borderColor: theme.node.stroke }}
-                                        icon={<ThumbsUp className="size-3.5" />}
-                                        onClick={() => onFeedback(message, "accepted")}
-                                        title="采纳本轮结果"
-                                        aria-label="采纳本轮结果"
-                                    />
-                                ) : null}
-                                {message.runId ? (
-                                    <Button
-                                        danger={message.feedback === "unhelpful"}
-                                        shape="circle"
-                                        size="small"
-                                        style={{ borderColor: theme.node.stroke }}
-                                        icon={<ThumbsDown className="size-3.5" />}
-                                        onClick={() => onFeedback(message, "unhelpful")}
-                                        title="结果无用"
-                                        aria-label="结果无用"
-                                    />
-                                ) : null}
-                                {!alreadyOnCanvas && !message.images?.length && !message.videos?.length && displayText ? (
-                                    <Button shape="circle" size="small" style={{ borderColor: theme.node.stroke }} icon={<Plus className="size-3.5" />} onClick={() => onInsertText(displayText)} title="插入画布" />
-                                ) : null}
-                            </div>
-                        ) : null}
-                    </div>
-                );
-            })}
+            {messages.map((message) => (
+                <AssistantMessageItem key={message.id} message={message} onReplay={onReplay} onShowDiagnostics={onShowDiagnostics} onInsertImage={onInsertImage} onInsertText={onInsertText} onLocateNode={onLocateNode} onFeedback={onFeedback} />
+            ))}
         </>
     );
 }

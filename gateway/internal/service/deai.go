@@ -3,7 +3,7 @@ package service
 import (
 	"bytes"
 	"image"
-	"image/color"
+	"image/draw"
 	"image/jpeg"
 	"image/png"
 	"math/rand"
@@ -34,24 +34,42 @@ func applyDeAI(b []byte) ([]byte, error) {
 		cropX, cropY = 0, 0
 	}
 	x0, y0 := bounds.Min.X+cropX, bounds.Min.Y+cropY
-	x1, y1 := bounds.Max.X-cropX, bounds.Max.Y-cropY
+	outW, outH := w-cropX*2, h-cropY*2
 
-	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
+	seed := uint64(time.Now().UnixNano())
+	if seed == 0 {
+		seed = 0x9e3779b97f4a7c15
+	}
+	rng := rand.New(rand.NewSource(int64(seed)))
 	// Subtle tone jitter: contrast ±2%, brightness ±2 levels.
 	contrast := 1.0 + (rng.Float64()-0.5)*0.04
 	brightness := (rng.Float64() - 0.5) * 4.0
 
-	out := image.NewRGBA(image.Rect(0, 0, x1-x0, y1-y0))
-	for y := y0; y < y1; y++ {
-		for x := x0; x < x1; x++ {
-			r, g, bl, a := src.At(x, y).RGBA()
-			out.SetRGBA(x-x0, y-y0, color.RGBA{
-				R: jitterChannel(r, contrast, brightness, rng),
-				G: jitterChannel(g, contrast, brightness, rng),
-				B: jitterChannel(bl, contrast, brightness, rng),
-				A: uint8(a >> 8),
-			})
+	var baseLUT [256]int16
+	for i := 0; i < 256; i++ {
+		f := (float64(i)-128.0)*contrast + 128.0 + brightness
+		if f < -16 {
+			f = -16
+		} else if f > 271 {
+			f = 271
 		}
+		baseLUT[i] = int16(f + 0.5)
+	}
+
+	// Copy cropped region using Go's typed fast paths, then apply in-place
+	// LUT + ±2 noise directly on the RGBA byte slice with xorshift64*.
+	out := image.NewRGBA(image.Rect(0, 0, outW, outH))
+	draw.Draw(out, out.Bounds(), src, image.Pt(x0, y0), draw.Src)
+	pix := out.Pix
+	s := seed
+	for off := 0; off+3 < len(pix); off += 4 {
+		s ^= s >> 12
+		s ^= s << 25
+		s ^= s >> 27
+		z := s * 0x2545F4914F6CDD1D
+		pix[off] = clampU8(baseLUT[pix[off]] + int16((z>>16)%5) - 2)
+		pix[off+1] = clampU8(baseLUT[pix[off+1]] + int16((z>>24)%5) - 2)
+		pix[off+2] = clampU8(baseLUT[pix[off+2]] + int16((z>>32)%5) - 2)
 	}
 
 	// JPEG round-trip: natural compression statistics + strips metadata.
@@ -64,24 +82,21 @@ func applyDeAI(b []byte) ([]byte, error) {
 		return nil, err
 	}
 	var pbuf bytes.Buffer
-	if err := png.Encode(&pbuf, rt); err != nil {
+	enc := png.Encoder{CompressionLevel: png.BestSpeed}
+	if err := enc.Encode(&pbuf, rt); err != nil {
 		return nil, err
 	}
 	return pbuf.Bytes(), nil
 }
 
-// jitterChannel applies contrast/brightness around mid-gray plus ±2 noise to a
-// 16-bit color channel, returning the clamped 8-bit value.
-func jitterChannel(v uint32, contrast, brightness float64, rng *rand.Rand) uint8 {
-	f := float64(v >> 8)
-	f = (f-128.0)*contrast + 128.0 + brightness + (rng.Float64()-0.5)*4.0
-	if f < 0 {
-		f = 0
+func clampU8(v int16) uint8 {
+	if v < 0 {
+		return 0
 	}
-	if f > 255 {
-		f = 255
+	if v > 255 {
+		return 255
 	}
-	return uint8(f + 0.5)
+	return uint8(v)
 }
 
 func clampInt(n, lo, hi int) int {

@@ -140,35 +140,36 @@ export const CanvasNode = React.memo(function CanvasNode({
         ratio: 1,
     });
 
-    useEffect(() => {
-        const cancelOnSecondPointer = (event: PointerEvent) => {
-            if (longPressRef.current.timer && event.pointerId !== longPressRef.current.pointerId) {
-                clearTimeout(longPressRef.current.timer);
-                longPressRef.current.timer = null;
-            }
-        };
-        window.addEventListener("pointerdown", cancelOnSecondPointer, true);
-        return () => {
-            window.removeEventListener("pointerdown", cancelOnSecondPointer, true);
-            if (longPressRef.current.timer) clearTimeout(longPressRef.current.timer);
-        };
-    }, []);
+    const cancelLongPressListenerRef = useRef<((event: PointerEvent) => void) | null>(null);
 
-    const cancelLongPress = () => {
+    const cancelLongPress = useCallback(() => {
         if (longPressRef.current.timer) clearTimeout(longPressRef.current.timer);
         longPressRef.current.timer = null;
-    };
+        if (cancelLongPressListenerRef.current) {
+            window.removeEventListener("pointerdown", cancelLongPressListenerRef.current, true);
+            cancelLongPressListenerRef.current = null;
+        }
+    }, []);
+
+    useEffect(() => cancelLongPress, [cancelLongPress]);
 
     const startLongPress = (event: React.PointerEvent) => {
         if (event.pointerType !== "touch") return;
         cancelLongPress();
+        const cancelOnSecondPointer = (nextEvent: PointerEvent) => {
+            if (longPressRef.current.timer && nextEvent.pointerId !== longPressRef.current.pointerId) {
+                cancelLongPress();
+            }
+        };
+        cancelLongPressListenerRef.current = cancelOnSecondPointer;
+        window.addEventListener("pointerdown", cancelOnSecondPointer, true);
         longPressRef.current = {
             pointerId: event.pointerId,
             x: event.clientX,
             y: event.clientY,
             timer: setTimeout(() => {
                 onContextMenu({ clientX: event.clientX, clientY: event.clientY, preventDefault: () => undefined, stopPropagation: () => undefined }, data.id);
-                longPressRef.current.timer = null;
+                cancelLongPress();
             }, 550),
         };
     };
@@ -406,7 +407,31 @@ export const CanvasNode = React.memo(function CanvasNode({
             ) : null}
         </div>
     );
-});
+}, areCanvasNodePropsEqual);
+
+function areCanvasNodePropsEqual(prev: CanvasNodeProps, next: CanvasNodeProps) {
+    for (const key of Object.keys(next) as Array<keyof CanvasNodeProps>) {
+        if (prev[key] === next[key]) continue;
+        if (key === "resourceLabel") {
+            const a = prev.resourceLabel;
+            const b = next.resourceLabel;
+            if (a && b && a.id === b.id && a.nodeId === b.nodeId && a.kind === b.kind && a.label === b.label && a.active === b.active) {
+                continue;
+            }
+            return false;
+        }
+        if (key === "batchMotion") {
+            const a = prev.batchMotion;
+            const b = next.batchMotion;
+            if (a && b && a.x === b.x && a.y === b.y && a.index === b.index) {
+                continue;
+            }
+            return false;
+        }
+        return false;
+    }
+    return true;
+}
 
 function NodeContent(props: NodeContentRendererProps) {
     if (props.node.type === CanvasNodeType.Config && props.renderNodeContent) return props.renderNodeContent(props.node);

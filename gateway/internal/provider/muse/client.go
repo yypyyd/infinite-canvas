@@ -41,8 +41,9 @@ var (
 	ErrQuotaExhausted    = errors.New("muse quota exhausted")
 	ErrInvalidParams     = errors.New("muse invalid parameters")
 	ErrTemporaryUpstream = errors.New("muse upstream temporary error")
-	// ErrTaskFailed means the turn finished without a usable artifact.
-	ErrTaskFailed = fmt.Errorf("%w: turn produced no artifact", ErrTemporaryUpstream)
+	// ErrTaskFailed means the turn was accepted and finished without a usable
+	// artifact; it does not wrap ErrTemporaryUpstream so callers never resubmit.
+	ErrTaskFailed = errors.New("muse turn produced no artifact")
 	// ErrTaskSubmissionUnknown marks a turn that the VM accepted but whose
 	// outcome we never observed. Re-sending the prompt would ask the agent for
 	// a second generation, so callers must not resubmit.

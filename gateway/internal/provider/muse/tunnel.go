@@ -53,9 +53,11 @@ type tunnel struct {
 }
 
 type chunkSet struct {
-	total uint32
-	parts [][]byte
-	count uint32
+	total      uint32
+	parts      [][]byte
+	received   []bool
+	count      uint32
+	totalBytes int
 }
 
 // stream is one multiplexed HTTP-shaped exchange. Body chunks are buffered
@@ -134,7 +136,27 @@ func (s *stream) waitHead(ctx context.Context) (*appResponse, error) {
 			return nil, fmt.Errorf("%w: stream ended before a response head", errTunnel)
 		}
 		return response, nil
+	default:
+	}
+	select {
+	case response := <-s.head:
+		if response == nil {
+			if err := s.streamErr(); err != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("%w: stream ended before a response head", errTunnel)
+		}
+		return response, nil
 	case <-s.done:
+		// If a single-frame response set s.head and closed s.done before select
+		// ran, Go's select can pick <-s.done; always prefer a buffered head.
+		select {
+		case response := <-s.head:
+			if response != nil {
+				return response, nil
+			}
+		default:
+		}
 		if err := s.streamErr(); err != nil {
 			return nil, err
 		}
@@ -146,8 +168,11 @@ func (s *stream) waitHead(ctx context.Context) (*appResponse, error) {
 
 func (s *stream) readAll(ctx context.Context, limit int64) ([]byte, error) {
 	var out bytes.Buffer
-	if _, err := io.Copy(&out, io.LimitReader(s.reader(ctx), limit)); err != nil {
+	if _, err := io.Copy(&out, io.LimitReader(s.reader(ctx), limit+1)); err != nil {
 		return nil, err
+	}
+	if int64(out.Len()) > limit {
+		return nil, fmt.Errorf("%w: response body exceeds %d bytes", errTunnel, limit)
 	}
 	return out.Bytes(), nil
 }
@@ -435,7 +460,11 @@ func (t *tunnel) writeMessage(plain []byte) error {
 			return fmt.Errorf("%w: seal: %v", errTunnel, err)
 		}
 		if err := t.conn.WriteMessage(websocket.BinaryMessage, sealed); err != nil {
-			return fmt.Errorf("%w: write: %v", errTunnel, err)
+			writeErr := fmt.Errorf("%w: write: %v", errTunnel, err)
+			// Encrypt already advanced the send cipher nonce; tear down the tunnel
+			// so no later request reuses a desynchronized Noise session.
+			t.shutdown(writeErr)
+			return writeErr
 		}
 	}
 	return nil
@@ -495,14 +524,24 @@ func (t *tunnel) reassemble(plain []byte) ([]byte, error) {
 		if frame.total > maxFrameChunks || frame.index >= frame.total {
 			return nil, fmt.Errorf("%w: invalid chunk layout", errTunnel)
 		}
-		set = &chunkSet{total: frame.total, parts: make([][]byte, frame.total)}
+		set = &chunkSet{
+			total:    frame.total,
+			parts:    make([][]byte, frame.total),
+			received: make([]bool, frame.total),
+		}
 		t.pending[frame.chunkID] = set
 	}
-	if frame.index >= set.total {
-		return nil, fmt.Errorf("%w: chunk index out of range", errTunnel)
+	if frame.total != set.total || frame.index >= set.total {
+		return nil, fmt.Errorf("%w: chunk index or total mismatch", errTunnel)
 	}
-	if set.parts[frame.index] == nil {
+	if !set.received[frame.index] {
+		if set.totalBytes+len(frame.payload) > maxInboundFrame {
+			delete(t.pending, frame.chunkID)
+			return nil, fmt.Errorf("%w: reassembled message exceeds %d bytes", errTunnel, maxInboundFrame)
+		}
+		set.received[frame.index] = true
 		set.parts[frame.index] = frame.payload
+		set.totalBytes += len(frame.payload)
 		set.count++
 	}
 	if set.count < set.total {
@@ -557,7 +596,9 @@ func (t *tunnel) finish(id int64, err error) {
 
 func (t *tunnel) shutdown(err error) {
 	t.mu.Lock()
-	t.err = err
+	if t.err == nil {
+		t.err = err
+	}
 	streams := make([]*stream, 0, len(t.streams))
 	for id, s := range t.streams {
 		streams = append(streams, s)
@@ -568,5 +609,5 @@ func (t *tunnel) shutdown(err error) {
 	for _, s := range streams {
 		s.fail(err)
 	}
-	_ = t.conn.Close()
+	t.close()
 }

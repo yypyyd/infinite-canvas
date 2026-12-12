@@ -2885,18 +2885,6 @@ func sameTrimmedStringSet(values, expected []string) bool {
 	return true
 }
 
-func sameStringSlice(values, expected []string) bool {
-	if len(values) != len(expected) {
-		return false
-	}
-	for i := range values {
-		if values[i] != expected[i] {
-			return false
-		}
-	}
-	return true
-}
-
 func stringSet(values []string) map[string]struct{} {
 	result := make(map[string]struct{}, len(values))
 	for _, value := range values {

@@ -15,25 +15,14 @@ export type CanvasResourceReference = {
     active: boolean;
 };
 
-export function buildCanvasResourceReferences(nodes: CanvasNodeData[], connections: CanvasConnection[], contextNodeId?: string | null) {
-    const contextNodes = contextNodeId ? getMentionResourceNodes(contextNodeId, nodes, connections) : [];
-    const globalReferences = labelResourceNodes(nodes.filter(isResourceNode), false);
-    const activeByNodeId = new Map(labelResourceNodes(contextNodes, true).map((reference) => [reference.nodeId, reference]));
-    return globalReferences.map((reference) => activeByNodeId.get(reference.nodeId) || reference);
-}
-
-export function buildCanvasMentionReferences(nodes: CanvasNodeData[]) {
-    return labelResourceNodes(nodes.filter(isResourceNode), true);
-}
-
-export function buildNodeMentionReferenceMap(nodes: CanvasNodeData[], connections: CanvasConnection[], nodeIds: Iterable<string>) {
+export function indexCanvasResources(nodes: CanvasNodeData[], connections: CanvasConnection[]) {
     const nodeById = new Map(nodes.map((node) => [node.id, node]));
     const inputsByTargetId = new Map<string, CanvasNodeData[]>();
     const configTargetBySourceId = new Map<string, string>();
     connections.forEach((connection) => {
         const source = nodeById.get(connection.fromNodeId);
         const target = nodeById.get(connection.toNodeId);
-        if (source && isResourceNode(source)) {
+        if (source && resourceKind(source)) {
             const inputs = inputsByTargetId.get(connection.toNodeId);
             if (inputs) inputs.push(source);
             else inputsByTargetId.set(connection.toNodeId, [source]);
@@ -41,48 +30,21 @@ export function buildNodeMentionReferenceMap(nodes: CanvasNodeData[], connection
         if (target?.type === CanvasNodeType.Config && !configTargetBySourceId.has(connection.fromNodeId)) configTargetBySourceId.set(connection.fromNodeId, connection.toNodeId);
     });
 
-    const references = new Map<string, CanvasResourceReference[]>();
-    for (const nodeId of nodeIds) {
-        const configInputs = (inputsByTargetId.get(configTargetBySourceId.get(nodeId) || "") || []).filter((node) => node.id !== nodeId);
-        const ownInputs = inputsByTargetId.get(nodeId) || [];
-        const node = nodeById.get(nodeId);
-        const inputs = configInputs.length ? configInputs : ownInputs.length ? ownInputs : node && isResourceNode(node) ? [node] : [];
-        references.set(nodeId, labelResourceNodes(inputs, true));
+    function generationNodes(nodeId: string) {
+        const target = configTargetBySourceId.get(nodeId);
+        const siblings = target === undefined ? undefined : inputsByTargetId.get(target)?.filter((node) => node.id !== nodeId);
+        return siblings?.length ? siblings : inputsByTargetId.get(nodeId) || [];
     }
-    return references;
+
+    function mentions(nodeId: string) {
+        const inputs = generationNodes(nodeId);
+        const self = nodeById.get(nodeId);
+        return buildCanvasMentionReferences(inputs.length || !self ? inputs : [self]);
+    }
+    return { generationNodes, mentions };
 }
 
-export function getMentionResourceNodes(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]) {
-    const configInputs = getConnectedConfigResourceNodes(nodeId, nodes, connections);
-    if (configInputs.length) return configInputs;
-    const ownInputs = getContextResourceNodes(nodeId, nodes, connections);
-    if (ownInputs.length) return ownInputs;
-    const node = nodes.find((item) => item.id === nodeId);
-    return node && isResourceNode(node) ? [node] : [];
-}
-
-export function getGenerationResourceNodes(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]) {
-    const configInputs = getConnectedConfigResourceNodes(nodeId, nodes, connections);
-    if (configInputs.length) return configInputs;
-    const ownInputs = getContextResourceNodes(nodeId, nodes, connections);
-    if (ownInputs.length) return ownInputs;
-    return [];
-}
-
-function getContextResourceNodes(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]) {
-    return connections
-        .filter((connection) => connection.toNodeId === nodeId)
-        .map((connection) => nodes.find((node) => node.id === connection.fromNodeId))
-        .filter((node): node is CanvasNodeData => Boolean(node && isResourceNode(node)));
-}
-
-function getConnectedConfigResourceNodes(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]) {
-    const configConnection = connections.find((connection) => connection.fromNodeId === nodeId && nodes.find((node) => node.id === connection.toNodeId)?.type === CanvasNodeType.Config);
-    if (!configConnection) return [];
-    return getContextResourceNodes(configConnection.toNodeId, nodes, connections).filter((node) => node.id !== nodeId);
-}
-
-function labelResourceNodes(nodes: CanvasNodeData[], active: boolean) {
+export function buildCanvasMentionReferences(nodes: CanvasNodeData[]) {
     const counts: Record<CanvasResourceKind, number> = { image: 0, video: 0, audio: 0, text: 0 };
     return nodes.flatMap((node): CanvasResourceReference[] => {
         const kind = resourceKind(node);
@@ -98,21 +60,17 @@ function labelResourceNodes(nodes: CanvasNodeData[], active: boolean) {
                 title: node.title || label,
                 previewUrl: node.metadata?.content,
                 text: node.type === CanvasNodeType.Text ? node.metadata?.content || node.metadata?.prompt : undefined,
-                active,
+                active: true,
             },
         ];
     });
 }
 
-function labelForKind(kind: CanvasResourceKind, index: number) {
+export function labelForKind(kind: CanvasResourceKind, index: number) {
     if (kind === "image") return imageReferenceLabel(index);
     if (kind === "video") return videoReferenceLabel("video", index);
     if (kind === "audio") return videoReferenceLabel("audio", index);
     return `文本${index + 1}`;
-}
-
-function isResourceNode(node: CanvasNodeData) {
-    return Boolean(resourceKind(node));
 }
 
 function resourceKind(node: CanvasNodeData): CanvasResourceKind | null {

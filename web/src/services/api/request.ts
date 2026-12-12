@@ -73,15 +73,6 @@ export async function apiPatch<T>(url: string, body?: unknown, token?: string) {
     });
 }
 
-export async function apiUpload<T>(url: string, form: FormData, token?: string) {
-    return apiRequest<T>({
-        url,
-        method: "POST",
-        data: form,
-        headers: authorizationHeaders(token),
-    });
-}
-
 export async function apiDelete<T>(url: string, token?: string) {
     return apiRequest<T>({
         url,

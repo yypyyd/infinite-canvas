@@ -4,6 +4,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,6 +70,47 @@ func TestPropertyImageReadRetryAfterIsStrictlyCapped(t *testing.T) {
 		// Allow small 2s wall-clock slack around maxImageReadRetryAfter.
 		if got.After(time.Now().Add(maxImageReadRetryAfter + 2*time.Second)) {
 			rt.Fatalf("imageReadRetryAt exceeded cap for header=%q: got=%v (delta=%v)", header, got, time.Until(got))
+		}
+	})
+}
+
+// a0146d1: preserve the scene verbatim between the sheet and layout instructions.
+func TestPropertyFrameSheetPrompt(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		scene := rapid.String().Draw(t, "scene")
+		ratio := rapid.SampledFrom([]string{"1:1", "16:9", "9:16"}).Draw(t, "ratio")
+		got := imagePrompt(scene, ratio, "1K", "transparent", "gif")
+		if !strings.HasPrefix(got, "请绘制一张静态的九宫格分镜图，用连续九帧表现以下场景和动作。\n"+scene+"\n\n分镜排成 3 列 3 行") || !strings.HasSuffix(got, ratio) {
+			t.Fatal("scene, layout or ratio changed")
+		}
+		if imagePrompt(scene, "", "", "", "") != strings.TrimSpace(scene) {
+			t.Fatal("sheet instructions leaked into a still image")
+		}
+	})
+}
+
+// 0fff905, 7792559: asynchronous progress anywhere in the history takes
+// precedence over a text-only final answer, including in the diagnostic view.
+func TestPropertyTextOnlyRequiresNoImageProgress(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		answer := map[string]any{"author": map[string]any{"role": "assistant"}, "status": "finished_successfully", "end_turn": true,
+			"content": map[string]any{"content_type": "text", "parts": []any{"answer"}}}
+		mapping := map[string]any{"final": map[string]any{"message": answer}}
+		conv := map[string]any{"current_node": "final", "mapping": mapping}
+		progress := false
+		for i, flag := range rapid.SliceOfN(rapid.SampledFrom([]string{"", "image_gen_task_id", "image_gen_async", "trigger_async_ux"}), 0, 20).Draw(t, "history") {
+			meta := map[string]any{}
+			if flag != "" {
+				progress = true
+				meta[flag] = true
+				if flag == "image_gen_task_id" {
+					meta[flag] = "task"
+				}
+			}
+			mapping[strconv.Itoa(i)] = map[string]any{"message": map[string]any{"metadata": meta}}
+		}
+		if (completedTextNode(conv) == "final") == progress || !strings.Contains(imageSnapshotState(conv), "final_text_only="+strconv.FormatBool(!progress)) {
+			t.Fatal("final text and generation progress disagree")
 		}
 	})
 }

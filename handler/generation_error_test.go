@@ -1,12 +1,16 @@
 package handler
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
 )
 
 type apiErrorRecorder struct{ *httptest.ResponseRecorder }
@@ -35,7 +39,7 @@ func TestGenerationFailureResponse(t *testing.T) {
 				}
 				response := &http.Response{StatusCode: tc.upstream, Body: io.NopCloser(strings.NewReader(tc.body))}
 				var saved string
-				writeAIResponse(w, req, response, []byte(tc.body), nil, func(message string) { saved = message }, nil)
+				writeAIResponse(w, req, response, []byte(tc.body), nil, func(message string) { saved = message })
 				var result struct {
 					Msg   string
 					Error struct{ Message string }
@@ -74,4 +78,64 @@ func TestImageRecoveryForwardsFailure(t *testing.T) {
 			t.Fatalf("got %v %q", disposition, failure.message)
 		}
 	}
+}
+
+// 96b21bd: exactly one representation is delivered. The client can always
+// decode the original bytes when there is no usable archive URL.
+func TestPropertyArchivedImageDelivery(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		data := rapid.SliceOfN(rapid.Byte(), 1, 256).Draw(t, "image")
+		url := rapid.SampledFrom([]string{"", "/media/result"}).Draw(t, "url")
+		format := rapid.SampledFrom([]string{"url", "", " B64_JSON "}).Draw(t, "format")
+		item := map[string]any{"url": "upstream"}
+		if rapid.Bool().Draw(t, "inline") {
+			item["b64_json"] = base64.StdEncoding.EncodeToString(data)
+		}
+		setArchivedImageDelivery(item, data, format, url)
+		if len(item) != 1 {
+			t.Fatal("ambiguous delivery")
+		}
+		if url != "" && format != " B64_JSON " {
+			if item["url"] != url {
+				t.Fatal("wrong URL")
+			}
+		} else if item["b64_json"] != base64.StdEncoding.EncodeToString(data) {
+			t.Fatal("wrong image bytes")
+		}
+	})
+}
+
+// 01d8a04, f0e09d8: do not replay accepted or recoverable work.
+func TestPropertyImageFailover(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		path := rapid.SampledFrom([]string{"/images/generations", "/images/edits", "/videos"}).Draw(t, "path")
+		status := rapid.SampledFrom([]int{200, 202, 400, 403, 408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525}).Draw(t, "status")
+		unsupported := rapid.Bool().Draw(t, "unsupported")
+		policy := rapid.Bool().Draw(t, "policy")
+		body := []byte("temporarily unavailable")
+		if policy {
+			body = []byte("CONTENT_POLICY")
+		}
+		timeout := status == 408 || status == 504 || status >= 520
+		want := path != "/videos" && !policy && (status == 500 || status == 502 || status == 503 || timeout && unsupported)
+		if shouldFailoverAIImageRequest(path, &http.Response{StatusCode: status}, body, nil, unsupported) != want {
+			t.Fatalf("unexpected failover for %s %d", path, status)
+		}
+	})
+}
+
+func TestPropertyAIResponsePreservesPayloadAndPrivateHeaders(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		payload := rapid.SliceOfN(rapid.Byte(), 0, 2048).Draw(t, "payload")
+		status := rapid.SampledFrom([]int{200, 201, 202, 206}).Draw(t, "status")
+		header := http.Header{"Content-Type": {"image/png"}, "Cache-Control": {"public"}, "Vary": {"Origin"}, "Content-Length": {"9999"}}
+		w := httptest.NewRecorder()
+		writeAIResponse(w, httptest.NewRequest("GET", "/", nil), &http.Response{StatusCode: status, Header: header, Body: http.NoBody}, payload, nil, nil)
+		if !bytes.Equal(w.Body.Bytes(), payload) || w.Code != status || w.Header().Get("Content-Type") != "image/png" || w.Header().Get("Content-Length") != "" {
+			t.Fatal("response payload or metadata changed")
+		}
+		if w.Header().Get("Cache-Control") != "private, no-store" || strings.Join(w.Header().Values("Vary"), ",") != "Cookie,Authorization,X-Organization-ID" {
+			t.Fatal("unexpected cache policy")
+		}
+	})
 }

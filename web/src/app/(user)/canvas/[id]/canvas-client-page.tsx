@@ -51,6 +51,7 @@ import {
     CANVAS_BOTTOM_TOOLBAR_HEIGHT,
     CANVAS_TOP_BAR_HEIGHT,
     canvasTopInset,
+    arrangeRects,
     boundsOfRects,
     computeSafeArea,
     easeOutCubic,
@@ -96,7 +97,7 @@ import { CanvasZoomControls } from "../components/canvas-zoom-controls";
 import { CANVAS_PROJECTS_REPLACED_EVENT, useCanvasStore, type CanvasProject } from "../stores/use-canvas-store";
 import { useCanvasViewportStore } from "../stores/use-canvas-viewport-store";
 import { boundsIntersect, connectionBounds } from "../utils/canvas-connection-bounds";
-import { buildCanvasMentionReferences, buildCanvasResourceReferences, buildNodeMentionReferenceMap, type CanvasResourceReference } from "../utils/canvas-resource-references";
+import { buildCanvasMentionReferences, indexCanvasResources, type CanvasResourceReference } from "../utils/canvas-resource-references";
 import { resolveCanvasVideoConfig } from "../utils/canvas-video-config";
 import {
     CANVAS_AGENT_RUN_REVERTED_EVENT,
@@ -1081,7 +1082,7 @@ function InfiniteCanvasPage() {
 
     const createConnectedNode = useCallback(
         (type: CanvasNodeType.Image | CanvasNodeType.Text | CanvasNodeType.Config | CanvasNodeType.Video | CanvasNodeType.Audio, pending: PendingConnectionCreate) => {
-            const metadata = type === CanvasNodeType.Config ? { model: effectiveConfig.imageModel || effectiveConfig.model, size: effectiveConfig.size, count: getGenerationCount(effectiveConfig.canvasImageCount || effectiveConfig.count) } : undefined;
+            const metadata = type === CanvasNodeType.Config ? { model: effectiveConfig.imageModel || effectiveConfig.model, size: effectiveConfig.size, count: normalizeImageCount(effectiveConfig.canvasImageCount || effectiveConfig.count) } : undefined;
             const newNode = createCanvasNode(type, pending.position, metadata);
             const connection = normalizeConnection(pending.connection.nodeId, newNode.id, [...nodesRef.current, newNode], pending.connection.handleType);
             if (!connection) {
@@ -1242,27 +1243,25 @@ function InfiniteCanvasPage() {
         return { nodeIds, connectionIds };
     }, [activeNodeId, connections]);
 
+    const resources = useMemo(() => indexCanvasResources(nodes, connections), [nodes, connections]);
     const configInputsById = useMemo(() => {
         const map = new Map<string, NodeGenerationInput[]>();
         nodes.forEach((node) => {
             if (node.type !== CanvasNodeType.Config) return;
             const mode = node.metadata?.generationMode || "image";
             const nodeConfig = buildGenerationConfig(effectiveConfig, node, mode);
-            map.set(node.id, filterNodeGenerationInputs(buildNodeGenerationInputs(node.id, nodes, connections), nodeReferenceCapabilities(mode, nodeConfig.model, managedModels)));
+            map.set(node.id, filterNodeGenerationInputs(buildNodeGenerationInputs(resources.generationNodes(node.id)), nodeReferenceCapabilities(mode, nodeConfig.model, managedModels)));
         });
         return map;
-    }, [connections, effectiveConfig, managedModels, nodes]);
+    }, [resources, effectiveConfig, managedModels, nodes]);
     const resourceContextNodeId = dialogNodeId || activeNodeId;
-    const canvasResourceReferences = useMemo(() => buildCanvasResourceReferences(nodes, connections, resourceContextNodeId), [connections, nodes, resourceContextNodeId]);
     const canvasMentionReferences = useMemo(() => buildCanvasMentionReferences(nodes), [nodes]);
-    const resourceReferenceByNodeId = useMemo(() => new Map(canvasResourceReferences.map((reference) => [reference.nodeId, reference])), [canvasResourceReferences]);
-    const mentionReferencesByNodeId = useMemo(() => {
-        return buildNodeMentionReferenceMap(
-            nodes,
-            connections,
-            nodes.map((node) => node.id),
-        );
-    }, [connections, nodes]);
+    const mentionReferencesByNodeId = useMemo(() => new Map(nodes.map(({ id }) => [id, resources.mentions(id)])), [nodes, resources]);
+    const resourceReferenceByNodeId = useMemo(() => {
+        const labels = new Map<string, CanvasResourceReference>(canvasMentionReferences.map((ref) => [ref.nodeId, { ...ref, active: false }]));
+        if (resourceContextNodeId) for (const ref of mentionReferencesByNodeId.get(resourceContextNodeId) || []) labels.set(ref.nodeId, ref);
+        return labels;
+    }, [canvasMentionReferences, mentionReferencesByNodeId, resourceContextNodeId]);
     const createNode = useCallback(
         (type: CanvasNodeType, position?: Position) => {
             const targetPosition = position || getCanvasCenter();
@@ -1271,7 +1270,7 @@ function InfiniteCanvasPage() {
                     ? {
                           model: effectiveConfig.imageModel || effectiveConfig.model,
                           size: effectiveConfig.size,
-                          count: getGenerationCount(effectiveConfig.canvasImageCount || effectiveConfig.count),
+                          count: normalizeImageCount(effectiveConfig.canvasImageCount || effectiveConfig.count),
                       }
                     : undefined;
             const newNode = createCanvasNode(type, targetPosition, configMetadata);
@@ -2866,7 +2865,7 @@ function InfiniteCanvasPage() {
 
             try {
                 if (mode === "image") {
-                    const count = getGenerationCount(generationConfig.count);
+                    const count = normalizeImageCount(generationConfig.count);
                     const isConfigNode = sourceNode?.type === CanvasNodeType.Config;
                     const isImageNode = sourceNode?.type === CanvasNodeType.Image;
                     const isEmptyImageNode = isImageNode && !sourceNode?.metadata?.content;
@@ -3158,7 +3157,7 @@ function InfiniteCanvasPage() {
 
                 let streamed = "";
                 const isConfigNode = sourceNode?.type === CanvasNodeType.Config;
-                const textCount = isConfigNode ? getGenerationCount(generationConfig.count) : 1;
+                const textCount = isConfigNode ? normalizeImageCount(generationConfig.count) : 1;
                 const parentConfig = NODE_DEFAULT_SIZE[isConfigNode ? CanvasNodeType.Config : CanvasNodeType.Text];
                 const textConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Text];
                 const parentPosition = sourceNode?.position || { x: 0, y: 0 };
@@ -3619,7 +3618,7 @@ function InfiniteCanvasPage() {
                     prompt: "",
                     model: effectiveConfig.imageModel || effectiveConfig.model,
                     size: effectiveConfig.size,
-                    count: getGenerationCount(effectiveConfig.canvasImageCount || effectiveConfig.count),
+                    count: normalizeImageCount(effectiveConfig.canvasImageCount || effectiveConfig.count),
                 },
             );
             const connection = { id: nanoid(), fromNodeId: sourceNode.id, toNodeId: configNode.id };
@@ -3875,34 +3874,21 @@ function InfiniteCanvasPage() {
     const arrangeAssistantNodes = useCallback(
         (nodeIds: string[], mode: "horizontal" | "vertical" | "grid", gap: number, agentMeta?: { runId: string; callId: string; authorizedNodeIds: string[] }) => {
             const requested = new Set(nodeIds);
-            const targets = nodeIds.map((id) => nodesRef.current.find((node) => node.id === id));
-            if (targets.some((node) => !node)) throw new Error("待排列节点已不存在");
-            if (targets.some((node) => node?.metadata?.isBatchRoot || node?.metadata?.batchRootId)) throw new Error("批次节点暂不支持自动排列");
+            const byId = new Map(nodesRef.current.map((node) => [node.id, node]));
+            const resolved = nodeIds.map((id) => {
+                const node = byId.get(id);
+                if (!node) throw new Error("待排列节点已不存在");
+                if (node.metadata?.isBatchRoot || node.metadata?.batchRootId) throw new Error("批次节点暂不支持自动排列");
+                return node;
+            });
             if (agentMeta) {
                 const authorized = new Set([...agentMeta.authorizedNodeIds, ...selectedNodeIdsRef.current, ...nodesRef.current.filter((node) => node.metadata?.agentRunId === agentMeta.runId).map((node) => node.id)]);
                 if (nodeIds.some((id) => !authorized.has(id))) throw new Error("只能排列本轮授权或新生成的节点");
             }
 
-            const resolved = targets as CanvasNodeData[];
-            const originX = Math.min(...resolved.map((node) => node.position.x));
-            const originY = Math.min(...resolved.map((node) => node.position.y));
-            const columns = mode === "grid" ? Math.ceil(Math.sqrt(resolved.length)) : resolved.length;
-            const columnWidths = Array.from({ length: columns }, (_, column) => Math.max(...resolved.filter((_, index) => index % columns === column).map((node) => node.width)));
-            const rows = Math.ceil(resolved.length / columns);
-            const rowHeights = Array.from({ length: rows }, (_, row) => Math.max(...resolved.slice(row * columns, (row + 1) * columns).map((node) => node.height)));
-            const positions = resolved.map((node, index) => {
-                if (mode === "horizontal") return { nodeId: node.id, x: originX + resolved.slice(0, index).reduce((sum, item) => sum + item.width + gap, 0), y: originY };
-                if (mode === "vertical") return { nodeId: node.id, x: originX, y: originY + resolved.slice(0, index).reduce((sum, item) => sum + item.height + gap, 0) };
-                const column = index % columns;
-                const row = Math.floor(index / columns);
-                return {
-                    nodeId: node.id,
-                    x: originX + columnWidths.slice(0, column).reduce((sum, width) => sum + width + gap, 0),
-                    y: originY + rowHeights.slice(0, row).reduce((sum, height) => sum + height + gap, 0),
-                };
-            });
-            // 排列结果整体避开其他节点。
-            const arrangedBounds = boundsOfRects(positions.map((position) => ({ x: position.x, y: position.y, width: resolved.find((node) => node.id === position.nodeId)!.width, height: resolved.find((node) => node.id === position.nodeId)!.height })));
+            const arranged = arrangeRects(resolved.map(nodeRect), mode, gap);
+            const positions = arranged.map(({ x, y }, i) => ({ nodeId: resolved[i].id, x, y }));
+            const arrangedBounds = boundsOfRects(arranged);
             if (arrangedBounds) {
                 const slot = findFreeSlot(arrangedBounds, nodesRef.current.filter((node) => !requested.has(node.id)).map(nodeRect), mode === "vertical" ? "right" : "down");
                 const dx = slot.x - arrangedBounds.x;
@@ -3959,11 +3945,10 @@ function InfiniteCanvasPage() {
             let nextNodes = nodesRef.current;
             let nextConnections = connectionsRef.current;
             if (name === "canvas.delete" && "nodeIds" in argumentsValue) {
-                const targets = argumentsValue.nodeIds.map((id) => nodesRef.current.find((node) => node.id === id));
-                if (targets.some((node) => !node)) throw new Error("待删除节点已不存在");
-                if (targets.some((node) => node?.metadata?.isBatchRoot || node?.metadata?.batchRootId)) throw new Error("批次节点暂不支持助手删除");
-                if (argumentsValue.nodeIds.some((id) => !nodesRef.current.some((node) => node.id === id))) throw new Error("待删除节点已不存在");
                 const deleted = new Set(argumentsValue.nodeIds);
+                const targets = nodesRef.current.filter((node) => deleted.has(node.id));
+                if (targets.length !== deleted.size) throw new Error("待删除节点已不存在");
+                if (targets.some((node) => node.metadata?.isBatchRoot || node.metadata?.batchRootId)) throw new Error("批次节点暂不支持助手删除");
                 nextNodes = nodesRef.current.filter((node) => !deleted.has(node.id));
                 nextConnections = connectionsRef.current.filter((connection) => !deleted.has(connection.fromNodeId) && !deleted.has(connection.toNodeId));
                 result = { callId, status: "success", nodeIds: argumentsValue.nodeIds };
@@ -4329,7 +4314,7 @@ function InfiniteCanvasPage() {
                     node={panelNode}
                     isRunning={runningNodeId === panelNode.id}
                     mentionReferences={canvasMentionReferences.filter((reference) => reference.nodeId !== panelNode.id)}
-                    referenceImages={buildNodeGenerationInputs(panelNode.id, nodesRef.current, connectionsRef.current).flatMap((input) => (input.image ? [input.image] : []))}
+                    referenceImages={buildNodeGenerationInputs(resources.generationNodes(panelNode.id)).flatMap((input) => (input.image ? [input.image] : []))}
                     onMentionReference={(reference) => connectNodes({ nodeId: reference.nodeId, handleType: "source" }, panelNode.id)}
                     onPromptChange={handleNodePromptChange}
                     onConfigChange={handleConfigNodeChange}
@@ -4343,7 +4328,7 @@ function InfiniteCanvasPage() {
                     }}
                 />
             ),
-        [canvasMentionReferences, configInputsById, confirmStopGeneration, connectNodes, effectiveConfig, managedModels, handleConfigNodeChange, handleGenerateNode, handleNodePromptChange, promptEditorNodeId, runningNodeId],
+        [resources, canvasMentionReferences, configInputsById, confirmStopGeneration, connectNodes, effectiveConfig, managedModels, handleConfigNodeChange, handleGenerateNode, handleNodePromptChange, promptEditorNodeId, runningNodeId],
     );
 
     const renderCanvasConfigNode = useCallback(
@@ -5024,34 +5009,6 @@ async function hydrateCanvasImages(nodes: CanvasNodeData[]) {
             return { ...node, metadata: { ...node.metadata, ...imageMetadata(await uploadImage(content)) } };
         }),
     );
-}
-
-async function hydrateAssistantMedia(sessions: CanvasAssistantSession[]) {
-    const hydrateItem = async <T extends { dataUrl?: string; storageKey?: string }>(item: T) => {
-        if (item.storageKey) return { ...item, dataUrl: await resolveImageUrl(item.storageKey, item.dataUrl) };
-        if (item.dataUrl?.startsWith("data:image/")) {
-            const image = await uploadImage(item.dataUrl);
-            return { ...item, dataUrl: image.url, storageKey: image.storageKey };
-        }
-        return item;
-    };
-    return Promise.all(
-        sessions.map(async (session) => ({
-            ...session,
-            messages: await Promise.all(
-                session.messages.map(async (message) => ({
-                    ...message,
-                    references: await Promise.all((message.references || []).map(hydrateItem)),
-                    images: await Promise.all((message.images || []).map(hydrateItem)),
-                    videos: await Promise.all((message.videos || []).map(async (video) => ({ ...video, url: await resolveMediaUrl(video.storageKey, video.url) }))),
-                })),
-            ),
-        })),
-    );
-}
-
-function getGenerationCount(count: string) {
-    return normalizeImageCount(count);
 }
 
 function isSameSaveSnapshot(first: CanvasSaveSnapshot, second: CanvasSaveSnapshot) {

@@ -55,10 +55,6 @@ export type WorkspaceStorageStatus = {
     lastSavedAt: string;
 };
 
-export function fetchWorkspace(token: string) {
-    return apiGet<WorkspacePayload>("/api/workspace", undefined, token);
-}
-
 export function syncWorkspace(token: string, versions: Array<Pick<WorkspaceRecord, "domain" | "objectId" | "version">>, organizationId: string) {
     return apiPost<WorkspacePayload>("/api/workspace/sync", { versions }, token, { organizationId });
 }
@@ -124,13 +120,6 @@ export function workspaceFileUrl(storageKey: string, accountId = "", organizatio
 
 export function workspaceImageUrl(storageKey: string, variant: WorkspaceImageVariant, accountId = "", organizationId = getActiveOrganizationId()) {
     return workspaceFileUrl(storageKey, accountId, organizationId, variant);
-}
-
-export async function workspaceFileExists(token: string, storageKey: string, organizationId = getActiveOrganizationId()) {
-    const response = await axios.head(workspaceFileUrl(storageKey, "", organizationId), { headers: { ...authorizationHeaders(token), ...organizationHeaders(organizationId) }, validateStatus: () => true });
-    if (response.status === 404) return false;
-    if (response.status < 200 || response.status >= 300) throw new Error("媒体文件检查失败，请稍后重试");
-    return true;
 }
 
 function workspaceFileName(storageKey: string, mimeType: string) {

@@ -18,10 +18,6 @@ import (
 	"github.com/yypyyd/infinite-canvas/service"
 )
 
-func archiveImageGenerationResponse(ctx context.Context, user model.AuthUser, task model.GenerationTask, body []byte) ([]byte, []string) {
-	return archiveImageGenerationResponseWithOptions(ctx, user, task, body, "", "")
-}
-
 func archiveImageGenerationResponseWithOptions(ctx context.Context, user model.AuthUser, task model.GenerationTask, body []byte, responseFormat, authorization string) ([]byte, []string) {
 	var payload map[string]any
 	if json.Unmarshal(body, &payload) != nil {
@@ -126,10 +122,6 @@ func setArchivedImageDelivery(item map[string]any, data []byte, responseFormat, 
 
 func generatedArchiveContext(parent context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(parent), 15*time.Minute)
-}
-
-func generatedImageBytes(ctx context.Context, item map[string]any) ([]byte, string, error) {
-	return generatedImageBytesWithAuthorization(ctx, item, "")
 }
 
 func generatedImageBytesWithAuthorization(ctx context.Context, item map[string]any, authorization string) ([]byte, string, error) {

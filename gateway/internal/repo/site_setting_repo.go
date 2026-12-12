@@ -146,17 +146,6 @@ func (r *SiteSettingRepository) GetValues(ctx context.Context, keys []string) (m
 	return out, nil
 }
 
-func (r *SiteSettingRepository) UpsertValue(ctx context.Context, key, value string) error {
-	if err := r.db.WithContext(ctx).Save(&model.SiteSetting{
-		Key:   key,
-		Value: value,
-	}).Error; err != nil {
-		return err
-	}
-	r.invalidate(ctx, key)
-	return nil
-}
-
 func (r *SiteSettingRepository) UpsertValues(ctx context.Context, values map[string]string) error {
 	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for key, value := range values {

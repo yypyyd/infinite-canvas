@@ -47,6 +47,10 @@ export function normalizeVideoRatio(value: string) {
     if (!match) return defaultVideoRatios[0];
     const width = Number(match[1]);
     const height = Number(match[2]);
+    // 与服务端 normalizeVideoAspectRatio 一致，兼容偶数像素取整（如 480x854）。
+    const ratio = width / height;
+    if (Math.abs(ratio - 16 / 9) < 0.01) return "16:9";
+    if (Math.abs(ratio - 9 / 16) < 0.01) return "9:16";
     const divisor = greatestCommonDivisor(width, height);
     return `${width / divisor}:${height / divisor}`;
 }

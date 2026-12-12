@@ -119,30 +119,6 @@ export type AdminGenerationTask = {
     updatedAt: string;
 };
 
-export type AdminPoolUsageRow = {
-    key: string;
-    label: string;
-    provider?: string;
-    requests: number;
-    succeeded: number;
-    failed: number;
-    pending: number;
-    chargedCredits: number;
-    refundedCredits: number;
-    heldCredits: number;
-    /** Per-provider route breakdown; present on model rows only. */
-    providers?: AdminPoolUsageRow[];
-};
-
-export type AdminPoolUsageReport = {
-    since: string;
-    days: number;
-    accounts: AdminPoolUsageRow[];
-    models: AdminPoolUsageRow[];
-    unlinked: number;
-    unattributed: AdminPoolUsageRow;
-};
-
 export type AdminGeneratedMedia = { id: string; kind: "image" | "video"; mimeType: string };
 
 export function adminGeneratedMediaUrl(id: string) {
@@ -228,22 +204,6 @@ export async function fetchAdminDashboard(token: string) {
 
 export async function fetchAdminGenerationActivity(token: string, query: AdminGenerationTaskQuery) {
     return apiGet<{ items: AdminGenerationActivity[]; total: number }>("/api/admin/generation-activity", compactApiParams(query), token);
-}
-
-export async function fetchAdminPoolUsage(token: string, days: number) {
-    return apiGet<AdminPoolUsageReport>("/api/admin/pool-usage", { days }, token);
-}
-
-export async function fetchAdminPoolPricingGaps(token: string) {
-    return apiGet<{ items: AdminPoolPricingGap[] }>("/api/admin/pool-pricing-gaps", undefined, token);
-}
-
-export async function fetchAdminPoolModels(token: string) {
-    return apiGet<{ items: AdminPoolModelOption[] }>("/api/admin/pool-models", undefined, token);
-}
-
-export async function createAdminPoolPricingDrafts(token: string) {
-    return apiPost<{ created: number }>("/api/admin/pool-pricing-gaps/drafts", {}, token);
 }
 
 export async function fetchAdminRedemptionCodes(token: string, query: AdminUserQuery = {}) {
@@ -692,12 +652,6 @@ export async function fetchAdminModelOverview(token: string) {
 export async function patchAdminModelSource(token: string, patch: AdminModelSourcePatch) {
     return apiPatch<{ ok: boolean }>("/api/admin/model-sources", patch, token);
 }
-
-export type AdminPoolModelOption = {
-    id: string;
-    name: string;
-    modality: string;
-};
 
 export type AdminPrivateSettings = {
     channels: AdminModelChannel[];

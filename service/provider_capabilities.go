@@ -2,7 +2,6 @@ package service
 
 import (
 	"sort"
-	"strings"
 
 	"github.com/yypyyd/infinite-canvas/gateway"
 	"github.com/yypyyd/infinite-canvas/model"
@@ -55,34 +54,6 @@ func ListProviderModelCapabilities(private model.PrivateSetting) []ProviderModel
 		return out[i].Provider < out[j].Provider
 	})
 	return out
-}
-
-// PrimaryProviderCapability picks the highest-priority enabled builtin
-// declaration for a logical model. Used by public catalog clamp so gpt-image*
-// follows ChatGPT's 1K route when that supply is on, instead of Adobe/BytePlus
-// 2K/4K leaking through a union.
-func PrimaryProviderCapability(private model.PrivateSetting, modelID string) (ProviderModelCapability, bool) {
-	modelID = strings.TrimSpace(modelID)
-	if modelID == "" {
-		return ProviderModelCapability{}, false
-	}
-	for _, item := range ListProviderModelCapabilities(private) {
-		if item.Model == modelID {
-			return item, true
-		}
-	}
-	return ProviderModelCapability{}, false
-}
-
-// ClampResolutionTiersToDeclarations replaces a unioned catalog tier list with
-// the primary enabled provider's declaration when that declaration is non-empty.
-// Third-party-only models (no builtin declaration) keep the input tiers.
-func ClampResolutionTiersToDeclarations(private model.PrivateSetting, modelID string, tiers []string) []string {
-	cap, ok := PrimaryProviderCapability(private, modelID)
-	if !ok || len(cap.ResolutionTiers) == 0 {
-		return tiers
-	}
-	return normalizeStringList(cap.ResolutionTiers, normalizeResolutionTier)
 }
 
 // poolModelToChannelModelForProvider scopes a pool model to one provider's

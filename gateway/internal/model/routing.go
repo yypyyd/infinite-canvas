@@ -2,7 +2,6 @@ package model
 
 import (
 	"encoding/json"
-	"strconv"
 	"strings"
 	"time"
 
@@ -265,14 +264,6 @@ func videoProfile(ratios, resolutions, durations []string, maxImages, maxVideos,
 	return CapabilityProfile{Operations: []string{"generation"}, Ratios: ratios, Resolutions: resolutions, Durations: durations,
 		MaxReferenceImages: maxImages, MaxReferenceVideos: maxVideos, MaxReferenceAudios: maxAudios,
 		MaxReferenceMedia: maxMedia, SupportsAudioOutput: audio, ReferenceMode: mode}
-}
-
-func secondsRange(first, last int) []string {
-	out := make([]string, 0, last-first+1)
-	for i := first; i <= last; i++ {
-		out = append(out, strconv.Itoa(i)+"s")
-	}
-	return out
 }
 
 // CanonicalRoutingCatalog is the closed public model set. Runtime and upstream

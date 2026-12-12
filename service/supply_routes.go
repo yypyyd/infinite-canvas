@@ -86,24 +86,3 @@ func ListSupplyRoutes(private model.PrivateSetting) []SupplyRoute {
 	})
 	return out
 }
-
-// SupplyRouteByID finds one supply in the unified table.
-func SupplyRouteByID(private model.PrivateSetting, id string) (SupplyRoute, bool) {
-	id = strings.TrimSpace(id)
-	for _, item := range ListSupplyRoutes(private) {
-		if item.ID == id || (item.Provider != "" && item.Provider == id) {
-			return item, true
-		}
-	}
-	return SupplyRoute{}, false
-}
-
-// IsProviderSourceKind reports whether a per-model source kind is a 号池 platform entry.
-func IsProviderSourceKind(kind string) bool {
-	switch strings.TrimSpace(kind) {
-	case "provider", "pool":
-		return true
-	default:
-		return false
-	}
-}

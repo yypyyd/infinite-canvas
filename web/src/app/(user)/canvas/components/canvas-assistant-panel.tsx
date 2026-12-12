@@ -77,7 +77,7 @@ import {
 } from "../types";
 import { buildCanvasMentionReferences, type CanvasResourceReference } from "../utils/canvas-resource-references";
 import { buildAgentCanvasContext, type AgentCanvasState } from "../utils/canvas-agent-context";
-import { agentPreviewNodeIds, applyAssistantToolResult, assistantMessageIsActive, buildAssistantReferences, failPendingAssistantStages, finishAssistantStage, reduceAgentEvent, replayAgentTimeline, updateAskStage } from "../utils/canvas-agent-events";
+import { agentPreviewNodeIds, applyAssistantToolResult, assistantMessageIsActive, buildAssistantReferences, closeAssistantStages, finishAssistantStage, reduceAgentEvent, replayAgentTimeline, updateAskStage } from "../utils/canvas-agent-events";
 
 type AssistantMode = "ask" | "image";
 const PANEL_MOTION_MS = 500;
@@ -437,7 +437,8 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     }, [messages, view, collapsed]);
     const hasMessages = messages.length > 0;
     const selectedNodeKey = useMemo(() => Array.from(selectedNodeIds).sort().join(","), [selectedNodeIds]);
-    const allSelectedReferences = useMemo(() => buildAssistantReferences(nodes, selectedNodeIds), [nodes, selectedNodeIds]);
+    const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+    const allSelectedReferences = useMemo(() => buildAssistantReferences(nodeById, selectedNodeIds), [nodeById, selectedNodeIds]);
     const selectedReferences = useMemo(() => allSelectedReferences.filter((item) => !removedReferenceIds.has(item.id)), [allSelectedReferences, removedReferenceIds]);
     const mentionReferences = useMemo(() => buildCanvasMentionReferences(nodes), [nodes]);
     const selectedReferenceIds = useMemo(() => new Set(selectedReferences.map((item) => item.id)), [selectedReferences]);
@@ -559,7 +560,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             updateMessageWith(sessionId, current.id, (message) => ({
                 ...message,
                 text: "已停止",
-                stages: failPendingAssistantStages(message.stages || []),
+                stages: closeAssistantStages(message),
                 confirmation: undefined,
                 reasoning: undefined,
                 isLoading: false,
@@ -956,8 +957,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             await onRevertRun(diagnosticsRunId);
             const session = localSessionsRef.current.find((item) => item.messages.some((message) => message.runId === diagnosticsRunId));
             const assistantMessage = session?.messages.find((message) => message.runId === diagnosticsRunId);
-            if (session && assistantMessage)
-                updateMessageWith(session.id, assistantMessage.id, (message) => ({ ...message, text: "本轮画布操作已撤销", stages: failPendingAssistantStages(message.stages || []), confirmation: undefined, isLoading: false }));
+            if (session && assistantMessage) updateMessageWith(session.id, assistantMessage.id, (message) => ({ ...message, text: "本轮画布操作已撤销", stages: closeAssistantStages(message), confirmation: undefined, isLoading: false }));
             setRevertRunConfirmOpen(false);
             setDiagnosticsRunId(null);
         } catch (error) {
@@ -1055,7 +1055,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                             const outcome = run.status;
                             updateMessageWith(session.id, message.id, (current) => ({
                                 ...current,
-                                stages: failPendingAssistantStages(current.stages || []),
+                                stages: closeAssistantStages(current),
                                 confirmation: undefined,
                                 reasoning: undefined,
                                 isLoading: false,
@@ -1220,7 +1220,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             updateMessageWith(session.id, assistantId, (message) => ({
                 ...message,
                 text: interrupted ? "已停止" : error instanceof Error ? error.message : "操作失败",
-                stages: failPendingAssistantStages(message.stages || []),
+                stages: closeAssistantStages(message),
                 confirmation: undefined,
                 reasoning: undefined,
                 isLoading: false,
@@ -1873,10 +1873,6 @@ function AgentBudgetField({ label, value, min, max, onChange }: { label: string;
             <InputNumber className="w-full" size="small" min={min} max={max} value={value} onChange={(next) => onChange(next || min)} />
         </label>
     );
-}
-
-function qualityLabel(value: string) {
-    return ({ auto: "自动", high: "高", medium: "中", low: "低" } as Record<string, string>)[value] || value;
 }
 
 const AssistantMessageItem = memo(function AssistantMessageItem({

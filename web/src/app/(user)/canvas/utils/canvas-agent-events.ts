@@ -1,7 +1,7 @@
 import type { AgentEvent, AgentSessionTimeline, AgentToolArguments, AgentToolInspection, AgentToolName, AgentToolResult } from "@/services/api/agent";
 import { CanvasNodeType, type CanvasAssistantConfirmation, type CanvasAssistantImage, type CanvasAssistantMessage, type CanvasAssistantReference, type CanvasAssistantStage, type CanvasAssistantVideo, type CanvasNodeData } from "../types";
 
-export function nodeToReference(node: CanvasNodeData): CanvasAssistantReference | null {
+function nodeToReference(node: CanvasNodeData): CanvasAssistantReference {
     if (node.type === CanvasNodeType.Image) {
         return { id: node.id, type: node.type, title: node.title, dataUrl: node.metadata?.content, storageKey: node.metadata?.storageKey };
     }
@@ -11,13 +11,13 @@ export function nodeToReference(node: CanvasNodeData): CanvasAssistantReference 
     return { id: node.id, type: node.type, title: node.title };
 }
 
-export function buildAssistantReferences(nodes: CanvasNodeData[], selectedNodeIds: Set<string>) {
-    const nodeById = new Map(nodes.map((node) => [node.id, node]));
-    return Array.from(selectedNodeIds)
-        .map((id) => nodeById.get(id))
-        .filter((node): node is CanvasNodeData => Boolean(node))
-        .map(nodeToReference)
-        .filter((item): item is CanvasAssistantReference => Boolean(item));
+export function buildAssistantReferences(nodeById: Map<string, CanvasNodeData>, selectedNodeIds: Set<string>) {
+    const references: CanvasAssistantReference[] = [];
+    for (const id of selectedNodeIds) {
+        const node = nodeById.get(id);
+        if (node) references.push(nodeToReference(node));
+    }
+    return references;
 }
 
 export function assistantStageForTool(name: AgentToolName, callId: string, argumentsValue: AgentToolArguments): CanvasAssistantStage | null {
@@ -128,14 +128,12 @@ export function updateAskStage(stages: CanvasAssistantStage[], callId: string, p
     return stages.map((stage) => (stage.callId === callId && stage.ask ? { ...stage, ask: { ...stage.ask, ...patch } } : stage));
 }
 
-export function finishPendingAssistantStages(stages: CanvasAssistantStage[]) {
-    return stages.map((stage) => (stage.status === "pending" && stage.kind !== "ask" ? { ...stage, status: "done" as const, label: assistantStageDoneLabel(stage) } : stage));
-}
-
-export function failPendingAssistantStages(stages: CanvasAssistantStage[]) {
-    return stages.map((stage) => {
+export function closeAssistantStages(message: CanvasAssistantMessage, completed = false) {
+    return (message.stages || []).map((stage) => {
         if (stage.ask && ["pending", "answering", "failed"].includes(stage.ask.status)) return { ...stage, status: "failed" as const, label: "提问已结束", ask: { ...stage.ask, status: "cancelled" as const } };
-        return stage.status === "pending" ? { ...stage, status: "failed" as const, label: assistantStageFailedLabel(stage.kind) } : stage;
+        if (stage.status !== "pending") return stage;
+        if (completed && !(message.confirmation && stage.callId === message.confirmation.callId)) return { ...stage, status: "done" as const, label: assistantStageDoneLabel(stage) };
+        return { ...stage, status: "failed" as const, label: assistantStageFailedLabel(stage.kind) };
     });
 }
 
@@ -226,12 +224,12 @@ export function reduceAgentEvent(message: CanvasAssistantMessage, event: AgentEv
         case "message.delta":
             return advanced({ stages: data.reasoning ? upsertAssistantStage(message.stages || [], reasoningStage(data.reasoning)) : message.stages, text: data.content || "", reasoning: undefined, isLoading: true });
         case "run.completed":
-            return advanced({ stages: finishPendingAssistantStages(message.stages || []), reasoning: undefined, isLoading: false, outcome: "completed", finishedAt });
+            return advanced({ stages: closeAssistantStages(message, true), confirmation: undefined, reasoning: undefined, isLoading: false, outcome: "completed", finishedAt });
         case "run.failed":
-            return advanced({ stages: failPendingAssistantStages(message.stages || []), text: data.error || "助手请求失败", reasoning: undefined, confirmation: undefined, isLoading: false, outcome: "failed", finishedAt });
+            return advanced({ stages: closeAssistantStages(message), text: data.error || "助手请求失败", reasoning: undefined, confirmation: undefined, isLoading: false, outcome: "failed", finishedAt });
         case "run.cancelled":
             return advanced({
-                stages: failPendingAssistantStages(message.stages || []),
+                stages: closeAssistantStages(message),
                 text: data.reason === "tool_reverted" ? "画布操作已撤销" : "已停止",
                 reasoning: undefined,
                 confirmation: undefined,
@@ -240,7 +238,7 @@ export function reduceAgentEvent(message: CanvasAssistantMessage, event: AgentEv
                 finishedAt,
             });
         case "tool.reverted":
-            return advanced({ stages: failPendingAssistantStages(message.stages || []), text: "画布操作已撤销", confirmation: undefined, isLoading: false });
+            return advanced({ stages: closeAssistantStages(message), text: "画布操作已撤销", confirmation: undefined, isLoading: false });
         case "tool.confirmation_required": {
             const { callId, name, arguments: args } = data;
             if (!callId || !name || !args) return advanced({});
@@ -294,12 +292,13 @@ const TERMINAL_RUN_STATUSES = new Set(["completed", "failed", "cancelled"]);
 
 /** 用服务端时间线重建会话消息；未结束的运行把游标停在第一个尚未返回结果的工具调用，便于继续跟随。 */
 export function replayAgentTimeline(timeline: AgentSessionTimeline, nodes: CanvasNodeData[]): CanvasAssistantMessage[] {
+    const nodeById = new Map(nodes.map((node) => [node.id, node]));
     const runByMessage = new Map(timeline.runs.map((item) => [item.messageId, item]));
     const messages: CanvasAssistantMessage[] = [];
     for (const message of timeline.messages) {
         if (message.role !== "user") continue;
         const item = runByMessage.get(message.id);
-        messages.push({ id: message.id, role: "user", mode: "ask", text: message.content, references: buildAssistantReferences(nodes, new Set(item?.referenceNodeIds || [])) });
+        messages.push({ id: message.id, role: "user", mode: "ask", text: message.content, references: buildAssistantReferences(nodeById, new Set(item?.referenceNodeIds || [])) });
         if (!item) continue;
         const terminal = TERMINAL_RUN_STATUSES.has(item.run.status);
         const events = item.events || [];
@@ -321,7 +320,9 @@ export function replayAgentTimeline(timeline: AgentSessionTimeline, nodes: Canva
             if ((event.type === "tool.completed" || event.type === "tool.reverted") && event.data.callId) resolved.add(event.data.callId);
             assistant = reduceAgentEvent(assistant, event, item.run.id, nodes, callArguments);
         }
-        if (!terminal) {
+        if (terminal && assistantMessageIsActive(assistant)) {
+            assistant = { ...assistant, stages: closeAssistantStages(assistant, item.run.status === "completed"), confirmation: undefined, isLoading: false, reasoning: undefined };
+        } else if (!terminal) {
             const pending = events.find((event) => event.type === "tool.call" && event.data.callId && !resolved.has(event.data.callId));
             assistant = { ...assistant, isLoading: assistant.isLoading || item.run.status !== "waiting_confirmation", lastEventSequence: pending?.sequence || events.at(-1)?.sequence || 0 };
         }

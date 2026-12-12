@@ -516,7 +516,3 @@ export function ChannelHealthBadge({ health, enabled }: { health?: Record<string
         </Tag>
     );
 }
-
-export function builtinChannelId(provider: string) {
-    return `builtin-provider-${provider}`;
-}

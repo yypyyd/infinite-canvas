@@ -93,10 +93,6 @@ export function videoSecondsLabel(value: string) {
     return `${value || "6"}s`;
 }
 
-export function normalizeVideoSizeValue(value: string) {
-    return normalizeVideoRatio(value);
-}
-
 export function normalizeVideoResolutionValue(value: string) {
     return normalizeVideoResolution(value).replace(/p$/i, "");
 }

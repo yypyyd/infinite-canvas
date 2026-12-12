@@ -884,57 +884,6 @@ func PublishProductionTemplate(user model.AuthUser, id string, expectedVersion i
 	return result, err
 }
 
-func CopyProductionTemplate(user model.AuthUser, id string, input model.CopyProductionTemplateInput) (model.ProductionTemplate, error) {
-	organization, membership, err := EnsureOrganization(user)
-	if err != nil {
-		return model.ProductionTemplate{}, err
-	}
-	if !canManageOrganization(membership.Role) {
-		return model.ProductionTemplate{}, safeMessageError{message: "没有生产模板管理权限"}
-	}
-	id, name := strings.TrimSpace(id), strings.TrimSpace(input.Name)
-	if id == "" {
-		return model.ProductionTemplate{}, safeMessageError{message: "生产模板不存在"}
-	}
-	var sourceName, prompt, specJSON string
-	templateType, platform := model.ProductionTemplateTypeCustom, "original"
-	if definition, ok := findBuiltinProductionTemplate(id); ok {
-		sourceName, prompt, specJSON, templateType, platform = definition.Name, definition.Prompt, definition.SpecJSON, definition.TemplateType, definition.Platform
-	} else {
-		source, ok, err := repository.GetProductionTemplate(organization.ID, id)
-		if err != nil {
-			return model.ProductionTemplate{}, err
-		}
-		if !ok {
-			return model.ProductionTemplate{}, safeMessageError{message: "生产模板不存在"}
-		}
-		sourceName, prompt, specJSON, templateType, platform = source.Name, source.DraftPrompt, source.DraftSpecJSON, source.TemplateType, source.Platform
-	}
-	if name == "" {
-		name = sourceName + " 副本"
-	}
-	if len([]rune(name)) > 120 {
-		return model.ProductionTemplate{}, safeMessageError{message: "模板名称过长"}
-	}
-	if strings.TrimSpace(prompt) == "" {
-		return model.ProductionTemplate{}, safeMessageError{message: "源模板草稿提示词为空，不能复制"}
-	}
-	if err := validateProductionTemplateVariables(prompt); err != nil {
-		return model.ProductionTemplate{}, err
-	}
-	specJSON, _, err = normalizeProductionTemplateSpec(specJSON)
-	if err != nil {
-		return model.ProductionTemplate{}, err
-	}
-	timestamp := now()
-	item := model.ProductionTemplate{ID: newID("template"), OrganizationID: organization.ID, Name: name, Description: "复制自「" + sourceName + "」", Source: model.ProductionTemplateSourceOrganization, MediaType: model.ProductionTemplateMediaTypeImage, TemplateType: templateType, Platform: platform, Status: model.ProductionTemplateStatusDraft, DraftPrompt: prompt, DraftSpecJSON: specJSON, CreatedBy: user.ID}
-	result, err := repository.SaveProductionTemplate(item, 0, timestamp, newAuditLog(user.ID, organization.ID, "template.copy", "production_template", item.ID, map[string]any{"name": name, "sourceId": id}, timestamp))
-	if errors.Is(err, repository.ErrProductionTemplateNameConflict) {
-		return model.ProductionTemplate{}, safeMessageError{message: "企业内生产模板名称不能重复"}
-	}
-	return result, err
-}
-
 func PreviewProductionPrompt(user model.AuthUser, input model.PreviewProductionPromptInput) (model.ProductionPromptPreview, error) {
 	organization, _, err := EnsureOrganization(user)
 	if err != nil {

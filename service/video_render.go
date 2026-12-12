@@ -18,13 +18,6 @@ const (
 	videoRenderLeaseTTL         = 10 * time.Minute
 )
 
-// EstimateVideoRenderCredits is the legacy int-only helper. Prefer
-// EstimateVideoRenderPricing so callers persist a PricingSnapshot.
-func EstimateVideoRenderCredits(durationMs int, output model.VideoOutputSpec) int {
-	result, _ := EstimateVideoRenderPricing("", "default", durationMs, output)
-	return result.Credits
-}
-
 // EstimateVideoRenderPricing resolves commerce-video-render through the same
 // PricingResolver path used by interactive / batch / agent generation so
 // model-spec rules, per-second / per-request units, and user discounts stay

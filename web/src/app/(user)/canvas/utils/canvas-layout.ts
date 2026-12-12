@@ -21,9 +21,10 @@ export function rectsOverlap(a: LayoutRect, b: LayoutRect): boolean {
 }
 
 /** 沿指定方向逐步越过碰到的节点，直到与所有障碍都不重叠，返回左上角坐标。 */
-export function findFreeSlot(rect: LayoutRect, obstacles: LayoutRect[], direction: SlotDirection = "right", gap = DEFAULT_SLOT_GAP, maxSteps = 500): LayoutPoint {
+export function findFreeSlot(rect: LayoutRect, obstacles: LayoutRect[], direction: SlotDirection = "right", gap = DEFAULT_SLOT_GAP): LayoutPoint {
     const current = { ...rect };
-    for (let step = 0; step < maxSteps; step += 1) {
+    // 非负间距下，每次前进都永久越过至少一个障碍。
+    for (let step = 0; step < obstacles.length; step += 1) {
         const hit = obstacles.find((obstacle) => rectsOverlap(current, obstacle));
         if (!hit) break;
         if (direction === "right") current.x = hit.x + hit.width + gap;
@@ -32,6 +33,34 @@ export function findFreeSlot(rect: LayoutRect, obstacles: LayoutRect[], directio
         else current.y = hit.y - gap - current.height;
     }
     return { x: current.x, y: current.y };
+}
+
+/** 各列取最大宽度、各行取最大高度，前缀和给出每个格子的偏移。 */
+export function arrangeRects(rects: LayoutRect[], mode: "horizontal" | "vertical" | "grid", gap: number) {
+    if (!rects.length) return [];
+    const columns = mode === "grid" ? Math.ceil(Math.sqrt(rects.length)) : mode === "vertical" ? 1 : rects.length;
+    const widths = Array<number>(columns).fill(0);
+    const heights = Array<number>(Math.ceil(rects.length / columns)).fill(0);
+    let left = Infinity,
+        top = Infinity;
+    rects.forEach(({ x, y, width, height }, i) => {
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        widths[i % columns] = Math.max(widths[i % columns], width);
+        const row = Math.floor(i / columns);
+        heights[row] = Math.max(heights[row], height);
+    });
+    function offsets(sizes: number[]) {
+        let offset = 0;
+        return sizes.map((size) => {
+            const start = offset;
+            offset = offset + size + gap;
+            return start;
+        });
+    }
+    const xs = offsets(widths),
+        ys = offsets(heights);
+    return rects.map((rect, i) => ({ ...rect, x: mode === "vertical" ? left : left + xs[i % columns], y: mode === "horizontal" ? top : top + ys[Math.floor(i / columns)] }));
 }
 
 /** 一组矩形的外包框；为空时返回 null。 */
@@ -65,7 +94,7 @@ export function safeAreaCenter(area: SafeArea): LayoutPoint {
     return { x: (area.left + area.right) / 2, y: (area.top + area.bottom) / 2 };
 }
 
-/** 让外包框在安全区内居中并完整可见。 */
+/** 外包框在安全区居中，最小缩放限制可能导致超大画布超出安全区。 */
 export function fitRectInSafeArea(bounds: LayoutRect, area: SafeArea, options: { minScale?: number; maxScale?: number } = {}): LayoutViewport {
     const width = Math.max(1, area.right - area.left);
     const height = Math.max(1, area.bottom - area.top);

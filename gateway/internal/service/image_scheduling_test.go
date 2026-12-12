@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -9,9 +10,16 @@ import (
 	"github.com/yypyyd/infinite-canvas/gateway/internal/model"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/repo"
 	"gorm.io/gorm"
+	"pgregory.net/rapid"
 )
 
-func imageSchedulingDB(t *testing.T) *gorm.DB {
+type schedulingTest interface {
+	rapid.TB
+	Context() context.Context
+	Cleanup(func())
+}
+
+func imageSchedulingDB(t schedulingTest) *gorm.DB {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
@@ -115,6 +123,18 @@ func TestEligibleImageAccountsTakeTurns(t *testing.T) {
 
 // Seven lightly used accounts must lead each round, without monopolizing it.
 func TestImageDispatchRoundsCoverOneHundredAccounts(t *testing.T) {
+	checkImageRounds(t, 100, 7, 48)
+}
+
+// 92da1ba, d161cf2, e5e1307: a restart at any position preserves the round.
+func TestPropertyImageDispatchRounds(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		size := rapid.IntRange(2, 12).Draw(t, "accounts")
+		checkImageRounds(t, size, rapid.IntRange(1, size-1).Draw(t, "light"), rapid.IntRange(0, size-1).Draw(t, "restart"))
+	})
+}
+
+func checkImageRounds(t schedulingTest, size, light, restart int) {
 	db := imageSchedulingDB(t)
 	route := model.ModelRoute{ID: "image.test.chatgpt", Provider: "chatgpt"}
 	ctx := withDispatchRoute(t.Context(), route, 0)
@@ -131,14 +151,14 @@ func TestImageDispatchRoundsCoverOneHundredAccounts(t *testing.T) {
 	var accounts []model.TokenAccount
 	var bindings []model.AccountModelRoute
 	var history []model.DispatchAttempt
-	for i := 0; i < 100; i++ {
+	for i := 0; i < size; i++ {
 		id := fmt.Sprintf("account-%03d", i)
 		// Low-count accounts were all used more recently than the high-count group.
 		usedAt := time.Unix(int64(i), 0)
 		accounts = append(accounts, model.TokenAccount{ID: id, Pool: "chatgpt", Value: "fixture", Status: "active", LastUsedAt: &usedAt})
 		bindings = append(bindings, model.AccountModelRoute{ID: id, AccountID: id, ModelRouteID: route.ID})
 		prior := 10
-		if i >= 93 {
+		if i >= size-light {
 			prior = 1
 		}
 		for j := 0; j < prior; j++ {
@@ -151,16 +171,16 @@ func TestImageDispatchRoundsCoverOneHundredAccounts(t *testing.T) {
 	must(db.CreateInBatches(history, 40).Error)
 	for round := 1; round <= 2; round++ {
 		seen := map[string]bool{}
-		for i := 0; i < 100; i++ {
-			if i == 48 {
+		for i := 0; i < size; i++ {
+			if i == restart {
 				scheduler = makeService()
 			} // A new process must continue the same round.
 			ranked, err := scheduler.routeAccounts(ctx, route, accounts)
 			must(err)
-			if i == 48 {
+			if i == restart {
 				ranked, err = scheduler.refreshPoolAccounts(ctx, "chatgpt", "image", ranked, nil)
 				must(err)
-				if len(ranked) != 100 {
+				if len(ranked) != size {
 					t.Fatalf("refresh lost candidates: %d", len(ranked))
 				}
 			}
@@ -169,7 +189,7 @@ func TestImageDispatchRoundsCoverOneHundredAccounts(t *testing.T) {
 			if seen[id] || selected.ImageTurn.Next != int64(round) {
 				t.Fatalf("round=%d position=%d duplicate or wrong turn: %s %+v", round, i, id, selected.ImageTurn)
 			}
-			if i < 7 && id < "account-093" {
+			if i < light && id < fmt.Sprintf("account-%03d", size-light) {
 				t.Fatalf("round=%d high-count %s preceded a low-count account", round, id)
 			}
 			seen[id] = true
@@ -179,6 +199,6 @@ func TestImageDispatchRoundsCoverOneHundredAccounts(t *testing.T) {
 			must(err)
 			must(repo.NewEventRepository(db).UpdateStatus(ctx, event.ID, "success", "", 1))
 		}
-		t.Logf("round %d: %d different accounts in 100 assignments", round, len(seen))
+		t.Logf("round %d: %d different accounts in %d assignments", round, len(seen), size)
 	}
 }

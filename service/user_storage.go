@@ -145,10 +145,6 @@ func ArchiveGeneratedStream(ctx context.Context, user model.AuthUser, taskID, me
 	return ArchiveGeneratedFile(ctx, user, taskID, mediaType, index, mimeType, written, temporary)
 }
 
-func ReadGeneratedURL(ctx context.Context, rawURL, mediaType string) ([]byte, string, error) {
-	return ReadGeneratedURLWithAuthorization(ctx, rawURL, mediaType, "")
-}
-
 func ReadGeneratedURLWithAuthorization(ctx context.Context, rawURL, mediaType, authorization string) ([]byte, string, error) {
 	if !validHTTPSURL(rawURL) {
 		return nil, "", errors.New("generated file URL is invalid")

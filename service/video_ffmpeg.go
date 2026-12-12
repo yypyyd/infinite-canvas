@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -141,8 +140,4 @@ func runVideoRenderFFmpeg(ctx context.Context, args []string) error {
 
 func ensureWorkDir(prefix string) (string, error) {
 	return os.MkdirTemp("", prefix)
-}
-
-func materializeShotPath(workDir, shotID, ext string) string {
-	return filepath.Join(workDir, "shot-"+shotID+ext)
 }

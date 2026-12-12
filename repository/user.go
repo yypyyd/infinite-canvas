@@ -86,16 +86,6 @@ func ListUsers(q model.Query) ([]model.User, int64, error) {
 	return users, total, err
 }
 
-// CountUsers 返回用户总数。
-func CountUsers() (int64, error) {
-	db, err := DB()
-	if err != nil {
-		return 0, err
-	}
-	var total int64
-	return total, db.Model(&model.User{}).Count(&total).Error
-}
-
 // HasAdmin 判断系统中是否存在管理员。
 func HasAdmin() (bool, error) {
 	db, err := DB()
@@ -269,28 +259,6 @@ func GetUserByAffCode(affCode string) (model.User, bool, error) {
 		return model.User{}, false, err
 	}
 	return findUser(db, "aff_code = ? AND status = ?", affCode, model.UserStatusActive)
-}
-
-// CreateUserWithCreditLog 原子创建注册用户及其初始额度流水。
-func CreateUserWithCreditLog(user model.User, log *model.CreditLog) (model.User, error) {
-	db, err := DB()
-	if err != nil {
-		return user, err
-	}
-	err = db.Transaction(func(tx *gorm.DB) error {
-		if err := assignUserNumber(tx, &user); err != nil {
-			return err
-		}
-		if err := tx.Create(&user).Error; err != nil {
-			return err
-		}
-		if log == nil {
-			return nil
-		}
-		log.Balance = user.Credits
-		return tx.Create(log).Error
-	})
-	return user, err
 }
 
 // SaveCreditLog 保存算力点变更流水。

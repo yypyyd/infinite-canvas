@@ -50,14 +50,10 @@ type CreditQuoteOptions = {
     resolutionTier?: string;
 };
 
-export function requestCreditCost(options: CreditQuoteOptions) {
-    const quote = requestCreditQuote(options);
-    return quote.matched ? quote.credits : 0;
-}
-
 export function requestCreditQuote(options: CreditQuoteOptions) {
     const request = normalizePricingRequest(options);
-    const rule = selectPricingRule(options.pricingRules || [], request) || selectPricingRule(options.pricingRules || [], { ...request, unit: request.modality === "video" && request.unit === "second" ? "request" : request.unit, quantity: 1 });
+    const rules = options.pricingRules || [];
+    const rule = selectPricingRule(rules, request) || (request.modality === "video" && request.unit === "second" && selectPricingRule(rules, { ...request, unit: "request" }));
     if (!rule) return { credits: 0, matched: false };
     const quantity = rule.unit === "request" ? 1 : request.quantity;
     const ratio = userSpecRatio(options.specPricing, { ...request, unit: rule.unit }) ?? positiveRatio(options.currentGroupRatio) ?? groupRatio(options.groupRatios, options.userGroup);
@@ -102,17 +98,13 @@ function normalizePricingRequest(options: { model: string; modality: string; ope
 }
 
 function selectPricingRule(rules: PricingRule[], request: NormalizedCreditRequest) {
-    let selected: PricingRule | null = null;
-    let bestScore = -1;
-    for (const rawRule of rules) {
-        const rule = normalizeRule(rawRule);
-        if (rawRule.enabled === false || (rawRule.billingMode !== "ratio" && rawRule.credits == null) || rule.model !== request.model) continue;
-        const score = pricingRuleScore(rule, request);
-        if (score === null || score <= bestScore) continue;
-        selected = rawRule;
-        bestScore = score;
-    }
-    return selected;
+    const media = request.modality === "image" || request.modality === "video";
+    return rules.find((raw) => {
+        if (raw.enabled === false || (raw.billingMode !== "ratio" && raw.credits == null) || raw.model.trim() !== request.model) return false;
+        const rule = normalizeRule(raw);
+        if (rule.modality !== request.modality || rule.operation !== request.operation || rule.unit !== request.unit) return false;
+        return media ? Boolean(rule.resolutionTier) && rule.resolutionTier === request.resolutionTier : !rule.resolutionTier;
+    });
 }
 
 function normalizeRule(rule: PricingRule): NormalizedCreditRequest {
@@ -124,12 +116,6 @@ function normalizeRule(rule: PricingRule): NormalizedCreditRequest {
         resolutionTier: normalizeResolutionTier(rule.resolutionTier || ""),
         quantity: 1,
     };
-}
-
-function pricingRuleScore(rule: NormalizedCreditRequest, request: NormalizedCreditRequest) {
-    if (rule.modality !== request.modality || rule.operation !== request.operation || rule.unit !== request.unit) return null;
-    if (request.modality === "image" || request.modality === "video") return rule.resolutionTier && rule.resolutionTier === request.resolutionTier ? 4 : null;
-    return rule.resolutionTier ? null : 3;
 }
 
 function calculateRuleCredits(rule: PricingRule, quantity: number, ratio: number) {

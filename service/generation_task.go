@@ -389,12 +389,6 @@ func generationTaskCreditExtra(modelName string, path string, snapshot model.Pri
 	return string(value)
 }
 
-// UpdateGenerationTaskChannel records a failover channel before the next upstream request starts.
-// Prefer persisting channel id (provider/channel); name remains for legacy rows/UI.
-func UpdateGenerationTaskChannel(task *model.GenerationTask, channelName string, upstreamModel string) error {
-	return UpdateGenerationTaskChannelRef(task, "", channelName, upstreamModel)
-}
-
 // UpdateGenerationTaskChannelRef persists both channel id and display name.
 func UpdateGenerationTaskChannelRef(task *model.GenerationTask, channelID, channelName, upstreamModel string) error {
 	updatedAt := now()
@@ -534,7 +528,7 @@ func aggregateDashboardSeries(rows []repository.DashboardTaskRow, today time.Tim
 		}
 		local := parsed.In(today.Location())
 		dayIndex := int(local.Sub(periodStart).Hours() / 24)
-		if dayIndex >= 0 && dayIndex < days {
+		if !local.Before(periodStart) && dayIndex < days {
 			applySeriesPoint(&daily[dayIndex], row)
 			statusCounts[row.Status]++
 			if _, exists := modalityCounts[row.Modality]; exists {

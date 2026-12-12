@@ -89,16 +89,6 @@ func (c *ConcurrencyService) Release(ctx context.Context, key, token string) {
 	recordBookkeepingError("release concurrency slot", c.redis.ZRem(cleanupCtx, key, token).Err())
 }
 
-// ActiveCount reports live slots after pruning crash-expired members. It is
-// observational only; Redis failure returns zero and never affects dispatch.
-func (c *ConcurrencyService) ActiveCount(ctx context.Context, key string) int64 {
-	counts, ok := c.ActiveCounts(ctx, []string{key})
-	if !ok {
-		return 0
-	}
-	return counts[key]
-}
-
 // ActiveCounts observes several gates in one Redis pipeline. ok=false means
 // the observation is unavailable; callers must treat that as unknown and rely
 // on Acquire's atomic decision rather than incorrectly declaring accounts full.

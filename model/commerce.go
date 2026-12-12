@@ -614,7 +614,3 @@ type BatchProductionItemsResult struct {
 	Failed    int                          `json:"failed"`
 	Outcomes  []BatchProductionItemOutcome `json:"outcomes"`
 }
-
-type CopyProductionTemplateInput struct {
-	Name string `json:"name"`
-}

@@ -132,6 +132,15 @@ describe("Canvas Node Size & Aspect Ratio Property Tests", () => {
         );
     });
 
+    test("oversized decimal dimensions never produce NaN geometry", () => {
+        fc.assert(
+            fc.property(fc.integer({ min: 309, max: 500 }), fc.constantFrom("x", ":"), (digits, separator) => {
+                const side = "9".repeat(digits);
+                expect(nodeSizeFromRatio(`${side}${separator}${side}`, 640, 360)).toEqual({ width: 640, height: 360 });
+            }),
+        );
+    });
+
     test("nodeSizeFromRatio fits inside base box while keeping valid ratios", () => {
         fc.assert(
             fc.property(fc.integer({ min: 1, max: 40 }), fc.integer({ min: 1, max: 40 }), fc.integer({ min: 100, max: 1000 }), fc.integer({ min: 100, max: 1000 }), (rw, rh, baseW, baseH) => {

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"image"
 	"image/jpeg"
-	"strings"
 
 	"golang.org/x/image/draw"
 
@@ -26,11 +25,6 @@ const thumbMaxDim = 512
 
 // ThumbKey returns the thumbnail object key for an image key.
 func ThumbKey(rel string) string { return rel + thumbSuffix }
-
-// IsThumbKey reports whether name refers to a thumbnail object, and OrigKey
-// maps a thumbnail key back to its original image key.
-func IsThumbKey(name string) bool { return strings.HasSuffix(name, thumbSuffix) }
-func OrigKey(name string) string  { return strings.TrimSuffix(name, thumbSuffix) }
 
 // makeThumbnail downscales an image to thumbMaxDim (longest side) and encodes
 // it as JPEG. Images already small enough are re-encoded as-is (so the thumb

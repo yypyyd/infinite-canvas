@@ -14,45 +14,6 @@ func logicalModelIDs(items []model.LogicalModel) []string {
 	return ids
 }
 
-type routeAccountCountRow struct {
-	RouteID string
-	Pool    string
-	Total   int64
-	Healthy int64
-}
-
-type routeAccountKey struct{ route, pool string }
-
-// routeAccountCountIndex answers per-route account counts from a single
-// grouped query. When account_model_routes does not exist, counts are keyed by
-// pool only, matching the previous per-route query semantics.
-type routeAccountCountIndex struct {
-	byRoute bool
-	totals  map[routeAccountKey][2]int64
-}
-
-func newRouteAccountCountIndex(byRoute bool, rows []routeAccountCountRow) routeAccountCountIndex {
-	idx := routeAccountCountIndex{byRoute: byRoute, totals: make(map[routeAccountKey][2]int64, len(rows))}
-	for _, row := range rows {
-		key := routeAccountKey{pool: row.Pool}
-		if byRoute {
-			key.route = row.RouteID
-		}
-		current := idx.totals[key]
-		idx.totals[key] = [2]int64{current[0] + row.Total, current[1] + row.Healthy}
-	}
-	return idx
-}
-
-func (idx routeAccountCountIndex) lookup(routeID, pool string) (total, healthy int64) {
-	key := routeAccountKey{pool: pool}
-	if idx.byRoute {
-		key.route = routeID
-	}
-	counts := idx.totals[key]
-	return counts[0], counts[1]
-}
-
 // usableCatalogRoutes keeps only routes the dispatcher could serve right now:
 // the provider pool is enabled and at least one account is dispatchable for
 // the route. /v1/models therefore lists only models that currently work; the

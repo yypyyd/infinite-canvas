@@ -205,48 +205,6 @@ func (r *ModelRouteRepository) MatchRoutes(ctx context.Context, logicalID string
 	return out, nil
 }
 
-func (r *ModelRouteRepository) AccountAllowsRoute(ctx context.Context, accountID, routeID string) (bool, error) {
-	return r.accountAllowsRoute(ctx, accountID, routeID, true)
-}
-
-// AccountAllowsRouteInFlight revalidates the durable authorization boundary
-// for an account that was already selected for the current request. A
-// temporary failure may put the binding on cooldown between the first attempt
-// and its bounded in-request retry; that cooldown is admission control for new
-// requests, not a revocation of work already admitted. Explicit disablement or
-// loss of entitlement still stops the in-flight attempt immediately.
-func (r *ModelRouteRepository) AccountAllowsRouteInFlight(ctx context.Context, accountID, routeID string) (bool, error) {
-	return r.accountAllowsRoute(ctx, accountID, routeID, false)
-}
-
-func (r *ModelRouteRepository) accountAllowsRoute(ctx context.Context, accountID, routeID string, checkCooldown bool) (bool, error) {
-	if strings.TrimSpace(accountID) == "" || strings.TrimSpace(routeID) == "" {
-		return false, nil
-	}
-	if !r.hasAccountRoutesTable() {
-		return true, nil // compatibility until account entitlements are imported
-	}
-	var binding model.AccountModelRoute
-	err := r.db.WithContext(ctx).First(&binding, "account_id = ? AND model_route_id = ?", accountID, routeID).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		// Once the routing schema exists, bindings are the authorization boundary.
-		// Falling back to provider-wide access here would silently let an account
-		// serve models it was never probed or entitled for.
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return accountRouteBindingAllows(binding, time.Now(), checkCooldown), nil
-}
-
-func accountRouteBindingAllows(binding model.AccountModelRoute, now time.Time, checkCooldown bool) bool {
-	if !binding.Enabled || !binding.Entitled {
-		return false
-	}
-	return !checkCooldown || binding.CooldownUntil == nil || !binding.CooldownUntil.After(now)
-}
-
 // DispatchBinding revalidates the route and logical-model switches together
 // with the account binding in one query. Request admission must not rely on
 // route configuration cached before a queue wait.

@@ -888,12 +888,6 @@ function videoUnitOptions() {
     ];
 }
 
-function unitOptionsForModality(modality: string) {
-    if (modality === "video") return videoUnitOptions();
-    if (modality === "image") return [{ label: "按张", value: "image" }];
-    return [{ label: "按次", value: "request" }];
-}
-
 function capabilityLabel(operations: string[]) {
     return operations.map((operation) => operationLabel[operation] || operation).join(" + ");
 }
@@ -928,10 +922,6 @@ function resolutionSort(resolution: string) {
     if (!resolution) return 0;
     const order = resolutionOptions.indexOf(resolution);
     return order < 0 ? resolutionOptions.length : order + 1;
-}
-
-function modalityColor(modality: string) {
-    return modality === "image" ? "green" : modality === "video" ? "purple" : modality === "audio" ? "gold" : "default";
 }
 
 function pricingTierKey(resolutionTier: string) {

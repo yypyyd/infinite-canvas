@@ -171,9 +171,11 @@ fi
 # leaves orphan workers on a failed roll-forward. Same env + /app/data volume
 # as the API so workers claim the same SQLite/Postgres job tables.
 workers_ok=1
+services=("$LIVE_NAME")
 case "$(printf '%s' "$START_VIDEO_WORKER" | tr '[:upper:]' '[:lower:]')" in
   0|false|no|off) echo "skip video-worker (START_VIDEO_WORKER=$START_VIDEO_WORKER)" ;;
   *)
+    services+=("$VIDEO_WORKER_NAME")
     if ! start_worker "$VIDEO_WORKER_NAME" "/app/video-worker"; then
       workers_ok=0
     fi
@@ -182,6 +184,7 @@ esac
 case "$(printf '%s' "$START_BATCH_WORKER" | tr '[:upper:]' '[:lower:]')" in
   0|false|no|off) echo "skip batch-worker (START_BATCH_WORKER=$START_BATCH_WORKER)" ;;
   *)
+    services+=("$BATCH_WORKER_NAME")
     if ! start_worker "$BATCH_WORKER_NAME" "/app/batch-worker"; then
       workers_ok=0
     fi
@@ -193,6 +196,21 @@ if [[ "$workers_ok" != "1" ]]; then
   docker logs --tail 40 "$BATCH_WORKER_NAME" 2>/dev/null || true
   exit 1
 fi
+
+# Recheck the actual containers together after both workers have started.
+# Only report status and counts. Application logs can contain private data.
+expected_image="$(docker image inspect -f '{{.Id}}' "$IMAGE")"
+for name in "${services[@]}"; do
+  for _ in $(seq 1 30); do
+    health="$(docker inspect -f '{{.State.Health.Status}}' "$name")"
+    [[ "$health" == starting ]] || break
+    sleep 2
+  done
+  docker inspect -f '{{.Name}} status={{.State.Status}} health={{.State.Health.Status}} restarts={{.RestartCount}} image={{.Image}}' "$name"
+  [[ "$health" == healthy && "$(docker inspect -f '{{.Image}}' "$name")" == "$expected_image" ]] || exit 1
+  docker logs --tail 500 "$name" 2>&1 | awk '/panic:|fatal error:|out of memory/ {n++} END {print "startup fatal markers=" n+0}' || echo "log summary unavailable"
+done
+curl -fsS --max-time 10 -o /dev/null -w 'post-deploy readiness=%{http_code}\n' "$HEALTH_URL"
 
 keep_images="$(
   docker inspect -f '{{.Image}}' "$LIVE_NAME" 2>/dev/null || true

@@ -28,11 +28,6 @@ import (
 	"github.com/yypyyd/infinite-canvas/service"
 )
 
-type aiRetryPolicy struct {
-	MaxRetries int
-	Delay      time.Duration
-}
-
 var imageTaskHTTPClient = &http.Client{Timeout: 20 * time.Second}
 
 var workspaceMediaHTTPClient = &http.Client{Timeout: 15 * time.Minute}
@@ -186,7 +181,7 @@ func proxyAIGetRequest(w http.ResponseWriter, r *http.Request, path string) {
 		return
 	}
 	request.Header.Set("Authorization", "Bearer "+channel.APIKey)
-	response, body, requestErr := doAIRequestWithRetry(request, nil)
+	response, body, requestErr := doAIRequest(request)
 	if generationTask != nil && requestErr == nil && response != nil {
 		if response.StatusCode < http.StatusBadRequest {
 			if strings.HasSuffix(path, "/content") {
@@ -233,7 +228,7 @@ func proxyAIGetRequest(w http.ResponseWriter, r *http.Request, path string) {
 			}
 		}
 	}
-	writeAIResponse(w, request, response, body, requestErr, nil, nil)
+	writeAIResponse(w, request, response, body, requestErr, nil)
 }
 
 func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
@@ -353,7 +348,7 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 	}
 	excludedChannels := []string{}
 	for {
-		response, responseBody, requestErr := doAIRequestWithRetry(request, nil)
+		response, responseBody, requestErr := doAIRequest(request)
 		timeoutRecovery := imageTaskRecoveryUnavailable
 		asyncAccepted := requestErr == nil && isAsyncImageTaskAccepted(path, response)
 		shouldRecover := asyncAccepted || requestErr == nil && response != nil && isAIImageGatewayTimeout(response.StatusCode) && !isAIContentPolicyRejection(responseBody)
@@ -491,10 +486,10 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 			} else if finishErr != nil {
 				log.Printf("AI proxy finish generation task failed: task=%s status=success err=%v", task.ID, finishErr)
 			}
-			writeAIResponse(w, request, response, responseBody, requestErr, onFailure, nil)
+			writeAIResponse(w, request, response, responseBody, requestErr, onFailure)
 			return
 		}
-		writeAIResponse(w, request, response, responseBody, requestErr, onFailure, nil)
+		writeAIResponse(w, request, response, responseBody, requestErr, onFailure)
 		if !failed {
 			if path != "/videos" || upstreamTaskID == "" {
 				finishTask(model.GenerationTaskStatusSuccess, "")
@@ -848,7 +843,7 @@ func shouldFailoverAIImageRequest(path string, response *http.Response, body []b
 	if isAIImageGatewayTimeout(response.StatusCode) {
 		return timeoutRecoveryUnsupported
 	}
-	return (response.StatusCode == http.StatusInternalServerError || response.StatusCode == http.StatusBadGateway || response.StatusCode == http.StatusServiceUnavailable) && isRetryableAIUpstreamError(response.StatusCode, body)
+	return response.StatusCode == http.StatusInternalServerError || response.StatusCode == http.StatusBadGateway || response.StatusCode == http.StatusServiceUnavailable
 }
 
 func isDefiniteAIConnectionFailure(err error) bool {
@@ -1138,12 +1133,7 @@ func writeAIKeepAlive(w http.ResponseWriter) {
 	}
 }
 
-func copyAIResponse(w http.ResponseWriter, request *http.Request, onFailure func(string), adapter func([]byte) ([]byte, string, bool), retryPolicy *aiRetryPolicy) {
-	response, body, err := doAIRequestWithRetry(request, retryPolicy)
-	writeAIResponse(w, request, response, body, err, onFailure, adapter)
-}
-
-func writeAIResponse(w http.ResponseWriter, request *http.Request, response *http.Response, body []byte, err error, onFailure func(string), adapter func([]byte) ([]byte, string, bool)) {
+func writeAIResponse(w http.ResponseWriter, request *http.Request, response *http.Response, body []byte, err error, onFailure func(string)) {
 	if err != nil {
 		log.Printf("AI proxy request failed: url=%s err=%v", request.URL.String(), err)
 		message := "连接中断，请稍后重试"
@@ -1184,8 +1174,7 @@ func writeAIResponse(w http.ResponseWriter, request *http.Request, response *htt
 			strings.EqualFold(key, "Cache-Control") ||
 			strings.EqualFold(key, "Vary") ||
 			strings.EqualFold(key, "Pragma") ||
-			strings.EqualFold(key, "Expires") ||
-			adapter != nil && strings.EqualFold(key, "Content-Type") {
+			strings.EqualFold(key, "Expires") {
 			continue
 		}
 		for _, value := range values {
@@ -1196,19 +1185,6 @@ func writeAIResponse(w http.ResponseWriter, request *http.Request, response *htt
 	w.Header().Add("Vary", "Cookie")
 	w.Header().Add("Vary", "Authorization")
 	w.Header().Add("Vary", "X-Organization-ID")
-	if adapter != nil {
-		if transformed, contentType, ok := adapter(body); ok {
-			if contentType != "" {
-				w.Header().Set("Content-Type", contentType)
-			}
-			w.WriteHeader(response.StatusCode)
-			_, _ = w.Write(transformed)
-			return
-		}
-		w.WriteHeader(response.StatusCode)
-		_, _ = w.Write(body)
-		return
-	}
 	w.WriteHeader(response.StatusCode)
 	_, _ = w.Write(body)
 }
@@ -1222,63 +1198,25 @@ func isAIImageGatewayTimeout(statusCode int) bool {
 	}
 }
 
-func doAIRequestWithRetry(request *http.Request, retryPolicy *aiRetryPolicy) (*http.Response, []byte, error) {
-	attempts := 1
-	delay := time.Duration(0)
-	if retryPolicy != nil && retryPolicy.MaxRetries > 0 {
-		attempts += retryPolicy.MaxRetries
-		delay = retryPolicy.Delay
-	}
-	for attempt := 0; attempt < attempts; attempt++ {
-		if attempt > 0 && delay > 0 {
-			time.Sleep(delay)
-		}
-		if request.GetBody != nil {
-			body, err := request.GetBody()
-			if err != nil {
-				return nil, nil, err
-			}
-			request.Body = body
-		}
-		response, err := http.DefaultClient.Do(request)
+func doAIRequest(request *http.Request) (*http.Response, []byte, error) {
+	if request.GetBody != nil {
+		body, err := request.GetBody()
 		if err != nil {
-			if attempt+1 < attempts {
-				log.Printf("AI proxy retry request error: url=%s attempt=%d err=%v", request.URL.String(), attempt+1, err)
-				continue
-			}
 			return nil, nil, err
 		}
-		body, readErr := io.ReadAll(response.Body)
-		_ = response.Body.Close()
-		response.Body = io.NopCloser(bytes.NewReader(body))
-		if readErr != nil {
-			if attempt+1 < attempts {
-				log.Printf("AI proxy retry read error: url=%s attempt=%d err=%v", request.URL.String(), attempt+1, readErr)
-				continue
-			}
-			return nil, nil, readErr
-		}
-		if attempt+1 < attempts && isRetryableAIUpstreamError(response.StatusCode, body) {
-			log.Printf("AI proxy retry upstream temporary error: url=%s status=%d attempt=%d", request.URL.String(), response.StatusCode, attempt+1)
-			continue
-		}
-		return response, body, nil
+		request.Body = body
 	}
-	return nil, nil, fmt.Errorf("AI request retry exhausted")
-}
-
-func isRetryableAIUpstreamError(statusCode int, body []byte) bool {
-	if isAIContentPolicyRejection(body) {
-		return false
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return nil, nil, err
 	}
-	text := strings.ToLower(string(body))
-	if statusCode == http.StatusRequestTimeout || statusCode == http.StatusInternalServerError || statusCode == http.StatusBadGateway || statusCode == http.StatusServiceUnavailable || statusCode == http.StatusGatewayTimeout {
-		return true
+	body, err := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if err != nil {
+		return nil, nil, err
 	}
-	return strings.Contains(text, "timeout_error") ||
-		strings.Contains(text, "system under load") ||
-		strings.Contains(text, "temporary unavailable") ||
-		strings.Contains(text, "temporarily unavailable")
+	response.Body = io.NopCloser(bytes.NewReader(body))
+	return response, body, nil
 }
 
 func isAIContentPolicyRejection(body []byte) bool {

@@ -1,10 +1,9 @@
 import type { ChatCompletionMessage } from "@/services/api/image";
-import { imageReferenceLabel } from "@/lib/image-reference-prompt";
-import { videoKeyframeLabel, videoReferenceLabel } from "@/lib/video-reference";
+import { videoKeyframeLabel } from "@/lib/video-reference";
 import type { ReferenceImage } from "@/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "../types";
-import { getGenerationResourceNodes } from "../utils/canvas-resource-references";
+import { indexCanvasResources, labelForKind } from "../utils/canvas-resource-references";
 
 export type NodeGenerationContext = {
     prompt: string;
@@ -30,7 +29,7 @@ export type NodeGenerationInput = {
 export type NodeReferenceCapabilities = { image: boolean; video: boolean; audio: boolean; maxImages?: number; maxVideos?: number; maxAudios?: number; maxMedia?: number; referenceMode?: string };
 
 export function buildNodeGenerationContext(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[], prompt: string, capabilities?: NodeReferenceCapabilities): NodeGenerationContext {
-    const inputs = filterNodeGenerationInputs(buildNodeGenerationInputs(nodeId, nodes, connections), capabilities);
+    const inputs = filterNodeGenerationInputs(buildNodeGenerationInputs(indexCanvasResources(nodes, connections).generationNodes(nodeId)), capabilities);
     const sourceNode = nodes.find((node) => node.id === nodeId);
     if (sourceNode?.type === CanvasNodeType.Config && Boolean(sourceNode.metadata?.composerContent?.trim())) {
         return buildComposerGenerationContext(inputs, prompt, capabilities?.referenceMode === "mixed", sourceNode.metadata?.videoKeyframeIds);
@@ -40,16 +39,20 @@ export function buildNodeGenerationContext(nodeId: string, nodes: CanvasNodeData
         .map((input) => input.text)
         .filter(Boolean)
         .join("\n\n");
+    return generationContext(inputs, upstreamText ? `${prompt}\n\n${upstreamText}` : prompt, inputs.filter((input) => input.type === "text").length);
+}
+
+function generationContext(inputs: NodeGenerationInput[], prompt: string, textCount: number): NodeGenerationContext {
     const referenceImages = inputs.map((input) => input.image).filter((image): image is ReferenceImage => Boolean(image));
     const referenceVideos = inputs.map((input) => input.video).filter((video): video is ReferenceVideo => Boolean(video));
     const referenceAudios = inputs.map((input) => input.audio).filter((audio): audio is ReferenceAudio => Boolean(audio));
 
     return {
-        prompt: upstreamText ? `${prompt}\n\n${upstreamText}` : prompt,
+        prompt,
         referenceImages,
         referenceVideos,
         referenceAudios,
-        textCount: inputs.filter((input) => input.type === "text").length,
+        textCount,
         imageCount: referenceImages.length,
         videoCount: referenceVideos.length,
         audioCount: referenceAudios.length,
@@ -85,19 +88,17 @@ function buildComposerGenerationContext(inputs: NodeGenerationInput[], prompt: s
         const frameIndex = frames.indexOf(input.nodeId);
         labelByNodeId.set(input.nodeId, frameIndex >= 0 ? videoKeyframeLabel(frameIndex, frames.length) : `@image${++counts.image}`);
     }
-    let hasToken = false;
     let lastIndex = 0;
     let nextPrompt = "";
 
     for (const match of prompt.matchAll(/@\[node:([^\]]+)\]/g)) {
         if (match.index === undefined) continue;
-        hasToken = true;
         nextPrompt += prompt.slice(lastIndex, match.index);
         const input = inputByNodeId.get(match[1]);
         if (input) {
             let label = labelByNodeId.get(input.nodeId);
             if (!label) {
-                label = generationLabel(input.type, counts[input.type]++);
+                label = labelForKind(input.type, counts[input.type]++);
                 labelByNodeId.set(input.nodeId, label);
                 if (input.type === "text") textBlocks.push(`【${label}】\n${input.text || ""}`);
                 else selectedInputs.push(input);
@@ -109,45 +110,21 @@ function buildComposerGenerationContext(inputs: NodeGenerationInput[], prompt: s
 
     nextPrompt += prompt.slice(lastIndex);
     if (textBlocks.length) nextPrompt = `${nextPrompt.trim()}\n\n${textBlocks.join("\n\n")}`;
-    const referenceImages = selectedInputs.map((input) => input.image).filter((image): image is ReferenceImage => Boolean(image));
-    const referenceVideos = selectedInputs.map((input) => input.video).filter((video): video is ReferenceVideo => Boolean(video));
-    const referenceAudios = selectedInputs.map((input) => input.audio).filter((audio): audio is ReferenceAudio => Boolean(audio));
-
-    if (!hasToken && !separateImages) {
-        return {
-            prompt,
-            referenceImages: [],
-            referenceVideos: [],
-            referenceAudios: [],
-            textCount: 0,
-            imageCount: 0,
-            videoCount: 0,
-            audioCount: 0,
-        };
-    }
-
-    return {
-        prompt: nextPrompt,
-        referenceImages,
-        referenceVideos,
-        referenceAudios,
-        textCount: counts.text,
-        imageCount: referenceImages.length,
-        videoCount: referenceVideos.length,
-        audioCount: referenceAudios.length,
-    };
+    return generationContext(selectedInputs, nextPrompt, counts.text);
 }
 
-export function buildNodeGenerationInputs(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]): NodeGenerationInput[] {
-    return getGenerationResourceNodes(nodeId, nodes, connections).flatMap((node): NodeGenerationInput[] => {
-        const image = readReferenceImage(node);
-        if (image) return [{ nodeId: node.id, type: "image" as const, title: node.title, image }];
-        const video = readReferenceVideo(node);
-        if (video) return [{ nodeId: node.id, type: "video" as const, title: node.title, video }];
-        const audio = readReferenceAudio(node);
-        if (audio) return [{ nodeId: node.id, type: "audio" as const, title: node.title, audio }];
-        const text = readNodeTextInput(node);
-        if (text) return [{ nodeId: node.id, type: "text" as const, title: node.title, text }];
+export function buildNodeGenerationInputs(resources: CanvasNodeData[]): NodeGenerationInput[] {
+    return resources.flatMap(({ id, title, type, metadata }): NodeGenerationInput[] => {
+        const input = { nodeId: id, title };
+        const name = title || id;
+        const storageKey = metadata?.storageKey;
+        const url = metadata?.content;
+        if (type === CanvasNodeType.Text) return [{ ...input, type, text: url || metadata?.prompt }];
+        if (!metadata || !url) return [];
+        if (type === CanvasNodeType.Image) return [{ ...input, type, image: { id, name: `${name}.png`, type: metadata.mimeType || "image/png", dataUrl: url, storageKey } }];
+        const media = { id, url, storageKey, durationMs: metadata.durationMs };
+        if (type === CanvasNodeType.Audio) return [{ ...input, type, audio: { ...media, name: `${name}.mp3`, type: metadata.mimeType || "audio/mpeg" } }];
+        if (type === CanvasNodeType.Video) return [{ ...input, type, video: { ...media, name: `${name}.mp4`, type: metadata.mimeType || "video/mp4", bytes: metadata.bytes, width: metadata.naturalWidth, height: metadata.naturalHeight } }];
         return [];
     });
 }
@@ -168,54 +145,4 @@ export function buildNodeChatMessages(context: NodeGenerationContext): ChatCompl
 export async function hydrateNodeGenerationContext(context: NodeGenerationContext) {
     const { imageToDataUrl } = await import("@/services/image-storage");
     return { ...context, referenceImages: await Promise.all(context.referenceImages.map(async (image) => ({ ...image, dataUrl: await imageToDataUrl(image) }))) };
-}
-
-function readNodeTextInput(node: CanvasNodeData) {
-    if (node.type === CanvasNodeType.Text) return node.metadata?.content || node.metadata?.prompt || "";
-    return node.metadata?.prompt || "";
-}
-
-function generationLabel(type: NodeGenerationInput["type"], index: number) {
-    if (type === "image") return imageReferenceLabel(index);
-    if (type === "video") return videoReferenceLabel("video", index);
-    if (type === "audio") return videoReferenceLabel("audio", index);
-    return `文本${index + 1}`;
-}
-
-function readReferenceImage(node: CanvasNodeData): ReferenceImage | null {
-    if (node.type !== CanvasNodeType.Image || !node.metadata?.content) return null;
-    return {
-        id: node.id,
-        name: `${node.title || node.id}.png`,
-        type: node.metadata.mimeType || "image/png",
-        dataUrl: node.metadata.content,
-        storageKey: node.metadata.storageKey,
-    };
-}
-
-function readReferenceVideo(node: CanvasNodeData): ReferenceVideo | null {
-    if (node.type !== CanvasNodeType.Video || !node.metadata?.content) return null;
-    return {
-        id: node.id,
-        name: `${node.title || node.id}.mp4`,
-        type: node.metadata.mimeType || "video/mp4",
-        url: node.metadata.content,
-        storageKey: node.metadata.storageKey,
-        bytes: node.metadata.bytes,
-        width: node.metadata.naturalWidth,
-        height: node.metadata.naturalHeight,
-        durationMs: node.metadata.durationMs,
-    };
-}
-
-function readReferenceAudio(node: CanvasNodeData): ReferenceAudio | null {
-    if (node.type !== CanvasNodeType.Audio || !node.metadata?.content) return null;
-    return {
-        id: node.id,
-        name: `${node.title || node.id}.mp3`,
-        type: node.metadata.mimeType || "audio/mpeg",
-        url: node.metadata.content,
-        storageKey: node.metadata.storageKey,
-        durationMs: node.metadata.durationMs,
-    };
 }

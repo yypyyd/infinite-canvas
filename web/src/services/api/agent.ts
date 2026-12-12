@@ -511,31 +511,6 @@ export function submitAgentFeedback(runId: string, signal: AgentFeedbackSignal, 
     return apiPost<{ feedback: { id: string; runId: string; signal: AgentFeedbackSignal; note?: string }; adjustedMemories: number }>(`/api/v1/agent/runs/${runId}/feedback`, { signal, note });
 }
 
-export type AgentMetrics = {
-    hours: number;
-    runs: number;
-    completedRuns: number;
-    failedRuns: number;
-    cancelledRuns: number;
-    budgetStoppedRuns: number;
-    toolCalls: number;
-    failedToolCalls: number;
-    mediaCalls: number;
-    streamReconnects: number;
-    toolLeaseTakeovers: number;
-    feedback: Record<string, number>;
-    averageDurationMs: number;
-    averageToolCalls: number;
-    toolFailureRate: number;
-    completionRate: number;
-    credits: number;
-    alerts: string[];
-};
-
-export function getAgentMetrics(hours = 24) {
-    return apiGet<AgentMetrics>(`/api/v1/agent/metrics?hours=${hours}`);
-}
-
 export function getAgentToolResultReceipt(runId: string, callId: string) {
     return apiGet<{ status: "pending" | "completed" | "rejected" | "failed" | "cancelled"; result?: AgentToolResult }>(`/api/v1/agent/runs/${runId}/tool-results/${encodeURIComponent(callId)}`);
 }

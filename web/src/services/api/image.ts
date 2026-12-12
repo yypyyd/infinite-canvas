@@ -402,7 +402,3 @@ export async function requestImageQuestion(config: AiConfig, messages: ChatCompl
     refreshRemoteUser(config);
     return answer || "没有返回内容";
 }
-
-export async function fetchImageModels(config: AiConfig) {
-    return config.models;
-}

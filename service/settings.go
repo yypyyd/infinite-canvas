@@ -872,36 +872,16 @@ func NormalizePricingRequest(request PricingRequest) PricingRequest {
 }
 
 func selectPricingRule(rules []model.PricingRule, request PricingRequest) (model.PricingRule, bool) {
-	var selected model.PricingRule
-	bestScore := -1
+	media := request.Modality == "image" || request.Modality == "video"
 	for _, rule := range rules {
-		if !rule.Enabled || rule.Draft || rule.Model != request.Model {
+		if !rule.Enabled || rule.Draft || rule.Model != request.Model || rule.Modality != request.Modality || rule.Operation != request.Operation || rule.Unit != request.Unit {
 			continue
 		}
-		score, ok := pricingRuleScore(rule, request)
-		if !ok || score <= bestScore {
-			continue
+		if (media && rule.ResolutionTier != "" && rule.ResolutionTier == request.ResolutionTier) || (!media && rule.ResolutionTier == "") {
+			return rule, true
 		}
-		bestScore = score
-		selected = rule
 	}
-	return selected, bestScore >= 0
-}
-
-func pricingRuleScore(rule model.PricingRule, request PricingRequest) (int, bool) {
-	if rule.Modality != request.Modality || rule.Operation != request.Operation || rule.Unit != request.Unit {
-		return 0, false
-	}
-	if request.Modality == "image" || request.Modality == "video" {
-		if rule.ResolutionTier == "" || rule.ResolutionTier != request.ResolutionTier {
-			return 0, false
-		}
-		return 4, true
-	}
-	if rule.ResolutionTier != "" {
-		return 0, false
-	}
-	return 3, true
+	return model.PricingRule{}, false
 }
 
 func normalizeDurations(items []int) []int {
@@ -946,34 +926,21 @@ func normalizePricingToken(value string) string {
 }
 
 func resolveEffectiveResolutionTier(modality, resolutionTier, resolution, size string) string {
+	var parse func(string) string
+	var fallback string
 	switch modality {
 	case "image":
-		best := explicitImageResolutionTier(resolutionTier)
-		if resTier := explicitImageResolutionTier(resolution); resTier != "" {
-			best = higherResolutionTier(best, resTier)
-		}
-		if sizeTier := explicitImageResolutionTier(size); sizeTier != "" {
-			best = higherResolutionTier(best, sizeTier)
-		}
-		if best == "" {
-			return "1k"
-		}
-		return best
+		parse, fallback = explicitImageResolutionTier, "1k"
 	case "video":
-		best := explicitVideoResolutionTier(resolutionTier)
-		if resTier := explicitVideoResolutionTier(resolution); resTier != "" {
-			best = higherResolutionTier(best, resTier)
-		}
-		if sizeTier := explicitVideoResolutionTier(size); sizeTier != "" {
-			best = higherResolutionTier(best, sizeTier)
-		}
-		if best == "" {
-			return "720p"
-		}
-		return best
+		parse, fallback = explicitVideoResolutionTier, "720p"
 	default:
 		return normalizeResolutionTier(resolutionTier)
 	}
+	best := higherResolutionTier(parse(resolutionTier), parse(resolution))
+	if best = higherResolutionTier(best, parse(size)); best != "" {
+		return best
+	}
+	return fallback
 }
 
 func explicitImageResolutionTier(value string) string {

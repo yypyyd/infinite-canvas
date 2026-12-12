@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"math"
 	"path/filepath"
 	"strings"
@@ -166,6 +167,72 @@ func FuzzSafeWorkDirFilePath(f *testing.F) {
 		rel, err := filepath.Rel(workDir, dest)
 		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 			t.Fatalf("escaped workDir: name=%q dest=%q rel=%q", name, dest, rel)
+		}
+	})
+}
+
+// 0448f88, 6f15267: rounded pixel sizes keep orientation and per-request
+// billing never changes the video duration used for routing.
+func TestPropertyVideoDimensionsAndBillingUnits(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		short := rapid.SampledFrom([]int{480, 720, 1080, 2160}).Draw(t, "short")
+		long := int(math.Ceil(float64(short)*8/9)) * 2
+		width, height, ratio := long, short, "16:9"
+		if rapid.Bool().Draw(t, "portrait") {
+			width, height, ratio = short, long, "9:16"
+		}
+		duration := rapid.IntRange(1, 600).Draw(t, "duration")
+		req := NormalizePricingRequest(PricingRequest{Modality: "video", Size: fmt.Sprintf("%dx%d", width, height), DurationSeconds: duration})
+		if req.AspectRatio != ratio || req.DurationSeconds != duration || NormalizePricingRequest(req) != req {
+			t.Fatalf("unstable video spec: %+v", req)
+		}
+		rule := model.PricingRule{Model: "video", Modality: "video", Operation: "generation", ResolutionTier: req.ResolutionTier, Enabled: true}
+		for unit, want := range map[string]int{"request": 1, "second": duration} {
+			rule.Unit = unit
+			got, n := videoBillingUnitAndQuantityFromRules([]model.PricingRule{rule}, rule.Model, req.ResolutionTier, "", duration)
+			if got != unit || n != want {
+				t.Fatalf("want %s x %d, got %s x %d", unit, want, got, n)
+			}
+		}
+	})
+}
+
+// 4eabcb4, b6ba017: unrelated, disabled and draft prices cannot shadow
+// the first matching rule, even when multiple matching prices exist.
+func TestPropertyFirstApplicablePrice(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		kind := rapid.SampledFrom([]string{"image", "video", "audio", "text"}).Draw(t, "kind")
+		tier := map[string]string{"image": "2k", "video": "720p"}[kind]
+		req := PricingRequest{Model: "m", Modality: kind, Operation: "generation", Unit: "request", ResolutionTier: tier}
+		first := model.PricingRule{Model: req.Model, Modality: kind, Operation: req.Operation, Unit: req.Unit, ResolutionTier: tier, Enabled: true, Credits: 1}
+		var rules []model.PricingRule
+		for _, field := range rapid.SliceOfN(rapid.IntRange(0, 6), 0, 40).Draw(t, "changes") {
+			r := first
+			switch field {
+			case 0:
+				r.Model = "other"
+			case 1:
+				r.Modality = "other"
+			case 2:
+				r.Operation = "edit"
+			case 3:
+				r.Unit = "second"
+			case 4:
+				r.ResolutionTier = "4k"
+			case 5:
+				r.Enabled = false
+			case 6:
+				r.Draft = true
+			}
+			rules = append(rules, r)
+		}
+		if _, ok := selectPricingRule(rules, req); ok {
+			t.Fatal("unexpected matching price")
+		}
+		later := first
+		later.Credits++
+		if got, ok := selectPricingRule(append(rules, first, later), req); !ok || got != first {
+			t.Fatalf("wrong rule: %+v", got)
 		}
 	})
 }

@@ -30,12 +30,11 @@ const (
 
 // defaultProviderPriority applies only when no site setting is stored.
 var defaultProviderPriority = map[string]int{
-	"chatgpt":    200,
-	"grok":       200,
-	"byteplus":   190,
-	"adobe":      180,
-	"muse":       170,
-	"googleflow": 160,
+	"chatgpt":  200,
+	"grok":     200,
+	"byteplus": 190,
+	"adobe":    180,
+	"muse":     170,
 }
 
 func providerPrioritySettingKey(pool string) string { return "provider." + pool + ".priority" }

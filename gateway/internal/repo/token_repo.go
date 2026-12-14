@@ -171,11 +171,6 @@ func (r *TokenRepository) Create(ctx context.Context, item *model.TokenAccount) 
 	return r.db.WithContext(ctx).Create(item).Error
 }
 
-// Re-registering a mailbox must preserve its authorization and scheduling state.
-func (r *TokenRepository) UpsertGoogleFlow(ctx context.Context, item *model.TokenAccount) error {
-	return r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(item).Error
-}
-
 func (r *TokenRepository) Update(ctx context.Context, pool, id string, patch map[string]any) (*model.TokenAccount, error) {
 	patch["updated_at"] = time.Now()
 	if err := r.db.WithContext(ctx).

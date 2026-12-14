@@ -95,9 +95,9 @@ type PoolForm = {
     mapping: string;
 };
 
-export const defaultPriorities: Record<string, number> = { chatgpt: 200, grok: 200, byteplus: 190, adobe: 180, muse: 170, googleflow: 160 };
+const defaultPriorities: Record<string, number> = { chatgpt: 200, grok: 200, byteplus: 190, adobe: 180, muse: 170 };
 
-/** Edit form for one built-in provider channel. */
+/** Edit form for one built-in provider channel (ChatGPT / Grok / BytePlus / Adobe Firefly). */
 export function PoolChannelDrawer({ token, row, pool: _pool, builtinProvider, legacyAliases, isSaving, onClose, onSaveProviderMappings, onMigrateLegacyAliases, onChanged }: DrawerProps) {
     const { message } = App.useApp();
     const run = useGatewayAction();
@@ -122,7 +122,7 @@ export function PoolChannelDrawer({ token, row, pool: _pool, builtinProvider, le
         if (!row) return;
         const sitePriority = builtinProvider?.priority ?? defaultPriorities[row.provider] ?? 200;
         const siteWeight = builtinProvider?.weight ?? 1;
-        const siteOn = builtinProvider?.enabled ?? row.provider !== "googleflow";
+        const siteOn = builtinProvider?.enabled == null ? true : Boolean(builtinProvider.enabled);
         form.setFieldsValue({
             enabled: siteOn && row.enabled,
             poolPriority: row.poolPriority,
@@ -175,7 +175,7 @@ export function PoolChannelDrawer({ token, row, pool: _pool, builtinProvider, le
                 );
                 if (!ok) return;
             }
-            const prevEnabled = builtinProvider?.enabled ?? row.provider !== "googleflow";
+            const prevEnabled = builtinProvider?.enabled == null ? true : Boolean(builtinProvider.enabled);
             const prevPriority = builtinProvider?.priority ?? defaultPriorities[row.provider] ?? 200;
             const prevWeight = builtinProvider?.weight ?? 1;
             // One enable bit drives site route table; server syncs gateway providers_enabled.
@@ -242,12 +242,8 @@ export function PoolChannelDrawer({ token, row, pool: _pool, builtinProvider, le
                                 type="info"
                                 showIcon
                                 className="!mb-4"
-                                message={`${row.label} 与外部渠道统一参与调度。`}
-                                description={
-                                    row.provider === "googleflow"
-                                        ? "在「账号」中登记邮箱，再连接登录该邮箱的 Ego 工作端。站内网关按账号分配任务，由工作端在 Google Flow 官网生成并回传成品。"
-                                        : "站点优先级与外部渠道比较，池内优先级和权重用于网关调度。账号、导入与能力测试统一在「号池平台 → 账号」中管理。"
-                                }
+                                message={`${row.label} 为号池平台（内置 chatgpt/adobe/byteplus/grok/muse），与外部渠道统一参与调度。`}
+                                description="站点优先级与外部渠道比较（ChatGPT/Grok 默认 200，BytePlus 190，Adobe 180，外部渠道默认 0）；池内优先级/权重仅影响同平台账号调度。代理提取 API 可按平台覆盖。账号、导入与能力测试统一在「号池平台 → 账号」中管理。"
                             />
                             <Typography.Title level={5}>本平台（站点）</Typography.Title>
                             <Row gutter={16}>
@@ -280,23 +276,19 @@ export function PoolChannelDrawer({ token, row, pool: _pool, builtinProvider, le
                                     </Form.Item>
                                 </Col>
                             </Row>
-                            {row.provider !== "googleflow" && (
-                                <>
-                                    <Typography.Title level={5}>代理与提取 API</Typography.Title>
-                                    <Row gutter={16}>
-                                        <Col xs={24} md={12}>
-                                            <Form.Item name="proxy" label="平台代理" extra="留空则使用号池默认出站代理。">
-                                                <Input placeholder="socks5://user:pass@host:port" />
-                                            </Form.Item>
-                                        </Col>
-                                        <Col xs={24} md={12}>
-                                            <Form.Item name="extractApi" label="平台代理提取 API" extra="留空则使用号池默认提取 API。">
-                                                <Input placeholder="https://proxy-provider.example.com/extract" />
-                                            </Form.Item>
-                                        </Col>
-                                    </Row>
-                                </>
-                            )}
+                            <Typography.Title level={5}>代理与提取 API</Typography.Title>
+                            <Row gutter={16}>
+                                <Col xs={24} md={12}>
+                                    <Form.Item name="proxy" label="平台代理" extra="留空则使用号池默认出站代理。">
+                                        <Input placeholder="socks5://user:pass@host:port" />
+                                    </Form.Item>
+                                </Col>
+                                <Col xs={24} md={12}>
+                                    <Form.Item name="extractApi" label="平台代理提取 API" extra="留空则使用号池默认提取 API。">
+                                        <Input placeholder="https://proxy-provider.example.com/extract" />
+                                    </Form.Item>
+                                </Col>
+                            </Row>
                             <Collapse
                                 ghost
                                 items={[

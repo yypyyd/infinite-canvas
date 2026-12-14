@@ -30,7 +30,6 @@ import (
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/adobe"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/byteplus"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/chatgpt"
-	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/googleflow"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/grok"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/muse"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/repo"
@@ -102,15 +101,14 @@ const (
 )
 
 type V1Service struct {
-	OnFlowChange func()
-	cfg          *config.Config
-	models       *repo.ModelRepository
-	events       *repo.EventRepository
-	tokens       *repo.TokenRepository
-	settings     *repo.SiteSettingRepository
-	adobe        *adobe.Client
-	byteplus     *byteplus.Client
-	chatgpt      *chatgpt.Client
+	cfg      *config.Config
+	models   *repo.ModelRepository
+	events   *repo.EventRepository
+	tokens   *repo.TokenRepository
+	settings *repo.SiteSettingRepository
+	adobe    *adobe.Client
+	byteplus *byteplus.Client
+	chatgpt  *chatgpt.Client
 
 	grok *grok.Client
 	muse *muse.Client
@@ -580,13 +578,12 @@ func (s *V1Service) ListModels(ctx context.Context, extended bool) ([]map[string
 // (main-site) views only. It is deliberately not part of the public /v1/models
 // output so API clients never see which providers serve a model.
 type RouteSummary struct {
-	ID                 string
-	Provider           string
-	MaxReferenceImages int
-	Operations         []string
-	Resolutions        []string
-	Backgrounds        []string
-	OutputFormats      []string
+	ID            string
+	Provider      string
+	Operations    []string
+	Resolutions   []string
+	Backgrounds   []string
+	OutputFormats []string
 }
 
 // ModelRouteSummaries returns the usable routes of every enabled model.
@@ -609,7 +606,6 @@ func (s *V1Service) ModelRouteSummaries(ctx context.Context) (map[string][]Route
 			summary := RouteSummary{ID: route.ID, Provider: route.Provider}
 			for _, profile := range model.DecodeCapabilityProfiles(route.Capabilities) {
 				summary.Operations = unionStrings(summary.Operations, profile.Operations)
-				summary.MaxReferenceImages = max(summary.MaxReferenceImages, profile.MaxReferenceImages)
 				summary.Resolutions = unionStrings(summary.Resolutions, profile.Resolutions)
 				summary.Backgrounds = unionStrings(summary.Backgrounds, profile.Backgrounds)
 				summary.OutputFormats = unionStrings(summary.OutputFormats, profile.OutputFormats)
@@ -1626,8 +1622,7 @@ func (s *V1Service) prepareImageExecution(ctx context.Context, principal *APIPri
 	imageBytes, upstreamURL, execErr := s.dispatchImageRoutes(genCtx, eventID, modelItem, in, aspectRatio, resolution, urlOnly)
 	if execErr != nil {
 		if noRouteFailover(execErr) {
-			if errors.Is(execErr, googleflow.ErrSubmissionUnknown) || errors.Is(execErr, googleflow.ErrTaskFailed) ||
-				errors.Is(execErr, chatgpt.ErrContentPolicy) || errors.Is(execErr, chatgpt.ErrNoImageOutput) || errors.Is(execErr, muse.ErrTaskSubmissionUnknown) || errors.Is(execErr, muse.ErrTaskFailed) {
+			if errors.Is(execErr, chatgpt.ErrContentPolicy) || errors.Is(execErr, chatgpt.ErrNoImageOutput) || errors.Is(execErr, muse.ErrTaskSubmissionUnknown) || errors.Is(execErr, muse.ErrTaskFailed) {
 				publicErr := publicGenerationError(execErr)
 				recordBookkeepingError("finish image without output", s.events.UpdateStatus(ctx, eventID, "failed", publicErr.Error(), int(time.Since(startedAt).Milliseconds())))
 				return nil, publicErr
@@ -1642,7 +1637,7 @@ func (s *V1Service) prepareImageExecution(ctx context.Context, principal *APIPri
 				recordBookkeepingError("update failed beta image event", s.events.UpdateStatus(ctx, eventID, "failed", PublicGenerationMessage(execErr), 0))
 				return nil, publicGenerationError(execErr)
 			}
-			if flowTaskID(execErr) != "" || errors.Is(execErr, byteplus.ErrTaskAccepted) || errors.Is(execErr, chatgpt.ErrTaskAccepted) {
+			if errors.Is(execErr, byteplus.ErrTaskAccepted) || errors.Is(execErr, chatgpt.ErrTaskAccepted) {
 				if errors.Is(execErr, chatgpt.ErrTaskAccepted) {
 					log.Printf("account pool: image event %s accepted upstream, continuing in recovery (%s)", eventID, chatgpt.FailureSummary(execErr))
 				}
@@ -1685,16 +1680,6 @@ func (s *V1Service) prepareImageExecution(ctx context.Context, principal *APIPri
 			return nil, ErrProviderExecution
 		}
 	}
-	// The Flow worker already stored the original in the private media store.
-	flowStored := strings.HasPrefix(upstreamURL, "flow/") && imageMimeType != ""
-	if flowStored && (urlOnly || storeOutput) {
-		relativePath, storeOutput = upstreamURL, true
-		if apiRequest {
-			fileURL = publicImageContentURL(in.BaseURL, eventID)
-		}
-	} else if flowStored {
-		defer s.store.Delete(context.WithoutCancel(ctx), upstreamURL)
-	}
 	if storeOutput {
 		// The object key and metadata follow payload magic, never a provider URL
 		// suffix or stale Content-Type. This matters for BytePlus, whose resource
@@ -1711,11 +1696,9 @@ func (s *V1Service) prepareImageExecution(ctx context.Context, principal *APIPri
 		}
 		// Upload to RustFS. On failure the generation fails and credits are
 		// refunded — we never fall back to local disk.
-		if !flowStored || in.DeAI {
-			if err := s.store.Put(genCtx, relativePath, imageBytes, imageMimeType); err != nil {
-				recordBookkeepingError("update image storage failure", s.events.UpdateStatus(ctx, eventID, "failed", ErrProviderExecution.Error(), 0))
-				return nil, ErrProviderExecution
-			}
+		if err := s.store.Put(genCtx, relativePath, imageBytes, imageMimeType); err != nil {
+			recordBookkeepingError("update image storage failure", s.events.UpdateStatus(ctx, eventID, "failed", ErrProviderExecution.Error(), 0))
+			return nil, ErrProviderExecution
 		}
 		// Best-effort thumbnail for list views; the image serving route falls
 		// back to the original when the thumb object is missing. Build it
@@ -3940,7 +3923,7 @@ func routeImageResolution(route model.ModelRoute, req model.RouteRequirements, g
 	if !defaulted {
 		return generic
 	}
-	if route.Provider == "googleflow" || route.Provider == "adobe" && route.LogicalModelID == "gpt-image-2" {
+	if route.Provider == "adobe" && route.LogicalModelID == "gpt-image-2" {
 		generic = "1K"
 	}
 	fallback := ""

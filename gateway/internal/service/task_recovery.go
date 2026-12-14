@@ -12,7 +12,6 @@ import (
 	"github.com/yypyyd/infinite-canvas/gateway/internal/netguard"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/byteplus"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/chatgpt"
-	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/googleflow"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/grok"
 
 	"gorm.io/gorm"
@@ -23,7 +22,7 @@ import (
 // nothing here: replaying create_task could double-charge the account.
 func (s *V1Service) startAcceptedImageRecovery(parent context.Context, event *model.EventLog) {
 	if event == nil || event.Status != "pending" || s.store == nil ||
-		(event.Provider != "byteplus" && event.Provider != "chatgpt" && event.Provider != "googleflow") ||
+		(event.Provider != "byteplus" && event.Provider != "chatgpt") ||
 		(event.Provider == "byteplus" && s.byteplus == nil) || (event.Provider == "chatgpt" && s.chatgpt == nil) {
 		return
 	}
@@ -58,9 +57,7 @@ func (s *V1Service) startAcceptedImageRecovery(parent context.Context, event *mo
 		}
 		var data []byte
 		var resumeErr error
-		if event.Provider == "googleflow" {
-			data, event.File, resumeErr = s.finishGoogleFlow(ctx, account.ID, attempt.UpstreamTaskID)
-		} else if event.Provider == "chatgpt" {
+		if event.Provider == "chatgpt" {
 			var meta map[string]any
 			_, meta, resumeErr = s.chatgpt.ResumeImageTask(ctx, account.Value, attempt.UpstreamTaskID)
 			if resumeErr == nil {
@@ -91,7 +88,7 @@ func (s *V1Service) startAcceptedImageRecovery(parent context.Context, event *mo
 			// A transient poll/download failure keeps the accepted task recoverable.
 			// Explicit terminal provider outcomes can safely close the event.
 			// ErrUnsupportedParams here is a finished image that is not the requested gif or transparent output.
-			if errors.Is(resumeErr, googleflow.ErrTaskFailed) || errors.Is(resumeErr, byteplus.ErrQuotaExhausted) || errors.Is(resumeErr, byteplus.ErrRiskControl) || errors.Is(resumeErr, byteplus.ErrInvalidParams) || errors.Is(resumeErr, byteplus.ErrTaskFailed) || errors.Is(resumeErr, chatgpt.ErrContentPolicy) || errors.Is(resumeErr, chatgpt.ErrNoImageOutput) || errors.Is(resumeErr, ErrUnsupportedParams) {
+			if errors.Is(resumeErr, byteplus.ErrQuotaExhausted) || errors.Is(resumeErr, byteplus.ErrRiskControl) || errors.Is(resumeErr, byteplus.ErrInvalidParams) || errors.Is(resumeErr, byteplus.ErrTaskFailed) || errors.Is(resumeErr, chatgpt.ErrContentPolicy) || errors.Is(resumeErr, chatgpt.ErrNoImageOutput) || errors.Is(resumeErr, ErrUnsupportedParams) {
 				publicErr := publicGenerationError(resumeErr)
 				if errors.Is(resumeErr, byteplus.ErrTaskFailed) {
 					publicErr = ErrProviderExecution
@@ -113,11 +110,9 @@ func (s *V1Service) startAcceptedImageRecovery(parent context.Context, event *mo
 			recordBookkeepingError("update accepted image artifact metadata", metadataErr)
 			return
 		}
-		if event.Provider != "googleflow" {
-			if putErr := s.store.Put(ctx, objectKey, data, mimeType); putErr != nil {
-				recordBookkeepingError("store accepted image", putErr)
-				return
-			}
+		if putErr := s.store.Put(ctx, objectKey, data, mimeType); putErr != nil {
+			recordBookkeepingError("store accepted image", putErr)
+			return
 		}
 		changed, updateErr := s.models.Dispatch().SettleImageDelivery(ctx, event.ID, "succeeded", "", "")
 		if updateErr != nil {
@@ -138,14 +133,15 @@ func (s *V1Service) startAcceptedImageRecovery(parent context.Context, event *mo
 const acceptedVideoRecoveryWindow = 20 * time.Minute
 
 // startAcceptedVideoRecovery continues an already accepted video task without
-// replaying its prompt. Resume from a Grok artifact URL or a Flow job ID.
+// replaying its prompt. Grok deterministic artifact URLs are durable across request timeouts and restarts, so slow renders remain
+// pending until this path obtains a final URL or an explicit terminal verdict.
 func (s *V1Service) startAcceptedVideoRecovery(parent context.Context, event *model.EventLog) {
 	if event == nil || event.Kind != "video" || (event.Status != "pending" && event.Status != "failed") ||
 		event.Error == ErrGenerationAbandoned.Error() {
 		return
 	}
 	provider := strings.ToLower(strings.TrimSpace(event.Provider))
-	if !(provider == "grok" && s.grok != nil || provider == "googleflow" && s.store != nil && s.store.Configured()) {
+	if provider != "grok" || s.grok == nil {
 		return
 	}
 	// The original generation poll may still be alive. Running a second poll is
@@ -180,15 +176,11 @@ func (s *V1Service) startAcceptedVideoRecovery(parent context.Context, event *mo
 			recordBookkeepingError("load accepted video account", accountErr)
 			return
 		}
-		var videoURL string
+		var meta map[string]any
 		var resumeErr error
 		switch provider {
 		case "grok":
-			var meta map[string]any
 			meta, resumeErr = s.grok.ResumeVideoTask(ctx, account.Value, attempt.UpstreamTaskID)
-			videoURL = strings.TrimSpace(stringValue(meta["video_url"]))
-		case "googleflow":
-			_, videoURL, resumeErr = s.finishGoogleFlow(ctx, account.ID, attempt.UpstreamTaskID)
 		}
 		if resumeErr != nil {
 			if terminalVideoRecoveryError(provider, resumeErr) {
@@ -198,6 +190,7 @@ func (s *V1Service) startAcceptedVideoRecovery(parent context.Context, event *mo
 			}
 			return
 		}
+		videoURL := strings.TrimSpace(stringValue(meta["video_url"]))
 		if videoURL == "" {
 			return
 		}
@@ -224,8 +217,6 @@ func terminalVideoRecoveryError(provider string, err error) bool {
 		return false
 	}
 	switch provider {
-	case "googleflow":
-		return errors.Is(err, googleflow.ErrTaskFailed)
 	case "grok":
 		return errors.Is(err, grok.ErrInvalidTaskHandle) || errors.Is(err, grok.ErrVideoRejected)
 	default:
@@ -234,9 +225,6 @@ func terminalVideoRecoveryError(provider string, err error) bool {
 }
 
 func acceptedVideoRecoveryPending(err error) bool {
-	if flowTaskID(err) != "" {
-		return true
-	}
 	var grokSubmission *grok.VideoSubmissionError
 	if errors.As(err, &grokSubmission) {
 		return !errors.Is(grokSubmission.Cause, grok.ErrVideoRejected) &&

@@ -66,7 +66,6 @@ export type GatewayAccount = {
     session_expires_at?: string;
     readiness?: string;
     readiness_detail?: string;
-    flow_video?: boolean;
 };
 
 export type GatewayAccountList = GatewayList<GatewayAccount> & { provider_counts?: Record<string, number>; provider_health?: Record<string, Record<string, number>> };

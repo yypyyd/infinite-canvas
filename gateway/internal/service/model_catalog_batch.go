@@ -26,14 +26,6 @@ func (s *V1Service) usableCatalogRoutes(ctx context.Context, item model.LogicalM
 	if err != nil {
 		return nil, err
 	}
-	for i, route := range enabled {
-		if route.Provider == "googleflow" {
-			ctx = withSchedulingCache(ctx)
-			if err := s.flowCapabilities(ctx, &enabled[i], item.Kind); err != nil {
-				return nil, err
-			}
-		}
-	}
 	return filterRoutesWithAccounts(enabled, func(route model.ModelRoute) (bool, error) {
 		routeCtx := withDispatchRoute(ctx, route, defaultRouteCost(route, model.RouteRequirements{}))
 		return s.routeHasAccount(routeCtx, route, item.Kind)

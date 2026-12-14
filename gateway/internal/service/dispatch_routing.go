@@ -11,7 +11,6 @@ import (
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/adobe"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/byteplus"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/chatgpt"
-	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/googleflow"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/grok"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/muse"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/repo"
@@ -485,10 +484,7 @@ func (s *V1Service) dispatchImageRoutes(ctx context.Context, eventID string, log
 
 		case "muse":
 			data, url, lastErr = s.generateMuseImage(routeCtx, eventID, item, in, ratio, resolution, noStore)
-		case "googleflow":
-			data, url, lastErr = s.generateGoogleFlow(routeCtx, eventID, item, in.AccountID, in.ReferenceImages, googleflow.Request{
-				Prompt: in.Prompt, AspectRatio: ratio, Resolution: resolution,
-			})
+
 		default:
 			lastErr = ErrProviderUnsupported
 		}
@@ -531,10 +527,6 @@ func (s *V1Service) dispatchVideoRoutes(ctx context.Context, eventID string, log
 			data, url, lastErr = s.generateAdobeVideo(routeCtx, eventID, item, in, ratio, resolution, seconds, download)
 		case "muse":
 			data, url, lastErr = s.generateMuseVideo(routeCtx, eventID, item, in, ratio, resolution, seconds, download)
-		case "googleflow":
-			data, url, lastErr = s.generateGoogleFlow(routeCtx, eventID, item, in.AccountID, in.ReferenceImages, googleflow.Request{
-				Prompt: in.Prompt, AspectRatio: ratio, Duration: seconds,
-			})
 		default:
 			lastErr = ErrProviderUnsupported
 		}
@@ -593,7 +585,6 @@ func evaluateRouteCost(route model.ModelRoute, req model.RouteRequirements) (flo
 
 func noRouteFailover(err error) bool {
 	return errors.Is(err, chatgpt.ErrTaskAccepted) || errors.Is(err, chatgpt.ErrTaskSubmissionUnknown) ||
-		flowTaskID(err) != "" || errors.Is(err, googleflow.ErrSubmissionUnknown) || errors.Is(err, googleflow.ErrTaskFailed) ||
 		errors.Is(err, grok.ErrTaskAccepted) ||
 		errors.Is(err, byteplus.ErrTaskAccepted) || errors.Is(err, byteplus.ErrTaskSubmissionUnknown) ||
 		errors.Is(err, byteplus.ErrRetryableTaskFailed) || errors.Is(err, errBytePlusRetryBudgetExhausted) ||
@@ -605,7 +596,6 @@ func routeFailoverSafe(err error) bool {
 		return false
 	}
 	return errors.Is(err, ErrNoProviderAccount) || errors.Is(err, ErrConcurrencyFull) ||
-		errors.Is(err, googleflow.ErrAuth) || errors.Is(err, googleflow.ErrAccount) || errors.Is(err, googleflow.ErrTemporary) ||
 		errors.Is(err, adobe.ErrEntitlement) || errors.Is(err, adobe.ErrAuth) || errors.Is(err, adobe.ErrQuotaExhausted) || errors.Is(err, adobe.ErrTemporaryUpstream) ||
 		errors.Is(err, byteplus.ErrAuth) || errors.Is(err, byteplus.ErrQuotaExhausted) || errors.Is(err, byteplus.ErrTemporaryUpstream) ||
 		errors.Is(err, chatgpt.ErrAuth) || errors.Is(err, chatgpt.ErrQuotaExhausted) || errors.Is(err, chatgpt.ErrTemporaryUpstream) ||
@@ -660,17 +650,16 @@ func dispatchFailureClass(err error) (state, class string) {
 		// decides whether a verified uncharged attempt is released or conservatively
 		// settled, while this failed dispatch always retains its upstream task ID.
 		return "failed", "temporary"
-	case flowTaskID(err) != "", errors.Is(err, byteplus.ErrTaskAccepted), errors.Is(err, chatgpt.ErrTaskAccepted), errors.Is(err, grok.ErrTaskAccepted):
+	case errors.Is(err, byteplus.ErrTaskAccepted), errors.Is(err, chatgpt.ErrTaskAccepted), errors.Is(err, grok.ErrTaskAccepted):
 		return "accepted", "temporary"
-	case errors.Is(err, googleflow.ErrSubmissionUnknown), errors.Is(err, byteplus.ErrTaskSubmissionUnknown), errors.Is(err, chatgpt.ErrTaskSubmissionUnknown), errors.Is(err, muse.ErrTaskSubmissionUnknown):
+	case errors.Is(err, byteplus.ErrTaskSubmissionUnknown), errors.Is(err, chatgpt.ErrTaskSubmissionUnknown), errors.Is(err, muse.ErrTaskSubmissionUnknown):
 		return "unknown", "temporary"
 	case errors.Is(err, adobe.ErrTrialExhausted):
 		// Only the requested model's free taste is exhausted.
 		return "failed", "quota"
 	case errors.Is(err, adobe.ErrEntitlement):
 		return "failed", "entitlement"
-	case errors.Is(err, googleflow.ErrAuth), errors.Is(err, googleflow.ErrAccount),
-		errors.Is(err, adobe.ErrAuth), errors.Is(err, byteplus.ErrAuth), errors.Is(err, chatgpt.ErrAuth), errors.Is(err, grok.ErrAuth), errors.Is(err, muse.ErrAuth):
+	case errors.Is(err, adobe.ErrAuth), errors.Is(err, byteplus.ErrAuth), errors.Is(err, chatgpt.ErrAuth), errors.Is(err, grok.ErrAuth), errors.Is(err, muse.ErrAuth):
 		return "failed", "auth"
 	case errors.Is(err, adobe.ErrQuotaExhausted), errors.Is(err, byteplus.ErrQuotaExhausted), errors.Is(err, chatgpt.ErrQuotaExhausted), errors.Is(err, grok.ErrQuotaExhausted), errors.Is(err, muse.ErrQuotaExhausted):
 		return "failed", "quota"

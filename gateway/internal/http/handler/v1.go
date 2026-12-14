@@ -14,7 +14,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/http/middleware"
-	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/googleflow"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/service"
 	"github.com/yypyyd/infinite-canvas/internal/errtext"
 )
@@ -30,29 +29,6 @@ type imageSyncResult struct {
 
 func NewV1Handler(v1 *service.V1Service) *V1Handler {
 	return &V1Handler{v1: v1}
-}
-
-func (h *V1Handler) PollFlow(c *gin.Context) {
-	var worker googleflow.Worker
-	if !bindAdminJSON(c, &worker, "invalid worker") {
-		return
-	}
-	c.Header("Cache-Control", "no-store")
-	job, err := h.v1.PollFlow(c.Request.Context(), worker)
-	if err != nil {
-		adminConsoleError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": job})
-}
-
-func (h *V1Handler) CompleteFlow(c *gin.Context) {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 128<<20)
-	if err := h.v1.CompleteFlow(c.Request.Context(), c.Param("id"), c.GetHeader("X-Flow-Worker"), c.GetHeader("X-Flow-Account"), c.Query("failed") == "1", c.Request.Body); err != nil {
-		adminConsoleError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // AdminTest restores the account-row capability probe. It is registered only

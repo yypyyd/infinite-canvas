@@ -19,8 +19,6 @@ func providerSnapshotScope(pool string) (bucketKey, unit string, ok bool) {
 		return "byteplus.computing_points", "points", true
 	case "adobe":
 		return "adobe.credits", "credits", true
-	case "googleflow":
-		return "googleflow.credits", "credits", true
 
 	case "grok":
 		return "grok.media", "credits", true

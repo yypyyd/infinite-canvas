@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/mail"
 	"strings"
 	"time"
 
@@ -30,9 +29,8 @@ var validTokenPools = map[string]string{
 	"adobe":    "adobe",
 	"byteplus": "byteplus",
 
-	"grok":       "grok",
-	"muse":       "muse",
-	"googleflow": "googleflow",
+	"grok": "grok",
+	"muse": "muse",
 }
 
 // ErrNotFound is retained as the control-plane service sentinel after the
@@ -1048,26 +1046,6 @@ func (s *TokenService) ImportGrokToken(ctx context.Context, ssoToken, tokenID st
 	return item, nil
 }
 
-func (s *TokenService) ImportGoogleFlow(ctx context.Context, email string) (*model.TokenAccount, error) {
-	email = strings.ToLower(strings.TrimSpace(email))
-	address, err := mail.ParseAddress(email)
-	if err != nil || address.Address != email || len(email) > 254 {
-		return nil, errors.New("请填写有效的 Google Flow 账号邮箱")
-	}
-	// An email identifies an account but cannot authorize a generation.
-	hash := sha256.Sum256([]byte(email))
-	now := time.Now()
-	item := &model.TokenAccount{
-		ID: fmt.Sprintf("GF%X", hash[:12]), Pool: "googleflow", AccountEmail: email,
-		Status: "pending", Concurrency: 1, AddedAt: &now, CreatedAt: now, UpdatedAt: now,
-		Meta: datatypes.JSONMap{},
-	}
-	if err := s.tokens.UpsertGoogleFlow(ctx, item); err != nil {
-		return nil, err
-	}
-	return s.tokens.Get(ctx, item.Pool, item.ID)
-}
-
 // ImportMuseCookie validates a browser Cookie header against muse.ai and stores
 // it as an active account. muse sessions cannot be refreshed from this process,
 // so a cookie that fails validation is rejected instead of imported.
@@ -1538,10 +1516,6 @@ func (s *TokenService) probeQuota(ctx context.Context, pool, id string) (map[str
 		}, nil
 	}
 
-	if item.Pool == "googleflow" {
-		return unknownQuotaSnapshot(nil), nil
-	}
-
 	// muse exposes no allowance endpoint. The probe still validates the browser
 	// session so an expired cookie surfaces as an auth failure.
 	if poolToType(item.Pool) == "muse" && s.muse != nil {
@@ -1694,7 +1668,7 @@ func accountRow(item model.TokenAccount, inFlight int64) map[string]any {
 	if item.Meta != nil {
 		teamID = strings.TrimSpace(stringValue(item.Meta["team_id"]))
 	}
-	hasQuota := typeLabel == "openai" || typeLabel == "adobe" || typeLabel == "byteplus" || typeLabel == "grok" || typeLabel == "googleflow"
+	hasQuota := typeLabel == "openai" || typeLabel == "adobe" || typeLabel == "byteplus" || typeLabel == "grok"
 
 	return map[string]any{
 		"id":              item.ID,

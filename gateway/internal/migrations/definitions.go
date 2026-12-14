@@ -2283,41 +2283,4 @@ ON CONFLICT (account_id, model_route_id) DO NOTHING;
 CREATE INDEX IF NOT EXISTS idx_dispatch_route_account
     ON dispatch_attempts (model_route_id, account_id);
 `,
-	"000055_googleflow_provider.sql": `
-INSERT INTO logical_models (id, kind, name, enabled, weight) VALUES
-    ('nano-banana-2-lite', 'image', 'Nano Banana 2 Lite', TRUE, 0),
-    ('nano-banana-3', 'image', 'Nano Banana 3', TRUE, 0),
-    ('veo-3.1-lite', 'video', 'Veo 3.1 Lite', TRUE, 0),
-    ('omni-flash-1.2', 'video', 'Omni Flash 1.2', TRUE, 0)
-ON CONFLICT (id) DO NOTHING;
-
-INSERT INTO model_routes (
-    id, logical_model_id, provider, runtime_model, upstream_model, enabled,
-    priority, weight, quota_bucket_key, quota_costs, capabilities
-)
-SELECT kind || '.' || model || '.googleflow', model, 'googleflow', model, model, TRUE, NULL, NULL,
-    CASE WHEN kind = 'image' THEN '' ELSE 'googleflow.credits' END,
-    CASE WHEN kind = 'image' THEN '{"mode":"unmetered"}' ELSE '{"mode":"unknown","unit":"credits"}' END::jsonb,
-    capabilities::jsonb
-FROM (VALUES
-    ('image', 'nano-banana-2', '[{"operations":["generation","edit"],"ratios":["1:1","16:9","9:16","4:3","3:4"],"resolutions":["1K"],"max_reference_images":10,"reference_mode":"asset","max_images_per_request":1}]'),
-    ('image', 'nano-banana-2-lite', '[{"operations":["generation","edit"],"ratios":["1:1","16:9","9:16","4:3","3:4"],"resolutions":["1K"],"max_reference_images":10,"reference_mode":"asset","max_images_per_request":1}]'),
-    ('image', 'nano-banana-3', '[{"operations":["generation","edit"],"ratios":["1:1","16:9","9:16","4:3","3:4"],"resolutions":["1K","2K"],"max_reference_images":14,"reference_mode":"asset","max_images_per_request":1}]'),
-    ('video', 'veo-3.1-lite', '[{"operations":["generation"],"ratios":["16:9","9:16"],"resolutions":["720p"],"durations":["8s"],"max_reference_images":3,"max_reference_media":3,"reference_mode":"asset","supports_audio_output":true}]'),
-    ('video', 'omni-flash-1.2', '[{"operations":["generation"],"ratios":["16:9","9:16"],"resolutions":["720p"],"durations":["3s","4s","5s","6s","7s","8s","9s","10s"],"max_reference_images":10,"max_reference_media":10,"reference_mode":"asset","supports_audio_output":true}]')
-) AS routes(kind, model, capabilities)
-ON CONFLICT (id) DO NOTHING;
-`,
-	"000056_googleflow_jobs.sql": `
-CREATE TABLE googleflow_jobs (
-    id VARCHAR(64) PRIMARY KEY REFERENCES dispatch_attempts(id) ON DELETE CASCADE,
-    account_id VARCHAR(64) NOT NULL REFERENCES provider_accounts(id) ON DELETE CASCADE,
-    worker_id VARCHAR(36) NOT NULL,
-    kind VARCHAR(8) NOT NULL CHECK (kind IN ('image','video')),
-    payload JSONB,
-    result TEXT NOT NULL DEFAULT '',
-    expires_at TIMESTAMPTZ NOT NULL
-);
-CREATE INDEX idx_flow_waiting ON googleflow_jobs (account_id, expires_at) WHERE payload IS NOT NULL;
-`,
 }

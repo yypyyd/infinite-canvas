@@ -193,7 +193,7 @@ func syncQuotaMetadata(tx *gorm.DB, bucket model.AccountQuotaBucket) error {
 	if bucket.Remaining == nil {
 		return nil
 	}
-	pool := map[string]string{"chatgpt.image": "chatgpt", "byteplus.computing_points": "byteplus", "grok.media": "grok", "adobe.credits": "adobe", "googleflow.credits": "googleflow", "runway.credits": "runway", "oreate.points": "oreate"}[bucket.BucketKey]
+	pool := map[string]string{"chatgpt.image": "chatgpt", "byteplus.computing_points": "byteplus", "grok.media": "grok", "adobe.credits": "adobe", "runway.credits": "runway", "oreate.points": "oreate"}[bucket.BucketKey]
 	if pool == "" {
 		return nil
 	}

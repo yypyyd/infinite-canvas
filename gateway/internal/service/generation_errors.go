@@ -10,7 +10,6 @@ import (
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/adobe"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/byteplus"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/chatgpt"
-	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/googleflow"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/grok"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/muse"
 	"github.com/yypyyd/infinite-canvas/internal/errtext"
@@ -54,7 +53,7 @@ func publicGenerationError(cause error) error {
 		return ErrAdobeGenerationSession
 	case errors.Is(cause, chatgpt.ErrNoImageOutput):
 		return &errtext.Failure{Status: 502, Detail: chatgpt.ErrNoImageOutput.Error()}
-	case errors.Is(cause, ErrGenerationOutcomeUnknown), errors.Is(cause, googleflow.ErrSubmissionUnknown):
+	case errors.Is(cause, ErrGenerationOutcomeUnknown):
 		return ErrGenerationOutcomeUnknown
 	case errors.Is(cause, ErrIdempotencyConflict):
 		return ErrIdempotencyConflict
@@ -69,7 +68,7 @@ func publicGenerationError(cause error) error {
 	case errors.Is(cause, ErrBannedPrompt):
 		return ErrBannedPrompt
 	case errors.Is(cause, ErrUnsupportedParams), errors.Is(cause, byteplus.ErrInvalidParams), errors.Is(cause, adobe.ErrInvalidParams),
-		errors.Is(cause, muse.ErrInvalidParams), errors.Is(cause, googleflow.ErrInvalidParams):
+		errors.Is(cause, muse.ErrInvalidParams):
 		return ErrUnsupportedParams
 
 	case errors.Is(cause, ErrContentRejected), errors.Is(cause, byteplus.ErrRiskControl),
@@ -86,7 +85,6 @@ func publicGenerationError(cause error) error {
 	case errors.Is(cause, ErrConcurrencyFull):
 		return ErrConcurrencyFull
 	case errors.Is(cause, ErrProviderAuth), errors.Is(cause, adobe.ErrAuth), errors.Is(cause, adobe.ErrEntitlement),
-		errors.Is(cause, googleflow.ErrAuth), errors.Is(cause, googleflow.ErrAccount),
 		errors.Is(cause, byteplus.ErrAuth), errors.Is(cause, chatgpt.ErrAuth),
 		errors.Is(cause, grok.ErrAuth), errors.Is(cause, muse.ErrAuth):
 		return ErrProviderAuth
@@ -95,7 +93,6 @@ func publicGenerationError(cause error) error {
 		errors.Is(cause, grok.ErrQuotaExhausted), errors.Is(cause, muse.ErrQuotaExhausted):
 		return ErrProviderQuota
 	case errors.Is(cause, ErrProviderTemporary), errors.Is(cause, context.Canceled), errors.Is(cause, context.DeadlineExceeded),
-		flowTaskID(cause) != "", errors.Is(cause, googleflow.ErrTemporary),
 		errors.Is(cause, chatgpt.ErrTaskAccepted), errors.Is(cause, chatgpt.ErrTaskSubmissionUnknown), errors.Is(cause, grok.ErrTaskAccepted),
 		errors.Is(cause, adobe.ErrTemporaryUpstream), errors.Is(cause, byteplus.ErrTemporaryUpstream),
 		errors.Is(cause, chatgpt.ErrTemporaryUpstream),

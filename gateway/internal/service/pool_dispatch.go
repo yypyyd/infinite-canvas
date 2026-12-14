@@ -578,9 +578,6 @@ func (s *V1Service) tryAccount(ctx context.Context, eventID, pool string, token 
 }
 
 func dispatchUpstreamTaskID(err error) string {
-	if id := flowTaskID(err); id != "" {
-		return id
-	}
 	if id := chatgpt.AcceptedTaskID(err); id != "" {
 		return id
 	}
@@ -620,7 +617,7 @@ func (s *V1Service) refreshDispatchQuota(parent context.Context, pool string, to
 	if !ok || strings.TrimSpace(plan.Route.QuotaBucketKey) == "" {
 		return nil
 	}
-	if pool == "googleflow" || pool == "chatgpt" && kind != "image" || pool == "grok" && kind == "text" {
+	if pool == "chatgpt" && kind != "image" || pool == "grok" && kind == "text" {
 		return nil
 	}
 	probeTimeout := 30 * time.Second
@@ -702,9 +699,6 @@ func shouldMarkAccountQuota(err error) bool {
 }
 
 func poolAccountConcurrency(pool string, item model.TokenAccount) int {
-	if pool == "googleflow" {
-		return 1 // One signed-in browser can operate only one project at a time.
-	}
 	// Serialize each free account so concurrent requests cannot pass the
 	// last free slot before its successful completion updates the counter.
 	if item.AdobeFreeAccount() {

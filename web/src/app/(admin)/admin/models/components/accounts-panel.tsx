@@ -1,11 +1,11 @@
 "use client";
 
 import { DeleteOutlined, ExperimentOutlined, ImportOutlined, ReloadOutlined, SyncOutlined } from "@ant-design/icons";
-import { Alert, Button, Input, InputNumber, Modal, Popconfirm, Segmented, Select, Space, Switch, Table, Tag, Tooltip, Typography, Upload } from "antd";
+import { Alert, Button, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Tooltip, Typography, Upload } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
-import { googleFlowImports, parseCredentialFile, parseCredentialImports, uniqueCredentialImports } from "@/lib/gateway/credential";
+import { parseCredentialFile, parseCredentialImports, uniqueCredentialImports } from "@/lib/gateway/credential";
 import { ACCOUNT_PROVIDERS } from "@/lib/gateway/models";
 import { gatewayApi, type GatewayAccount } from "@/services/api/gateway";
 import { formatTime, providerLabels, useGatewayAction, useGatewayQuery, useGatewayToken } from "../../account-pool/use-gateway";
@@ -16,16 +16,7 @@ type ImportItem = { provider: string; credential: unknown };
 const healthColors: Record<string, string> = { healthy: "green", degraded: "orange", unhealthy: "red", active: "green", quota: "orange", pending: "blue", disabled: "default", dead: "red", busy: "gold" };
 const healthLabels: Record<string, string> = { healthy: "健康", degraded: "受限", unhealthy: "异常", active: "可用", quota: "额度耗尽", pending: "待验证", disabled: "已停用", dead: "凭据失效", busy: "忙碌" };
 const quotaStateLabels: Record<string, string> = { available: "有额度", empty: "额度耗尽", unknown: "未探测" };
-const quotaBucketLabels: Record<string, string> = {
-    "chatgpt.image": "图片",
-    "chatgpt.text": "对话",
-    "byteplus.computing_points": "通用",
-    "grok.media": "媒体",
-    "grok.text": "对话",
-    "muse.image": "图片",
-    "muse.video": "视频",
-    "googleflow.credits": "视频",
-};
+const quotaBucketLabels: Record<string, string> = { "chatgpt.image": "图片", "chatgpt.text": "对话", "byteplus.computing_points": "通用", "grok.media": "媒体", "grok.text": "对话", "muse.image": "图片", "muse.video": "视频" };
 const quotaUnitLabels: Record<string, string> = { generations: "次", credits: "积分", points: "积分" };
 
 function formatQuota(remaining: number | null, total: number | null, unit = "") {
@@ -51,8 +42,6 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
     const [status, setStatus] = useState("");
     const [keyword, setKeyword] = useState("");
     const [importOpen, setImportOpen] = useState(false);
-    const [flowImport, setFlowImport] = useState(false);
-    const [flowEmails, setFlowEmails] = useState("");
     const [importText, setImportText] = useState("");
     const [fileItems, setFileItems] = useState<ImportItem[]>([]);
     const [importWeight, setImportWeight] = useState(0);
@@ -70,40 +59,30 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
 
     const accounts = useGatewayQuery(["accounts", page, limit, provider, status, keyword], (t) => gatewayApi.accounts(t, { page, limit, provider, status, q: keyword }), { refetchInterval: 15000 });
     const models = useGatewayQuery(["models"], gatewayApi.models);
-    const importItems = useMemo<ImportItem[]>(() => (flowImport ? googleFlowImports(flowEmails) : uniqueCredentialImports([...parseCredentialImports(importText), ...fileItems])), [flowImport, flowEmails, fileItems, importText]);
+    const importItems = useMemo(() => uniqueCredentialImports([...parseCredentialImports(importText), ...fileItems]) as ImportItem[], [fileItems, importText]);
     const deadCount = Object.values(accounts.data?.provider_health || {}).reduce((sum, counts) => sum + Number(counts?.dead || 0), 0);
 
-    const closeImport = () => {
-        setImportOpen(false);
-        setFlowEmails("");
-        setImportWeight(0);
-        setImportText("");
-        setFileItems([]);
-        setImportResult("");
-    };
-
     const submitImport = async () => {
-        if (!importItems.length) return setImportResult(flowImport ? "请填写 Google Flow 账号邮箱" : "未识别到可导入的账号凭据");
+        if (!importItems.length) return setImportResult("未识别到可导入的账号凭据");
         setImporting(true);
         const failures: string[] = [];
         let succeeded = 0;
-        for (const [index, item] of importItems.entries()) {
+        for (const item of importItems) {
             try {
                 const created = await gatewayApi.importAccount(token, { provider: item.provider, credential: item.credential });
-                if (importWeight && created.data?.id) await gatewayApi.updateAccount(token, created.data.id, { weight: importWeight });
                 succeeded++;
+                if (importWeight && created.data?.id) await gatewayApi.updateAccount(token, created.data.id, { weight: importWeight });
             } catch (error) {
-                failures.push(`第 ${index + 1} 个 · ${providerLabels[item.provider] || item.provider} · ${error instanceof Error ? error.message : "导入失败"}`);
+                failures.push(`${item.provider}: ${error instanceof Error ? error.message : "导入失败"}`);
             }
         }
-        await queryClient.invalidateQueries({ queryKey: ["admin", "gateway"] });
         setImporting(false);
+        await accounts.refetch();
         if (!failures.length) {
-            if (flowImport) {
-                onProviderChange("googleflow");
-                setPage(1);
-            }
-            closeImport();
+            setImportOpen(false);
+            setImportText("");
+            setFileItems([]);
+            setImportResult("");
         } else setImportResult(`成功 ${succeeded} · 失败 ${failures.length} · ${failures.slice(0, 3).join("；")}`);
     };
 
@@ -208,14 +187,7 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
                             删除失效账号{deadCount ? ` ${deadCount}` : ""}
                         </Button>
                     </Popconfirm>
-                    <Button
-                        type="primary"
-                        icon={<ImportOutlined />}
-                        onClick={() => {
-                            setFlowImport(provider === "googleflow");
-                            setImportOpen(true);
-                        }}
-                    >
+                    <Button type="primary" icon={<ImportOutlined />} onClick={() => setImportOpen(true)}>
                         导入账号
                     </Button>
                 </Space>
@@ -276,7 +248,7 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
                         width: 108,
                         render: (value: string, item: GatewayAccount) => (
                             <Tooltip title={item.readiness_detail}>
-                                <Tag color={healthColors[value] || "default"}>{item.provider === "googleflow" && value === "pending" ? "待连接" : healthLabels[value] || value}</Tag>
+                                <Tag color={healthColors[value] || "default"}>{healthLabels[value] || value}</Tag>
                             </Tooltip>
                         ),
                     },
@@ -341,14 +313,14 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
                         title: "并发上限",
                         width: 120,
                         render: (_: unknown, item: GatewayAccount) => (
-                            <Tooltip title={item.provider === "googleflow" ? "每个 Flow 工作端串行处理任务" : item.provider === "chatgpt" ? "新导入的 ChatGPT 账号默认为 1" : "0 表示不限"}>
+                            <Tooltip title={item.provider === "chatgpt" ? "新导入的 ChatGPT 账号默认为 1" : "0 表示不限"}>
                                 <InputNumber
                                     key={`c-${item.id}-${item.max_concurrency}`}
                                     size="small"
                                     min={0}
                                     max={1000}
                                     defaultValue={item.max_concurrency}
-                                    disabled={item.provider === "googleflow" || Boolean(busyIds[item.id]) || batching}
+                                    disabled={Boolean(busyIds[item.id]) || batching}
                                     onBlur={(event) => {
                                         const value = Number(event.target.value);
                                         if (value !== item.max_concurrency) void runOnAccount(item.id, (t) => gatewayApi.updateAccount(t, item.id, { max_concurrency: value }), "并发已更新");
@@ -385,10 +357,10 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
                         fixed: "right",
                         render: (_: unknown, item: GatewayAccount) => (
                             <Space size={4}>
-                                <Button type="text" size="small" icon={<ExperimentOutlined />} disabled={Boolean(busyIds[item.id]) || (item.provider === "googleflow" && item.status !== "active")} onClick={() => setTesting(item)}>
+                                <Button type="text" size="small" icon={<ExperimentOutlined />} disabled={Boolean(busyIds[item.id])} onClick={() => setTesting(item)}>
                                     测试
                                 </Button>
-                                <Tooltip title={item.provider === "googleflow" ? "查看工作端上报的最新积分" : "刷新额度"}>
+                                <Tooltip title="刷新额度">
                                     <Button type="text" size="small" icon={<SyncOutlined />} loading={Boolean(busyIds[item.id])} disabled={batching} onClick={() => void runOnAccount(item.id, (t) => gatewayApi.refreshQuota(t, item.id), "额度已刷新")} />
                                 </Tooltip>
                                 <Popconfirm
@@ -417,53 +389,28 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
                 cancelText="取消"
                 confirmLoading={importing}
                 onOk={() => void submitImport()}
-                onCancel={() => {
-                    if (!importing) closeImport();
-                }}
-                cancelButtonProps={{ disabled: importing }}
-                closable={!importing}
+                onCancel={() => setImportOpen(false)}
                 width={680}
                 destroyOnHidden
             >
                 <Space direction="vertical" style={{ width: "100%" }}>
-                    <Segmented
-                        disabled={importing}
-                        value={flowImport ? "googleflow" : "auto"}
-                        options={[
-                            { label: "自动识别", value: "auto" },
-                            { label: "Google Flow", value: "googleflow" },
-                        ]}
-                        onChange={(value) => {
-                            setFlowImport(value === "googleflow");
-                            setImportResult("");
+                    <Typography.Text type="secondary">
+                        粘贴 Access Token / Cookie / SSO / 完整多账号 JSON（数组、每行 JSON/NDJSON、或 accounts 数组包裹）；平台会自动识别。也可上传 .json / .txt / .ndjson / .jsonl / .zip（ZIP 内嵌套文本文件会递归识别多个 Adobe 等账号）。Adobe
+                        按当前格式入库：cookie 必填，arp_session_token 可选（兼容 x-arp-session-id 等别名）；email / ims_sid / 顶层 sherlockToken 忽略。
+                    </Typography.Text>
+                    <Input.TextArea rows={8} value={importText} onChange={(event) => setImportText(event.target.value)} placeholder="每行一条凭据" />
+                    <Upload
+                        multiple
+                        accept=".json,.txt,.ndjson,.jsonl,.zip,application/json,application/zip,text/plain"
+                        showUploadList={false}
+                        beforeUpload={async (file) => {
+                            const items = (await parseCredentialFile(file)) as ImportItem[];
+                            setFileItems((previous) => [...previous, ...items]);
+                            return false;
                         }}
-                    />
-                    {flowImport ? (
-                        <>
-                            <Typography.Text type="secondary">每行填写一个 Google Flow 邮箱。登记后，用已登录相同邮箱的 Ego 工作端连接号池。只有在线账号会接收任务。请勿粘贴密码或 Cookie。</Typography.Text>
-                            <Input.TextArea aria-label="Flow 账号邮箱" placeholder="每行一个 Flow 账号邮箱" rows={5} autoComplete="off" disabled={importing} value={flowEmails} onChange={(event) => setFlowEmails(event.target.value)} />
-                        </>
-                    ) : (
-                        <>
-                            <Typography.Text type="secondary">
-                                粘贴 Access Token / Cookie / SSO / 完整多账号 JSON（数组、每行 JSON/NDJSON、或 accounts 数组包裹）；平台会自动识别。也可上传 .json / .txt / .ndjson / .jsonl / .zip（ZIP 内嵌套文本文件会递归识别多个 Adobe 等账号）。Adobe
-                                按当前格式入库：cookie 必填，arp_session_token 可选（兼容 x-arp-session-id 等别名）；email / ims_sid / 顶层 sherlockToken 忽略。
-                            </Typography.Text>
-                            <Input.TextArea rows={8} value={importText} onChange={(event) => setImportText(event.target.value)} placeholder="每行一条凭据" />
-                            <Upload
-                                multiple
-                                accept=".json,.txt,.ndjson,.jsonl,.zip,application/json,application/zip,text/plain"
-                                showUploadList={false}
-                                beforeUpload={async (file) => {
-                                    const items = (await parseCredentialFile(file)) as ImportItem[];
-                                    setFileItems((previous) => [...previous, ...items]);
-                                    return false;
-                                }}
-                            >
-                                <Button>选择文件</Button>
-                            </Upload>
-                        </>
-                    )}
+                    >
+                        <Button>选择文件</Button>
+                    </Upload>
                     <Space>
                         <Typography.Text>导入后权重</Typography.Text>
                         <InputNumber min={-1000} max={1000} value={importWeight} onChange={(value) => setImportWeight(Number(value) || 0)} />

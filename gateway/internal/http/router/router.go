@@ -53,8 +53,6 @@ func MountAdmin(admin *gin.RouterGroup, h Handlers) {
 
 	admin.GET("/accounts", h.Admin.Accounts)
 	admin.POST("/accounts/import", h.Admin.ImportAccount)
-	admin.POST("/googleflow/poll", h.V1.PollFlow)
-	admin.POST("/googleflow/jobs/:id", h.V1.CompleteFlow)
 	admin.POST("/accounts/delete-dead", h.Admin.DeleteDeadAccounts)
 	admin.POST("/accounts/batch-status", h.Admin.BatchUpdateAccounts)
 	admin.POST("/providers/:provider/probe", h.Admin.ProbeProvider)

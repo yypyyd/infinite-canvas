@@ -140,9 +140,6 @@ func sortDemoteCooling(items []model.TokenAccount, cooling map[string]bool) {
 }
 
 func accountDispatchable(account model.TokenAccount, pool, kind, logicalID, pinnedID string, now time.Time) bool {
-	if pool == "googleflow" && (account.Status != "active" || account.Dead || !flowOnline(account, now) || kind == "video" && account.Meta["flow_video"] != true) {
-		return false
-	}
 	if account.AdobeTrialExhausted() {
 		return false
 	}

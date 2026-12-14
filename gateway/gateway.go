@@ -99,7 +99,6 @@ func Start(ctx context.Context) (*Module, error) {
 	}()
 	if m.app != nil && m.app.Admin != nil {
 		m.app.Admin.SetInvalidateModels(m.InvalidateModels)
-		m.app.V1.OnFlowChange = m.InvalidateModels
 	}
 	current.Store(m)
 	return m, nil

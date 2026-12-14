@@ -84,6 +84,10 @@ func poolModelToChannelModelForProvider(item gateway.PoolModel, provider string)
 	if len(matched.ResolutionTiers) > 0 {
 		cm.ResolutionTiers = append([]string(nil), matched.ResolutionTiers...)
 	}
+	// Nano Banana 2 accepts fewer references on Flow than on BytePlus.
+	if matched.MaxReferenceImages > 0 {
+		cm.MaxReferenceImages = matched.MaxReferenceImages
+	}
 	cm.Backgrounds = append([]string(nil), matched.Backgrounds...)
 	cm.OutputFormats = append([]string(nil), matched.OutputFormats...)
 	return cm

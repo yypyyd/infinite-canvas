@@ -57,6 +57,29 @@ ChatGPT 图片线路在 `account_model_routes.image_dispatch_round` 保存每个
 
 `/api/admin/account-pool/*`，需幻图超级管理员登录。账号池未运行时返回 503 和原因。
 
+### Google Flow 号池
+
+Google Flow 默认关闭。通过 [useapi.net 的 Google Flow API](https://useapi.net/docs/api-google-flow-v1) 使用已授权账号。启用前请确认允许将提示词和参考图发给该服务。视频会消耗所选账号的 Flow 积分，图片有独立限额。
+
+1. 在后台「供应源 → 号池平台 → 账号 → 导入账号」选择「Google Flow」，输入 useapi.net API Token 和该 Token 下已连接的邮箱，每行一个。无需提供 Google 密码、Cookie 或 Gemini Key。
+2. 导入时按邮箱[查询账号健康状态和积分](https://useapi.net/docs/api-google-flow-v1/get-google-flow-accounts-email)。同邮箱重复导入会更新 Token，保留手动停用、权重、并发和模型路由开关。移除池内账号只影响本站。
+3. 回到「平台」启用 Google Flow，在「账号」中指定账号测试。视频测试会真实消耗积分。对外开放前，检查「模型」中的路由和「定价」中的站内算力价格。
+
+通过「自动识别」批量导入时，每行可填写一个 JSON 对象。仅在管理员后台输入真实 Token。
+
+```json
+{"provider":"googleflow","email":"studio@example.com","api_token":"<useapi.net API Token>"}
+```
+
+| 模型 ID | 本站规格 | 最多参考图 |
+| --- | --- | --- |
+| `nano-banana-2-lite`、`nano-banana-2` | 1K | 10 张 |
+| `nano-banana-3` | 1K，付费账号可用 2K | 14 张 |
+| `veo-3.1-lite` | 720p，8 秒 | 3 张 |
+| `omni-flash-1.2` | 720p，3 至 10 秒 | 10 张 |
+
+视频支持横屏 16:9 和竖屏 9:16。参考图按顺序上传到选定账号。服务端记录已受理的任务号，恢复时只查询原任务和下载结果。提交结果不明确时不会自动重发。
+
 ## 从独立 Nexa 导入数据
 
 导入目标就是账号池当前使用的数据库（规则同上）。

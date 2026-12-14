@@ -88,16 +88,24 @@ export default function PoolSettingsPanel() {
                                         <InputNumber min={1} max={1000} precision={0} style={{ width: "100%" }} />
                                     </Form.Item>
                                 </Col>
-                                <Col xs={24} md={7}>
-                                    <Form.Item name={["provider_proxies", pool]} label="平台代理">
-                                        <Input placeholder="留空使用默认代理" />
-                                    </Form.Item>
-                                </Col>
-                                <Col xs={24} md={7}>
-                                    <Form.Item name={["provider_extract_apis", pool]} label="平台代理提取 API">
-                                        <Input placeholder="留空使用默认提取 API" />
-                                    </Form.Item>
-                                </Col>
+                                {pool === "googleflow" ? (
+                                    <Col xs={24} md={14}>
+                                        <Typography.Text type="secondary">通过 useapi.net 连接，账号和 Token 在「账号」中管理。</Typography.Text>
+                                    </Col>
+                                ) : (
+                                    <>
+                                        <Col xs={24} md={7}>
+                                            <Form.Item name={["provider_proxies", pool]} label="平台代理">
+                                                <Input placeholder="留空使用默认代理" />
+                                            </Form.Item>
+                                        </Col>
+                                        <Col xs={24} md={7}>
+                                            <Form.Item name={["provider_extract_apis", pool]} label="平台代理提取 API">
+                                                <Input placeholder="留空使用默认提取 API" />
+                                            </Form.Item>
+                                        </Col>
+                                    </>
+                                )}
                             </Row>
                         ))}
                     </Card>

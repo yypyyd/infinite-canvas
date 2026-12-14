@@ -69,6 +69,7 @@ function declaredPlatform(value) {
         if (name === "adobe" || name === "firefly") return "adobe";
         if (name === "byteplus" || name === "lumina") return "byteplus";
         if (name === "muse" || name === "meta") return "muse";
+        if (name === "googleflow") return "googleflow";
     }
     const type = String(value.type || "")
         .toLowerCase()
@@ -238,6 +239,16 @@ function grokCredentials(value) {
     return null;
 }
 
+export function googleFlowImports(token, emails) {
+    if (typeof token !== "string" || !token.trim() || typeof emails !== "string") return [];
+    const accounts = emails
+        .toLowerCase()
+        .split(/\r?\n/)
+        .map((email) => email.trim())
+        .filter(Boolean);
+    return [...new Set(accounts)].map((email) => ({ provider: "googleflow", credential: { email, api_token: token.trim() } }));
+}
+
 function parseJSONValue(value) {
     if (Array.isArray(value) && value.length && value.every((item) => item && typeof item === "object" && "name" in item && "value" in item)) {
         return classifyString(value.map((cookie) => `${cookie.name}=${cookie.value}`).join("; "));
@@ -248,6 +259,7 @@ function parseJSONValue(value) {
         return value.accounts.flatMap((item) => parseJSONValue(item));
     }
 
+    if (declaredPlatform(value) === "googleflow") return googleFlowImports(value.api_token, value.email);
     const grok = grokCredentials(value);
     if (grok !== null) return grok;
     const chatgpt = chatGPTCredentials(value);

@@ -653,6 +653,8 @@ func (s *AdminConsoleService) ImportAccount(ctx context.Context, input AccountIm
 
 	case "muse":
 		account, err = s.tokenSvc.ImportMuseCookie(ctx, secret, "")
+	case "googleflow":
+		account, err = s.tokenSvc.ImportGoogleFlow(ctx, firstMapString(credential, "email"), firstMapString(credential, "api_token"))
 
 	}
 	if err != nil {
@@ -690,6 +692,9 @@ func (s *AdminConsoleService) ImportAccount(ctx context.Context, input AccountIm
 	if err != nil {
 		return nil, err
 	}
+	if provider == "googleflow" {
+		s.bumpModels()
+	}
 	return s.accountRow(ctx, *account)
 }
 
@@ -703,7 +708,8 @@ func (s *AdminConsoleService) bindAccountRoutes(ctx context.Context, account mod
 				AccountID: account.ID, ModelRouteID: route.ID, Enabled: true, Entitled: true,
 				QuotaBucketKey: route.QuotaBucketKey,
 			}
-			if err := s.models.Routes().SetAccountRoute(ctx, binding); err != nil {
+			// Flow token rotations keep per-account switches and cooldowns.
+			if err := s.models.Routes().BindAccountRoute(ctx, binding, account.Pool == "googleflow"); err != nil {
 				return err
 			}
 		}
@@ -752,6 +758,9 @@ func (s *AdminConsoleService) UpdateAccount(ctx context.Context, accountID strin
 		account, err = s.tokens.Update(ctx, account.Pool, account.ID, updates)
 		if err != nil {
 			return nil, err
+		}
+		if account.Pool == "googleflow" && updates["status"] != nil {
+			s.bumpModels()
 		}
 	}
 	return s.accountRow(ctx, *account)
@@ -891,16 +900,11 @@ func (s *AdminConsoleService) DeleteDeadAccounts(ctx context.Context) (int, erro
 }
 
 func (s *AdminConsoleService) SetAccountRoute(ctx context.Context, accountID, bindingID string, enabled bool) error {
-	account, err := s.accountByID(ctx, accountID)
-	if err != nil {
+	if err := s.models.Routes().SetAccountRouteEnabled(ctx, accountID, bindingID, enabled); err != nil {
 		return err
 	}
-	var binding model.AccountModelRoute
-	if err := s.db.WithContext(ctx).First(&binding, "id = ? AND account_id = ?", bindingID, account.ID).Error; err != nil {
-		return err
-	}
-	binding.Enabled = enabled
-	return s.models.Routes().SetAccountRoute(ctx, &binding)
+	s.bumpModels()
+	return nil
 }
 
 func (s *AdminConsoleService) RefreshAccountQuota(ctx context.Context, accountID string) (map[string]any, error) {
@@ -908,7 +912,11 @@ func (s *AdminConsoleService) RefreshAccountQuota(ctx context.Context, accountID
 	if err != nil {
 		return nil, err
 	}
-	return s.tokenSvc.Quota(ctx, account.Pool, account.ID)
+	result, err := s.tokenSvc.Quota(ctx, account.Pool, account.ID)
+	if err == nil && account.Pool == "googleflow" {
+		s.bumpModels()
+	}
+	return result, err
 }
 
 func trustedQuotaSnapshot(snapshot map[string]any) (remaining, total *float64, resetAt *time.Time, trusted bool) {
@@ -1201,6 +1209,9 @@ func (s *AdminConsoleService) UpdateSettings(ctx context.Context, input map[stri
 	if err := s.settings.UpsertValues(ctx, updates); err != nil {
 		return nil, err
 	}
+	if _, changed := updates[providerSettingKey("googleflow")]; changed {
+		s.bumpModels()
+	}
 	return s.GetSettings(ctx)
 }
 
@@ -1262,7 +1273,7 @@ func normalizeAdminProvider(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "openai", "chatgpt":
 		return "chatgpt"
-	case "adobe", "byteplus", "grok", "muse":
+	case "adobe", "byteplus", "grok", "muse", "googleflow":
 		return strings.ToLower(strings.TrimSpace(value))
 	default:
 		return ""

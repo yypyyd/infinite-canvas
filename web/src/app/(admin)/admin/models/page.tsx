@@ -26,7 +26,7 @@ import { useUserStore } from "@/stores/use-user-store";
 import { inferModelModality, inferModelOperations } from "../model-capabilities";
 import { ModelCatalogEditor, NEW_MODEL_REQUEST, capabilitySummary, hasPricing } from "./components/model-catalog-editor";
 import { ModelListTable, PricingTable, specKey, type PricingSpec } from "./components/catalog-tables";
-import { ChannelHealthBadge, ModelTags, PoolChannelDrawer, PoolModelTags, usePoolChannels, type PoolChannelRow } from "./components/pool-channels";
+import { ChannelHealthBadge, defaultPriorities, ModelTags, PoolChannelDrawer, PoolModelTags, usePoolChannels, type PoolChannelRow } from "./components/pool-channels";
 import { ChannelModelCapabilitiesEditor } from "./components/channel-model-capabilities-editor";
 import { ProtocolTemplatesEditor } from "./components/protocol-templates-editor";
 import { AccountsPanel } from "./components/accounts-panel";
@@ -640,7 +640,7 @@ export default function AdminModelsPage() {
                         />
                         <div hidden={poolTab !== "platforms"}>
                             <Flex justify="space-between" align="center" gap={16} wrap style={{ marginBottom: 16 }}>
-                                <Typography.Text type="secondary">{poolChannels.rows.length} 个内置号池平台（chatgpt / adobe / byteplus / grok / muse）· 启用、优先级、权重、代理提取 API、健康与账号</Typography.Text>
+                                <Typography.Text type="secondary">{poolChannels.rows.length} 个内置号池平台 · 启用、优先级、权重、代理提取 API、健康与账号</Typography.Text>
                                 <Space>
                                     <Button disabled={isSaving} onClick={() => setRoutingDrawerOpen(true)}>
                                         路由说明
@@ -699,11 +699,7 @@ export default function AdminModelsPage() {
                                         width: 100,
                                         render: (_, row) => (
                                             <Flex vertical>
-                                                <span>
-                                                    {settings?.private.builtinProviders?.find((item) => item.provider === row.provider)?.priority ??
-                                                        ({ chatgpt: 200, grok: 200, byteplus: 190, adobe: 180, muse: 170 } as Record<string, number>)[row.provider] ??
-                                                        200}
-                                                </span>
+                                                <span>{settings?.private.builtinProviders?.find((item) => item.provider === row.provider)?.priority ?? defaultPriorities[row.provider] ?? 200}</span>
                                                 <Typography.Text type="secondary" className="text-xs">
                                                     池内 {row.poolPriority}
                                                 </Typography.Text>
@@ -725,16 +721,19 @@ export default function AdminModelsPage() {
                                     {
                                         title: "代理 / 提取 API",
                                         width: 220,
-                                        render: (_, row) => (
-                                            <Flex vertical>
-                                                <Typography.Text className="text-xs" ellipsis={{ tooltip: row.proxy || "默认代理" }}>
-                                                    {row.proxy || "默认代理"}
-                                                </Typography.Text>
-                                                <Typography.Text type="secondary" className="text-xs" ellipsis={{ tooltip: row.extractApi || "默认提取 API" }}>
-                                                    {row.extractApi || "默认提取 API"}
-                                                </Typography.Text>
-                                            </Flex>
-                                        ),
+                                        render: (_, row) =>
+                                            row.provider === "googleflow" ? (
+                                                "useapi.net"
+                                            ) : (
+                                                <Flex vertical>
+                                                    <Typography.Text className="text-xs" ellipsis={{ tooltip: row.proxy || "默认代理" }}>
+                                                        {row.proxy || "默认代理"}
+                                                    </Typography.Text>
+                                                    <Typography.Text type="secondary" className="text-xs" ellipsis={{ tooltip: row.extractApi || "默认提取 API" }}>
+                                                        {row.extractApi || "默认提取 API"}
+                                                    </Typography.Text>
+                                                </Flex>
+                                            ),
                                     },
                                     {
                                         title: "模型",

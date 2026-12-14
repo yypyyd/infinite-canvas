@@ -26,6 +26,14 @@ func (s *V1Service) usableCatalogRoutes(ctx context.Context, item model.LogicalM
 	if err != nil {
 		return nil, err
 	}
+	for i, route := range enabled {
+		if route.Provider == "googleflow" && item.ID == "nano-banana-3" {
+			ctx = withSchedulingCache(ctx)
+			if err := s.flowImageSizes(ctx, &enabled[i]); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return filterRoutesWithAccounts(enabled, func(route model.ModelRoute) (bool, error) {
 		routeCtx := withDispatchRoute(ctx, route, defaultRouteCost(route, model.RouteRequirements{}))
 		return s.routeHasAccount(routeCtx, route, item.Kind)

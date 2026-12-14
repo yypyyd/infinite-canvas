@@ -271,17 +271,28 @@ func (r *ModelRouteRepository) GetRoute(ctx context.Context, routeID string) (*m
 	return &route, nil
 }
 
-func (r *ModelRouteRepository) SetAccountRoute(ctx context.Context, binding *model.AccountModelRoute) error {
+func (r *ModelRouteRepository) BindAccountRoute(ctx context.Context, binding *model.AccountModelRoute, keepExisting bool) error {
 	if binding == nil || strings.TrimSpace(binding.AccountID) == "" || strings.TrimSpace(binding.ModelRouteID) == "" {
 		return errors.New("account and model route are required")
 	}
 	if binding.ID == "" {
 		binding.ID = binding.AccountID + ":" + binding.ModelRouteID
 	}
-	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "account_id"}, {Name: "model_route_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"enabled", "entitled", "quota_bucket_key", "cooldown_until", "last_failure_class", "last_failure_at", "updated_at"}),
-	}).Create(binding).Error
+	conflict := clause.OnConflict{Columns: []clause.Column{{Name: "account_id"}, {Name: "model_route_id"}}, DoNothing: keepExisting}
+	if !keepExisting {
+		conflict.DoUpdates = clause.AssignmentColumns([]string{"enabled", "entitled", "quota_bucket_key", "cooldown_until", "last_failure_class", "last_failure_at", "updated_at"})
+	}
+	return r.db.WithContext(ctx).Clauses(conflict).Create(binding).Error
+}
+
+// Create would replace an explicit false with the model's default true.
+func (r *ModelRouteRepository) SetAccountRouteEnabled(ctx context.Context, accountID, bindingID string, enabled bool) error {
+	result := r.db.WithContext(ctx).Model(&model.AccountModelRoute{}).
+		Where("id = ? AND account_id = ?", bindingID, accountID).Update("enabled", enabled)
+	if result.Error == nil && result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return result.Error
 }
 
 // RecordAccountRouteResult updates durable per-route health after an attempt.

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/mail"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/adobe"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/byteplus"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/chatgpt"
+	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/googleflow"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/grok"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/muse"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/repo"
@@ -29,8 +31,9 @@ var validTokenPools = map[string]string{
 	"adobe":    "adobe",
 	"byteplus": "byteplus",
 
-	"grok": "grok",
-	"muse": "muse",
+	"grok":       "grok",
+	"muse":       "muse",
+	"googleflow": "googleflow",
 }
 
 // ErrNotFound is retained as the control-plane service sentinel after the
@@ -1046,6 +1049,34 @@ func (s *TokenService) ImportGrokToken(ctx context.Context, ssoToken, tokenID st
 	return item, nil
 }
 
+func (s *TokenService) ImportGoogleFlow(ctx context.Context, email, token string) (*model.TokenAccount, error) {
+	email, token = strings.ToLower(strings.TrimSpace(email)), strings.TrimSpace(token)
+	address, err := mail.ParseAddress(email)
+	if err != nil || address.Address != email || len(email) > 190 || token == "" || strings.ContainsAny(token, " \t\r\n;") {
+		return nil, errors.New("请填写 Flow 账号邮箱和 useapi.net API Token")
+	}
+	balance, err := (googleflow.Account{Email: email, Token: token}).Balance(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// One token can manage several connected accounts. The mailbox is the identity.
+	hash := sha256.Sum256([]byte(email))
+	now := time.Now()
+	item := &model.TokenAccount{
+		ID: fmt.Sprintf("GF%X", hash[:12]), Pool: "googleflow", AccountEmail: email, Value: token,
+		Status: "active", Concurrency: 1, AddedAt: &now, CreatedAt: now, UpdatedAt: now,
+		Meta: datatypes.JSONMap{"flow_tier": balance.UserPaygateTier},
+	}
+	if balance.Credits != nil {
+		item.Meta["cached_quota_remaining"] = *balance.Credits
+		item.Meta["cached_quota_at"] = now.Unix()
+	}
+	if err := s.tokens.UpsertGoogleFlow(ctx, item); err != nil {
+		return nil, err
+	}
+	return s.tokens.Get(ctx, item.Pool, item.ID)
+}
+
 // ImportMuseCookie validates a browser Cookie header against muse.ai and stores
 // it as an active account. muse sessions cannot be refreshed from this process,
 // so a cookie that fails validation is rejected instead of imported.
@@ -1516,6 +1547,16 @@ func (s *TokenService) probeQuota(ctx context.Context, pool, id string) (map[str
 		}, nil
 	}
 
+	if item.Pool == "googleflow" {
+		data, err := googleFlowQuota(ctx, *item)
+		if err == nil && data["flow_tier"] != nil {
+			err = s.tokens.UpdateMergingMeta(ctx, item.Pool, item.ID, map[string]any{
+				"flow_tier": data["flow_tier"], "cached_quota_at": time.Now().Unix(),
+			}, nil)
+		}
+		return data, err
+	}
+
 	// muse exposes no allowance endpoint. The probe still validates the browser
 	// session so an expired cookie surfaces as an auth failure.
 	if poolToType(item.Pool) == "muse" && s.muse != nil {
@@ -1668,7 +1709,7 @@ func accountRow(item model.TokenAccount, inFlight int64) map[string]any {
 	if item.Meta != nil {
 		teamID = strings.TrimSpace(stringValue(item.Meta["team_id"]))
 	}
-	hasQuota := typeLabel == "openai" || typeLabel == "adobe" || typeLabel == "byteplus" || typeLabel == "grok"
+	hasQuota := typeLabel == "openai" || typeLabel == "adobe" || typeLabel == "byteplus" || typeLabel == "grok" || typeLabel == "googleflow"
 
 	return map[string]any{
 		"id":              item.ID,

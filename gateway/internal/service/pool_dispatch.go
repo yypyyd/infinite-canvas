@@ -578,6 +578,9 @@ func (s *V1Service) tryAccount(ctx context.Context, eventID, pool string, token 
 }
 
 func dispatchUpstreamTaskID(err error) string {
+	if id := flowTaskID(err); id != "" {
+		return id
+	}
 	if id := chatgpt.AcceptedTaskID(err); id != "" {
 		return id
 	}
@@ -651,6 +654,8 @@ func (s *V1Service) refreshDispatchQuota(parent context.Context, pool string, to
 			if s.grok != nil && kind != "text" {
 				data, err = s.grok.FetchCreditsBalance(probeCtx, token.Value)
 			}
+		case "googleflow":
+			return googleFlowQuota(probeCtx, token)
 
 		}
 		return data, err
@@ -667,6 +672,9 @@ func (s *V1Service) refreshDispatchQuota(parent context.Context, pool string, to
 		total = &value
 	}
 	metaPatch := map[string]any{"cached_quota_at": int(time.Now().Unix())}
+	if pool == "googleflow" {
+		metaPatch["flow_tier"] = data["flow_tier"]
+	}
 	if total != nil {
 		metaPatch["cached_quota_total"] = canonicalQuotaNumber(*total)
 	}
@@ -772,7 +780,7 @@ func (s *V1Service) markTokenFailure(ctx context.Context, pool string, token mod
 		// fails over for this request without permanently killing the account.
 		// muse is included: its cookie cannot be refreshed from this request path,
 		// so a definitive auth failure means the session has to be re-imported.
-		if pool == "chatgpt" || pool == "byteplus" || pool == "muse" {
+		if pool == "chatgpt" || pool == "byteplus" || pool == "muse" || pool == "googleflow" {
 			patch["status"] = "disabled"
 			patch["dead"] = true
 		}

@@ -9,9 +9,7 @@ import (
 )
 
 // providerSettingKey is the site-setting key that stores whether a provider
-// pool may be scheduled. An absent or unparseable value means enabled so that
-// existing deployments keep every pool live until an administrator turns one
-// off explicitly.
+// pool may be scheduled. Google Flow requires explicit opt-in.
 func providerSettingKey(pool string) string {
 	return "provider." + pool + ".enabled"
 }
@@ -53,11 +51,14 @@ type settingValueReader interface {
 func providerEnabled(ctx context.Context, settings settingValueReader, pool string) (bool, error) {
 	pool = normalizePool(pool)
 	if pool == "" || settings == nil {
-		return true, nil
+		return pool != "googleflow", nil
 	}
 	value, err := settings.GetValue(ctx, providerSettingKey(pool))
 	if err != nil {
 		return false, err
+	}
+	if pool == "googleflow" {
+		return strings.EqualFold(strings.TrimSpace(value), "true"), nil
 	}
 	return parseProviderSwitch(value), nil
 }
@@ -82,10 +83,6 @@ func filterEnabledProviderRoutes(ctx context.Context, settings settingValueReade
 	out := make([]model.ModelRoute, 0, len(routes))
 	for _, route := range routes {
 		if isDeferredAccountProvider(route.Provider) {
-			continue
-		}
-		if settings == nil {
-			out = append(out, route)
 			continue
 		}
 		enabled, seen := decisions[route.Provider]

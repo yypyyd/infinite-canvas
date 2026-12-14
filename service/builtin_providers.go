@@ -15,31 +15,34 @@ import (
 const (
 	BuiltinProviderChannelPrefix = "builtin-provider-"
 
-	DefaultProviderPriorityChatGPT  = 200
-	DefaultProviderPriorityGrok     = 200
-	DefaultProviderPriorityBytePlus = 190
-	DefaultProviderPriorityAdobe    = 180
-	DefaultProviderPriorityMuse     = 170
-	DefaultProviderWeight           = 1
+	DefaultProviderPriorityChatGPT    = 200
+	DefaultProviderPriorityGrok       = 200
+	DefaultProviderPriorityBytePlus   = 190
+	DefaultProviderPriorityAdobe      = 180
+	DefaultProviderPriorityMuse       = 170
+	DefaultProviderPriorityGoogleFlow = 160
+	DefaultProviderWeight             = 1
 )
 
 // BuiltinProviderOrder is the stable admin / migration order.
-var BuiltinProviderOrder = []string{"chatgpt", "grok", "byteplus", "adobe", "muse"}
+var BuiltinProviderOrder = []string{"chatgpt", "grok", "byteplus", "adobe", "muse", "googleflow"}
 
 var builtinProviderLabels = map[string]string{
-	"chatgpt":  "ChatGPT",
-	"grok":     "Grok",
-	"byteplus": "BytePlus",
-	"adobe":    "Adobe Firefly",
-	"muse":     "Meta Muse",
+	"chatgpt":    "ChatGPT",
+	"grok":       "Grok",
+	"byteplus":   "BytePlus",
+	"adobe":      "Adobe Firefly",
+	"muse":       "Meta Muse",
+	"googleflow": "Google Flow",
 }
 
 var defaultBuiltinProviderPriority = map[string]int{
-	"chatgpt":  DefaultProviderPriorityChatGPT,
-	"grok":     DefaultProviderPriorityGrok,
-	"byteplus": DefaultProviderPriorityBytePlus,
-	"adobe":    DefaultProviderPriorityAdobe,
-	"muse":     DefaultProviderPriorityMuse,
+	"chatgpt":    DefaultProviderPriorityChatGPT,
+	"grok":       DefaultProviderPriorityGrok,
+	"byteplus":   DefaultProviderPriorityBytePlus,
+	"adobe":      DefaultProviderPriorityAdobe,
+	"muse":       DefaultProviderPriorityMuse,
+	"googleflow": DefaultProviderPriorityGoogleFlow,
 }
 
 // BuiltinProviderChannelID returns the virtual channel id for a provider.
@@ -119,7 +122,7 @@ func migrateBuiltinProviders(private model.PrivateSetting) []model.BuiltinProvid
 	out := make([]model.BuiltinProviderSource, 0, len(BuiltinProviderOrder))
 	for _, provider := range BuiltinProviderOrder {
 		item := model.BuiltinProviderSource{Provider: provider}
-		en := enabled
+		en := enabled && provider != "googleflow"
 		item.Enabled = &en
 		w := weight
 		item.Weight = &w
@@ -178,7 +181,7 @@ func normalizeBuiltinProviders(items []model.BuiltinProviderSource) []model.Buil
 		if _, ok := byProvider[provider]; ok {
 			continue
 		}
-		en := true
+		en := provider != "googleflow"
 		p := defaultPriorityForProvider(provider)
 		w := DefaultProviderWeight
 		byProvider[provider] = model.BuiltinProviderSource{Provider: provider, Enabled: &en, Priority: &p, Weight: &w}
@@ -209,7 +212,7 @@ func builtinProviderSourceMap(items []model.BuiltinProviderSource) map[string]mo
 }
 
 func builtinProviderDefaults(src model.BuiltinProviderSource, provider string) (enabled bool, priority, weight int) {
-	enabled, priority, weight = true, defaultPriorityForProvider(provider), DefaultProviderWeight
+	enabled, priority, weight = provider != "googleflow", defaultPriorityForProvider(provider), DefaultProviderWeight
 	if src.Enabled != nil {
 		enabled = *src.Enabled
 	}

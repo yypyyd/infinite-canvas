@@ -199,7 +199,7 @@ func route(id, logical, provider, runtime, upstream string, profiles ...Capabili
 func routeQuotaCosts(routeID, provider string) datatypes.JSON {
 	policy := QuotaCostPolicy{Mode: "unknown", Unit: "credits"}
 	switch {
-	case provider == "custom":
+	case provider == "custom" || provider == "googleflow" && strings.HasPrefix(routeID, "image."):
 		policy = QuotaCostPolicy{Mode: "unmetered"}
 	case provider == "byteplus" && strings.HasPrefix(routeID, "image."):
 		policy = QuotaCostPolicy{Mode: "metered", Unit: "points", Calculator: "byteplus_image"}
@@ -215,6 +215,12 @@ func routeQuotaCosts(routeID, provider string) datatypes.JSON {
 
 func routeQuotaBucket(routeID, logicalID, provider string) string {
 	switch provider {
+	case "googleflow":
+		// Flow images have separate per-model limits, independent of video credits.
+		if strings.HasPrefix(routeID, "image.") {
+			return ""
+		}
+		return "googleflow.credits"
 	case "byteplus":
 		return "byteplus.computing_points"
 	case "chatgpt":
@@ -315,6 +321,19 @@ func CanonicalRoutingCatalog() []CanonicalModelDefinition {
 		}},
 		{Model: LogicalModel{ID: "nano-banana-2", Kind: "image", Name: "Nano Banana 2", Enabled: true}, Routes: []ModelRoute{
 			route("image.nano-banana-2.byteplus", "nano-banana-2", "byteplus", "lumina-nano-banana-2", "8162745039814627354", imageProfile(commonImageRatios, []string{"1K", "2K", "4K"}, 14)),
+			route("image.nano-banana-2.googleflow", "nano-banana-2", "googleflow", "nano-banana-2", "nano-banana-2", imageProfile(commonImageRatios, []string{"1K"}, 10)),
+		}},
+		{Model: LogicalModel{ID: "nano-banana-2-lite", Kind: "image", Name: "Nano Banana 2 Lite", Enabled: true}, Routes: []ModelRoute{
+			route("image.nano-banana-2-lite.googleflow", "nano-banana-2-lite", "googleflow", "nano-banana-2-lite", "nano-banana-2-lite", imageProfile(commonImageRatios, []string{"1K"}, 10)),
+		}},
+		{Model: LogicalModel{ID: "nano-banana-3", Kind: "image", Name: "Nano Banana 3", Enabled: true}, Routes: []ModelRoute{
+			route("image.nano-banana-3.googleflow", "nano-banana-3", "googleflow", "nano-banana-3", "nano-banana-3", imageProfile(commonImageRatios, []string{"1K", "2K"}, 14)),
+		}},
+		{Model: LogicalModel{ID: "veo-3.1-lite", Kind: "video", Name: "Veo 3.1 Lite", Enabled: true}, Routes: []ModelRoute{
+			route("video.veo-3.1-lite.googleflow", "veo-3.1-lite", "googleflow", "veo-3.1-lite", "veo-3.1-lite", videoProfile([]string{"16:9", "9:16"}, []string{"720p"}, []string{"8s"}, 3, 0, 0, 3, true, "asset")),
+		}},
+		{Model: LogicalModel{ID: "omni-flash-1.2", Kind: "video", Name: "Omni Flash 1.2", Enabled: true}, Routes: []ModelRoute{
+			route("video.omni-flash-1.2.googleflow", "omni-flash-1.2", "googleflow", "omni-flash-1.2", "omni-flash-1.2", videoProfile([]string{"16:9", "9:16"}, []string{"720p"}, []string{"3s", "4s", "5s", "6s", "7s", "8s", "9s", "10s"}, 10, 0, 0, 10, true, "asset")),
 		}},
 		{Model: LogicalModel{ID: "nano-banana-pro", Kind: "image", Name: "Nano Banana Pro", Enabled: true}, Routes: []ModelRoute{
 			route("image.nano-banana-pro.byteplus", "nano-banana-pro", "byteplus", "lumina-nano-banana-pro", "8162745039814627353", imageProfile(commonImageRatios, []string{"1K", "2K", "4K"}, 14)),

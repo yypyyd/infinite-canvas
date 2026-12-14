@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/googleflow"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/service"
 	"gorm.io/gorm"
 )
@@ -324,6 +325,12 @@ func safeAdminValidationMessage(err error) (string, bool) {
 		"not a grok sso token",
 		"not a muse cookie",
 		"muse client not configured",
+		"请填写 Flow 账号邮箱和 useapi.net API Token",
+		googleflow.ErrAuth.Error(),
+		googleflow.ErrAccount.Error(),
+		googleflow.ErrSubscription.Error(),
+		googleflow.ErrTemporary.Error(),
+		googleflow.ErrInvalidParams.Error(),
 		"this token is grok, not chatgpt",
 		"grok 需要网站 sso Cookie，不能导入 Sub2API/CPA 的 OAuth access_token",
 		"not an OreateAI cookie",

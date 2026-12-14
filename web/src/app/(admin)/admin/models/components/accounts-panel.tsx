@@ -1,11 +1,11 @@
 "use client";
 
 import { DeleteOutlined, ExperimentOutlined, ImportOutlined, ReloadOutlined, SyncOutlined } from "@ant-design/icons";
-import { Alert, Button, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Tooltip, Typography, Upload } from "antd";
+import { Alert, Button, Input, InputNumber, Modal, Popconfirm, Segmented, Select, Space, Switch, Table, Tag, Tooltip, Typography, Upload } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
-import { parseCredentialFile, parseCredentialImports, uniqueCredentialImports } from "@/lib/gateway/credential";
+import { googleFlowImports, parseCredentialFile, parseCredentialImports, uniqueCredentialImports } from "@/lib/gateway/credential";
 import { ACCOUNT_PROVIDERS } from "@/lib/gateway/models";
 import { gatewayApi, type GatewayAccount } from "@/services/api/gateway";
 import { formatTime, providerLabels, useGatewayAction, useGatewayQuery, useGatewayToken } from "../../account-pool/use-gateway";
@@ -16,7 +16,16 @@ type ImportItem = { provider: string; credential: unknown };
 const healthColors: Record<string, string> = { healthy: "green", degraded: "orange", unhealthy: "red", active: "green", quota: "orange", pending: "blue", disabled: "default", dead: "red", busy: "gold" };
 const healthLabels: Record<string, string> = { healthy: "健康", degraded: "受限", unhealthy: "异常", active: "可用", quota: "额度耗尽", pending: "待验证", disabled: "已停用", dead: "凭据失效", busy: "忙碌" };
 const quotaStateLabels: Record<string, string> = { available: "有额度", empty: "额度耗尽", unknown: "未探测" };
-const quotaBucketLabels: Record<string, string> = { "chatgpt.image": "图片", "chatgpt.text": "对话", "byteplus.computing_points": "通用", "grok.media": "媒体", "grok.text": "对话", "muse.image": "图片", "muse.video": "视频" };
+const quotaBucketLabels: Record<string, string> = {
+    "chatgpt.image": "图片",
+    "chatgpt.text": "对话",
+    "byteplus.computing_points": "通用",
+    "grok.media": "媒体",
+    "grok.text": "对话",
+    "muse.image": "图片",
+    "muse.video": "视频",
+    "googleflow.credits": "视频",
+};
 const quotaUnitLabels: Record<string, string> = { generations: "次", credits: "积分", points: "积分" };
 
 function formatQuota(remaining: number | null, total: number | null, unit = "") {
@@ -42,6 +51,9 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
     const [status, setStatus] = useState("");
     const [keyword, setKeyword] = useState("");
     const [importOpen, setImportOpen] = useState(false);
+    const [flowImport, setFlowImport] = useState(false);
+    const [flowToken, setFlowToken] = useState("");
+    const [flowEmails, setFlowEmails] = useState("");
     const [importText, setImportText] = useState("");
     const [fileItems, setFileItems] = useState<ImportItem[]>([]);
     const [importWeight, setImportWeight] = useState(0);
@@ -59,30 +71,41 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
 
     const accounts = useGatewayQuery(["accounts", page, limit, provider, status, keyword], (t) => gatewayApi.accounts(t, { page, limit, provider, status, q: keyword }), { refetchInterval: 15000 });
     const models = useGatewayQuery(["models"], gatewayApi.models);
-    const importItems = useMemo(() => uniqueCredentialImports([...parseCredentialImports(importText), ...fileItems]) as ImportItem[], [fileItems, importText]);
+    const importItems = useMemo<ImportItem[]>(() => (flowImport ? googleFlowImports(flowToken, flowEmails) : uniqueCredentialImports([...parseCredentialImports(importText), ...fileItems])), [flowImport, flowToken, flowEmails, fileItems, importText]);
     const deadCount = Object.values(accounts.data?.provider_health || {}).reduce((sum, counts) => sum + Number(counts?.dead || 0), 0);
 
+    const closeImport = () => {
+        setImportOpen(false);
+        setFlowToken("");
+        setFlowEmails("");
+        setImportWeight(0);
+        setImportText("");
+        setFileItems([]);
+        setImportResult("");
+    };
+
     const submitImport = async () => {
-        if (!importItems.length) return setImportResult("未识别到可导入的账号凭据");
+        if (!importItems.length) return setImportResult(flowImport ? "请填写 useapi.net API Token 和 Flow 账号邮箱" : "未识别到可导入的账号凭据");
         setImporting(true);
         const failures: string[] = [];
         let succeeded = 0;
-        for (const item of importItems) {
+        for (const [index, item] of importItems.entries()) {
             try {
                 const created = await gatewayApi.importAccount(token, { provider: item.provider, credential: item.credential });
-                succeeded++;
                 if (importWeight && created.data?.id) await gatewayApi.updateAccount(token, created.data.id, { weight: importWeight });
+                succeeded++;
             } catch (error) {
-                failures.push(`${item.provider}: ${error instanceof Error ? error.message : "导入失败"}`);
+                failures.push(`第 ${index + 1} 个 · ${providerLabels[item.provider] || item.provider} · ${error instanceof Error ? error.message : "导入失败"}`);
             }
         }
+        await queryClient.invalidateQueries({ queryKey: ["admin", "gateway"] });
         setImporting(false);
-        await accounts.refetch();
         if (!failures.length) {
-            setImportOpen(false);
-            setImportText("");
-            setFileItems([]);
-            setImportResult("");
+            if (flowImport) {
+                onProviderChange("googleflow");
+                setPage(1);
+            }
+            closeImport();
         } else setImportResult(`成功 ${succeeded} · 失败 ${failures.length} · ${failures.slice(0, 3).join("；")}`);
     };
 
@@ -187,7 +210,14 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
                             删除失效账号{deadCount ? ` ${deadCount}` : ""}
                         </Button>
                     </Popconfirm>
-                    <Button type="primary" icon={<ImportOutlined />} onClick={() => setImportOpen(true)}>
+                    <Button
+                        type="primary"
+                        icon={<ImportOutlined />}
+                        onClick={() => {
+                            setFlowImport(provider === "googleflow");
+                            setImportOpen(true);
+                        }}
+                    >
                         导入账号
                     </Button>
                 </Space>
@@ -389,28 +419,54 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
                 cancelText="取消"
                 confirmLoading={importing}
                 onOk={() => void submitImport()}
-                onCancel={() => setImportOpen(false)}
+                onCancel={() => {
+                    if (!importing) closeImport();
+                }}
+                cancelButtonProps={{ disabled: importing }}
+                closable={!importing}
                 width={680}
                 destroyOnHidden
             >
                 <Space direction="vertical" style={{ width: "100%" }}>
-                    <Typography.Text type="secondary">
-                        粘贴 Access Token / Cookie / SSO / 完整多账号 JSON（数组、每行 JSON/NDJSON、或 accounts 数组包裹）；平台会自动识别。也可上传 .json / .txt / .ndjson / .jsonl / .zip（ZIP 内嵌套文本文件会递归识别多个 Adobe 等账号）。Adobe
-                        按当前格式入库：cookie 必填，arp_session_token 可选（兼容 x-arp-session-id 等别名）；email / ims_sid / 顶层 sherlockToken 忽略。
-                    </Typography.Text>
-                    <Input.TextArea rows={8} value={importText} onChange={(event) => setImportText(event.target.value)} placeholder="每行一条凭据" />
-                    <Upload
-                        multiple
-                        accept=".json,.txt,.ndjson,.jsonl,.zip,application/json,application/zip,text/plain"
-                        showUploadList={false}
-                        beforeUpload={async (file) => {
-                            const items = (await parseCredentialFile(file)) as ImportItem[];
-                            setFileItems((previous) => [...previous, ...items]);
-                            return false;
+                    <Segmented
+                        disabled={importing}
+                        value={flowImport ? "googleflow" : "auto"}
+                        options={[
+                            { label: "自动识别", value: "auto" },
+                            { label: "Google Flow", value: "googleflow" },
+                        ]}
+                        onChange={(value) => {
+                            setFlowImport(value === "googleflow");
+                            setImportResult("");
                         }}
-                    >
-                        <Button>选择文件</Button>
-                    </Upload>
+                    />
+                    {flowImport ? (
+                        <>
+                            <Typography.Text type="secondary">填写同一个 useapi.net Token 下已连接的 Flow 邮箱，每行一个。导入时只查询账号状态和视频积分，同邮箱再次导入会更新 Token。</Typography.Text>
+                            <Input.Password aria-label="useapi.net API Token" placeholder="useapi.net API Token" autoComplete="new-password" disabled={importing} value={flowToken} onChange={(event) => setFlowToken(event.target.value)} />
+                            <Input.TextArea aria-label="Flow 账号邮箱" placeholder="每行一个 Flow 账号邮箱" rows={5} autoComplete="off" disabled={importing} value={flowEmails} onChange={(event) => setFlowEmails(event.target.value)} />
+                        </>
+                    ) : (
+                        <>
+                            <Typography.Text type="secondary">
+                                粘贴 Access Token / Cookie / SSO / 完整多账号 JSON（数组、每行 JSON/NDJSON、或 accounts 数组包裹）；平台会自动识别。也可上传 .json / .txt / .ndjson / .jsonl / .zip（ZIP 内嵌套文本文件会递归识别多个 Adobe 等账号）。Adobe
+                                按当前格式入库：cookie 必填，arp_session_token 可选（兼容 x-arp-session-id 等别名）；email / ims_sid / 顶层 sherlockToken 忽略。
+                            </Typography.Text>
+                            <Input.TextArea rows={8} value={importText} onChange={(event) => setImportText(event.target.value)} placeholder="每行一条凭据" />
+                            <Upload
+                                multiple
+                                accept=".json,.txt,.ndjson,.jsonl,.zip,application/json,application/zip,text/plain"
+                                showUploadList={false}
+                                beforeUpload={async (file) => {
+                                    const items = (await parseCredentialFile(file)) as ImportItem[];
+                                    setFileItems((previous) => [...previous, ...items]);
+                                    return false;
+                                }}
+                            >
+                                <Button>选择文件</Button>
+                            </Upload>
+                        </>
+                    )}
                     <Space>
                         <Typography.Text>导入后权重</Typography.Text>
                         <InputNumber min={-1000} max={1000} value={importWeight} onChange={(value) => setImportWeight(Number(value) || 0)} />

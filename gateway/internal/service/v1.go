@@ -30,6 +30,7 @@ import (
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/adobe"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/byteplus"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/chatgpt"
+	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/googleflow"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/grok"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/muse"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/repo"
@@ -578,12 +579,13 @@ func (s *V1Service) ListModels(ctx context.Context, extended bool) ([]map[string
 // (main-site) views only. It is deliberately not part of the public /v1/models
 // output so API clients never see which providers serve a model.
 type RouteSummary struct {
-	ID            string
-	Provider      string
-	Operations    []string
-	Resolutions   []string
-	Backgrounds   []string
-	OutputFormats []string
+	ID                 string
+	Provider           string
+	MaxReferenceImages int
+	Operations         []string
+	Resolutions        []string
+	Backgrounds        []string
+	OutputFormats      []string
 }
 
 // ModelRouteSummaries returns the usable routes of every enabled model.
@@ -606,6 +608,7 @@ func (s *V1Service) ModelRouteSummaries(ctx context.Context) (map[string][]Route
 			summary := RouteSummary{ID: route.ID, Provider: route.Provider}
 			for _, profile := range model.DecodeCapabilityProfiles(route.Capabilities) {
 				summary.Operations = unionStrings(summary.Operations, profile.Operations)
+				summary.MaxReferenceImages = max(summary.MaxReferenceImages, profile.MaxReferenceImages)
 				summary.Resolutions = unionStrings(summary.Resolutions, profile.Resolutions)
 				summary.Backgrounds = unionStrings(summary.Backgrounds, profile.Backgrounds)
 				summary.OutputFormats = unionStrings(summary.OutputFormats, profile.OutputFormats)
@@ -1622,7 +1625,8 @@ func (s *V1Service) prepareImageExecution(ctx context.Context, principal *APIPri
 	imageBytes, upstreamURL, execErr := s.dispatchImageRoutes(genCtx, eventID, modelItem, in, aspectRatio, resolution, urlOnly)
 	if execErr != nil {
 		if noRouteFailover(execErr) {
-			if errors.Is(execErr, chatgpt.ErrContentPolicy) || errors.Is(execErr, chatgpt.ErrNoImageOutput) || errors.Is(execErr, muse.ErrTaskSubmissionUnknown) || errors.Is(execErr, muse.ErrTaskFailed) {
+			if errors.Is(execErr, googleflow.ErrSubmissionUnknown) || errors.Is(execErr, googleflow.ErrTaskFailed) ||
+				errors.Is(execErr, chatgpt.ErrContentPolicy) || errors.Is(execErr, chatgpt.ErrNoImageOutput) || errors.Is(execErr, muse.ErrTaskSubmissionUnknown) || errors.Is(execErr, muse.ErrTaskFailed) {
 				publicErr := publicGenerationError(execErr)
 				recordBookkeepingError("finish image without output", s.events.UpdateStatus(ctx, eventID, "failed", publicErr.Error(), int(time.Since(startedAt).Milliseconds())))
 				return nil, publicErr
@@ -1637,7 +1641,7 @@ func (s *V1Service) prepareImageExecution(ctx context.Context, principal *APIPri
 				recordBookkeepingError("update failed beta image event", s.events.UpdateStatus(ctx, eventID, "failed", PublicGenerationMessage(execErr), 0))
 				return nil, publicGenerationError(execErr)
 			}
-			if errors.Is(execErr, byteplus.ErrTaskAccepted) || errors.Is(execErr, chatgpt.ErrTaskAccepted) {
+			if flowTaskID(execErr) != "" || errors.Is(execErr, byteplus.ErrTaskAccepted) || errors.Is(execErr, chatgpt.ErrTaskAccepted) {
 				if errors.Is(execErr, chatgpt.ErrTaskAccepted) {
 					log.Printf("account pool: image event %s accepted upstream, continuing in recovery (%s)", eventID, chatgpt.FailureSummary(execErr))
 				}
@@ -1679,6 +1683,11 @@ func (s *V1Service) prepareImageExecution(ctx context.Context, principal *APIPri
 			recordBookkeepingError("update invalid image artifact", s.events.UpdateStatus(ctx, eventID, "failed", ErrProviderExecution.Error(), 0))
 			return nil, ErrProviderExecution
 		}
+	}
+	// Flow supplies a private cache key for URL-only requests.
+	if urlOnly && upstreamURL == imageCacheKey(eventID) && imageMimeType != "" {
+		relativePath, storeOutput = upstreamURL, true
+		fileURL = publicImageContentURL(in.BaseURL, eventID)
 	}
 	if storeOutput {
 		// The object key and metadata follow payload magic, never a provider URL
@@ -3923,7 +3932,7 @@ func routeImageResolution(route model.ModelRoute, req model.RouteRequirements, g
 	if !defaulted {
 		return generic
 	}
-	if route.Provider == "adobe" && route.LogicalModelID == "gpt-image-2" {
+	if route.Provider == "googleflow" || route.Provider == "adobe" && route.LogicalModelID == "gpt-image-2" {
 		generic = "1K"
 	}
 	fallback := ""

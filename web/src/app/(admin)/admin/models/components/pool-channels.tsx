@@ -245,7 +245,7 @@ export function PoolChannelDrawer({ token, row, pool: _pool, builtinProvider, le
                                 message={`${row.label} 与外部渠道统一参与调度。`}
                                 description={
                                     row.provider === "googleflow"
-                                        ? "通过 useapi.net 调用已连接的 Flow 账号。请在「账号」中导入 API Token 和邮箱，确认后再启用供应。生成时会向该服务提交提示词和参考图。"
+                                        ? "在「账号」中登记邮箱，再连接登录该邮箱的 Ego 工作端。站内网关按账号分配任务，由工作端在 Google Flow 官网生成并回传成品。"
                                         : "站点优先级与外部渠道比较，池内优先级和权重用于网关调度。账号、导入与能力测试统一在「号池平台 → 账号」中管理。"
                                 }
                             />

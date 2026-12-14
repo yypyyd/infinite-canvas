@@ -95,7 +95,7 @@ func publicGenerationError(cause error) error {
 		errors.Is(cause, grok.ErrQuotaExhausted), errors.Is(cause, muse.ErrQuotaExhausted):
 		return ErrProviderQuota
 	case errors.Is(cause, ErrProviderTemporary), errors.Is(cause, context.Canceled), errors.Is(cause, context.DeadlineExceeded),
-		flowTaskID(cause) != "", errors.Is(cause, googleflow.ErrTemporary), errors.Is(cause, googleflow.ErrSubscription),
+		flowTaskID(cause) != "", errors.Is(cause, googleflow.ErrTemporary),
 		errors.Is(cause, chatgpt.ErrTaskAccepted), errors.Is(cause, chatgpt.ErrTaskSubmissionUnknown), errors.Is(cause, grok.ErrTaskAccepted),
 		errors.Is(cause, adobe.ErrTemporaryUpstream), errors.Is(cause, byteplus.ErrTemporaryUpstream),
 		errors.Is(cause, chatgpt.ErrTemporaryUpstream),

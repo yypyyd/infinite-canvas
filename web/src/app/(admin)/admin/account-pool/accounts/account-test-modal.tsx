@@ -18,8 +18,9 @@ export function AccountTestModal({ account, models, onClose }: { account: Gatewa
     // Hide models whose route for this account's provider is off in providers_enabled,
     // so admins do not pick a silent false option that only fails at test time.
     const available = useMemo(
-        () => models.filter((item) => item.enabled && allowed.has(item.id) && item.routes.some((route) => route.provider === account.provider && route.enabled && route.provider_enabled !== false)),
-        [account.provider, allowed, models],
+        () =>
+            models.filter((item) => item.enabled && allowed.has(item.id) && (account.flow_video !== false || item.kind !== "video") && item.routes.some((route) => route.provider === account.provider && route.enabled && route.provider_enabled !== false)),
+        [account.provider, account.flow_video, allowed, models],
     );
     const providerDisabledModels = useMemo(
         () => models.filter((item) => item.enabled && allowed.has(item.id) && item.routes.some((route) => route.provider === account.provider && route.enabled && route.provider_enabled === false)),
@@ -120,7 +121,7 @@ export function AccountTestModal({ account, models, onClose }: { account: Gatewa
                 )}
                 <Select value={modelId || undefined} onChange={setModelId} placeholder="选择模型" options={available.map((item) => ({ value: item.id, label: `${item.id} · ${kindLabels[item.kind] || item.kind}` }))} style={{ width: "100%" }} />
                 <Input.TextArea value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={3} maxLength={2000} />
-                {account.provider === "googleflow" && kind === "video" ? <Typography.Text type="secondary">测试会通过 useapi.net 生成真实视频并消耗该账号的 Flow 积分。</Typography.Text> : null}
+                {account.provider === "googleflow" && kind === "video" ? <Typography.Text type="secondary">测试会生成真实视频并消耗该账号的 Flow 积分。</Typography.Text> : null}
                 {status ? <Typography.Text type="secondary">{status}</Typography.Text> : null}
                 {error ? <Alert type="error" showIcon message={error} /> : null}
                 {resultText ? <Typography.Paragraph style={{ whiteSpace: "pre-wrap" }}>{resultText}</Typography.Paragraph> : null}

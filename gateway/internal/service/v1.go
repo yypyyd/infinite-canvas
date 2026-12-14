@@ -102,14 +102,15 @@ const (
 )
 
 type V1Service struct {
-	cfg      *config.Config
-	models   *repo.ModelRepository
-	events   *repo.EventRepository
-	tokens   *repo.TokenRepository
-	settings *repo.SiteSettingRepository
-	adobe    *adobe.Client
-	byteplus *byteplus.Client
-	chatgpt  *chatgpt.Client
+	OnFlowChange func()
+	cfg          *config.Config
+	models       *repo.ModelRepository
+	events       *repo.EventRepository
+	tokens       *repo.TokenRepository
+	settings     *repo.SiteSettingRepository
+	adobe        *adobe.Client
+	byteplus     *byteplus.Client
+	chatgpt      *chatgpt.Client
 
 	grok *grok.Client
 	muse *muse.Client
@@ -1684,10 +1685,15 @@ func (s *V1Service) prepareImageExecution(ctx context.Context, principal *APIPri
 			return nil, ErrProviderExecution
 		}
 	}
-	// Flow supplies a private cache key for URL-only requests.
-	if urlOnly && upstreamURL == imageCacheKey(eventID) && imageMimeType != "" {
+	// The Flow worker already stored the original in the private media store.
+	flowStored := strings.HasPrefix(upstreamURL, "flow/") && imageMimeType != ""
+	if flowStored && (urlOnly || storeOutput) {
 		relativePath, storeOutput = upstreamURL, true
-		fileURL = publicImageContentURL(in.BaseURL, eventID)
+		if apiRequest {
+			fileURL = publicImageContentURL(in.BaseURL, eventID)
+		}
+	} else if flowStored {
+		defer s.store.Delete(context.WithoutCancel(ctx), upstreamURL)
 	}
 	if storeOutput {
 		// The object key and metadata follow payload magic, never a provider URL
@@ -1705,9 +1711,11 @@ func (s *V1Service) prepareImageExecution(ctx context.Context, principal *APIPri
 		}
 		// Upload to RustFS. On failure the generation fails and credits are
 		// refunded — we never fall back to local disk.
-		if err := s.store.Put(genCtx, relativePath, imageBytes, imageMimeType); err != nil {
-			recordBookkeepingError("update image storage failure", s.events.UpdateStatus(ctx, eventID, "failed", ErrProviderExecution.Error(), 0))
-			return nil, ErrProviderExecution
+		if !flowStored || in.DeAI {
+			if err := s.store.Put(genCtx, relativePath, imageBytes, imageMimeType); err != nil {
+				recordBookkeepingError("update image storage failure", s.events.UpdateStatus(ctx, eventID, "failed", ErrProviderExecution.Error(), 0))
+				return nil, ErrProviderExecution
+			}
 		}
 		// Best-effort thumbnail for list views; the image serving route falls
 		// back to the original when the thumb object is missing. Build it

@@ -59,7 +59,7 @@ func (s *V1Service) startAcceptedImageRecovery(parent context.Context, event *mo
 		var data []byte
 		var resumeErr error
 		if event.Provider == "googleflow" {
-			data, _, resumeErr = s.finishGoogleFlow(ctx, event.ID, event.Kind, flowAccount(*account), googleflow.Job{JobID: attempt.UpstreamTaskID})
+			data, event.File, resumeErr = s.finishGoogleFlow(ctx, account.ID, attempt.UpstreamTaskID)
 		} else if event.Provider == "chatgpt" {
 			var meta map[string]any
 			_, meta, resumeErr = s.chatgpt.ResumeImageTask(ctx, account.Value, attempt.UpstreamTaskID)
@@ -113,9 +113,11 @@ func (s *V1Service) startAcceptedImageRecovery(parent context.Context, event *mo
 			recordBookkeepingError("update accepted image artifact metadata", metadataErr)
 			return
 		}
-		if putErr := s.store.Put(ctx, objectKey, data, mimeType); putErr != nil {
-			recordBookkeepingError("store accepted image", putErr)
-			return
+		if event.Provider != "googleflow" {
+			if putErr := s.store.Put(ctx, objectKey, data, mimeType); putErr != nil {
+				recordBookkeepingError("store accepted image", putErr)
+				return
+			}
 		}
 		changed, updateErr := s.models.Dispatch().SettleImageDelivery(ctx, event.ID, "succeeded", "", "")
 		if updateErr != nil {
@@ -186,8 +188,7 @@ func (s *V1Service) startAcceptedVideoRecovery(parent context.Context, event *mo
 			meta, resumeErr = s.grok.ResumeVideoTask(ctx, account.Value, attempt.UpstreamTaskID)
 			videoURL = strings.TrimSpace(stringValue(meta["video_url"]))
 		case "googleflow":
-			_, videoURL, resumeErr = s.finishGoogleFlow(ctx, event.ID, event.Kind, flowAccount(*account), googleflow.Job{JobID: attempt.UpstreamTaskID})
-			_ = s.refreshDispatchQuota(withDispatchRoute(ctx, mustDispatchRoute(ctx, s.models, attempt.ModelRouteID), 0), provider, *account, "video")
+			_, videoURL, resumeErr = s.finishGoogleFlow(ctx, account.ID, attempt.UpstreamTaskID)
 		}
 		if resumeErr != nil {
 			if terminalVideoRecoveryError(provider, resumeErr) {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/yypyyd/infinite-canvas/gateway/internal/model"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/byteplus"
+	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/googleflow"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/repo"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/storage"
 )
@@ -124,6 +125,11 @@ func (m *MaintenanceService) refreshDueQuota(ctx context.Context) {
 }
 
 func (m *MaintenanceService) tick(ctx context.Context) {
+	if m.models != nil && m.tokens != nil {
+		now := time.Now()
+		recordBookkeepingError("expire Flow workers", m.tokens.ReleaseFlowWorker(ctx, "", now.Add(-googleflow.WorkerTTL)))
+		recordBookkeepingError("expire Flow inputs", m.models.Dispatch().ExpireFlowInputs(ctx, now))
+	}
 	m.reconcileInterruptedDispatches(ctx)
 	m.resumeAcceptedImages(ctx)
 	m.resumeAcceptedVideos(ctx)
@@ -249,7 +255,7 @@ func (m *MaintenanceService) resumeAcceptedImages(ctx context.Context) {
 	}
 }
 
-// resumeAcceptedVideos repairs Grok renders that outlive the request's
+// resumeAcceptedVideos repairs Grok and Flow renders that outlive the request's
 // initial polling window. It also heals historical rows produced by older
 // builds that marked the event failed while retaining a durable task handle.
 func (m *MaintenanceService) resumeAcceptedVideos(ctx context.Context) {

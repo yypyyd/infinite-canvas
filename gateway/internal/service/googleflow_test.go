@@ -2,13 +2,16 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yypyyd/infinite-canvas/gateway/internal/model"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/googleflow"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/repo"
+	"gorm.io/datatypes"
 )
 
 func TestGoogleFlowPool(t *testing.T) {
@@ -38,7 +41,7 @@ func TestGoogleFlowPool(t *testing.T) {
 }
 
 func TestGoogleFlowDispatchBoundary(t *testing.T) {
-	pending := flowPending("job-email:studio@example.com")
+	pending := flowPending("dsp_test")
 	for _, err := range []error{pending, googleflow.ErrSubmissionUnknown, googleflow.ErrTaskFailed} {
 		calls := 0
 		_, _, got := runMediaRouteFailover(t.Context(), make([]model.ModelRoute, 2), "", func(context.Context, model.ModelRoute) ([]byte, string, error) {
@@ -52,7 +55,7 @@ func TestGoogleFlowDispatchBoundary(t *testing.T) {
 	if !acceptedVideoRecoveryPending(pending) || dispatchUpstreamTaskID(pending) != string(pending) || acceptedVideoRecoveryPending(googleflow.ErrSubmissionUnknown) {
 		t.Fatal("only accepted jobs with handles can be recovered")
 	}
-	if !routeFailoverSafe(googleflow.ErrTemporary) || !routeFailoverSafe(googleflow.ErrAuth) {
+	if !routeFailoverSafe(googleflow.ErrTemporary) {
 		t.Fatal("a pre-submission failure should allow another account")
 	}
 }
@@ -73,6 +76,86 @@ func TestGoogleFlowReimportPreservesDisabledRoute(t *testing.T) {
 	}
 	row, err := admin.models.Routes().AccountRoute(ctx, account.ID, route)
 	if err != nil || row.Enabled {
-		t.Fatalf("disabled route did not survive token rotation: %v", err)
+		t.Fatalf("disabled route did not survive reimport: %v", err)
+	}
+}
+
+func TestFlowRequiresLiveWorker(t *testing.T) {
+	now := time.Now()
+	account := model.TokenAccount{ID: "GF-1", Pool: "googleflow", Status: "active", Value: "worker", Meta: map[string]any{"flow_seen": now.Unix()}}
+	can := func(kind string) bool { return accountDispatchable(account, account.Pool, kind, "", account.ID, now) }
+	if !can("image") || can("video") {
+		t.Fatal("image-only worker eligibility")
+	}
+	account.Meta["flow_video"] = true
+	if !can("video") {
+		t.Fatal("video worker unavailable")
+	}
+	now = now.Add(googleflow.WorkerTTL)
+	if can("image") || can("video") {
+		t.Fatal("offline worker eligible for pinned job")
+	}
+}
+
+func TestFlowClaimIsExclusive(t *testing.T) {
+	ctx := t.Context()
+	db := imageSchedulingDB(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(db.AutoMigrate(&model.FlowJob{}, &model.LogicalModel{}, &model.ModelRoute{}))
+	accounts := repo.NewTokenRepository(db)
+	svc := &TokenService{tokens: accounts}
+	user, err := svc.ImportGoogleFlow(ctx, "Admin@example.com")
+	must(err)
+	if user.Status != "pending" || user.Value != "" {
+		t.Fatal("email alone authorized a worker")
+	}
+	again, err := svc.ImportGoogleFlow(ctx, "admin@example.com")
+	must(err)
+	if user.ID != again.ID {
+		t.Fatal("duplicate account")
+	}
+	_, err = accounts.Update(ctx, "googleflow", user.ID, map[string]any{"status": "active", "value": "worker"})
+	must(err)
+	const route = "image.nano-banana-3.googleflow"
+	must(db.Create(&model.LogicalModel{ID: "nano-banana-3", Kind: "image"}).Error)
+	must(db.Create(&model.ModelRoute{ID: route, LogicalModelID: "nano-banana-3", Provider: "googleflow", Capabilities: datatypes.JSON("[]")}).Error)
+	must(db.Create(&model.AccountModelRoute{ID: "binding", AccountID: user.ID, ModelRouteID: route}).Error)
+	must(db.Create(&model.EventLog{ID: "event", Kind: "image", Provider: "googleflow", Status: "pending", TS: time.Now()}).Error)
+	dispatch := repo.NewDispatchRepository(db)
+	attempt, err := dispatch.Start(ctx, "event", route, user.ID)
+	must(err)
+	job := model.FlowJob{AccountID: user.ID, WorkerID: "worker", Kind: "image", Payload: datatypes.JSON(`{"prompt":"private"}`), ExpiresAt: time.Now().Add(time.Minute)}
+	must(dispatch.QueueFlow(ctx, "event", route, &job))
+	claim := func(worker string) *model.FlowJob {
+		got, err := dispatch.ClaimFlow(ctx, user.ID, worker, time.Now())
+		must(err)
+		return got
+	}
+	if claim("other") != nil {
+		t.Fatal("wrong worker")
+	}
+	claimed := claim("worker")
+	if claimed == nil || claimed.ID != attempt.ID || !json.Valid(claimed.Payload) || claim("worker") != nil {
+		t.Fatal("expected a single delivery")
+	}
+	var stored model.FlowJob
+	must(db.First(&stored, "id = ?", job.ID).Error)
+	if len(stored.Payload) > 0 && string(stored.Payload) != "null" {
+		t.Fatal("claim retained input")
+	}
+	if dropped, err := dispatch.DropUnclaimedFlow(ctx, job.ID); err != nil || dropped {
+		t.Fatal("claimed job allowed failover")
+	}
+	if dispatch.FinishFlow(ctx, job.ID, "other", "bad") == nil {
+		t.Fatal("wrong worker closed job")
+	}
+	must(dispatch.FinishFlow(ctx, job.ID, "worker", "flow/result.jpg"))
+	if dispatch.FinishFlow(ctx, job.ID, "worker", "failed") == nil {
+		t.Fatal("terminal job overwritten")
 	}
 }

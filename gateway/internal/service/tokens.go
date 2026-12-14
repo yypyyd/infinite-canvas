@@ -16,7 +16,6 @@ import (
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/adobe"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/byteplus"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/chatgpt"
-	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/googleflow"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/grok"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/muse"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/repo"
@@ -1049,27 +1048,19 @@ func (s *TokenService) ImportGrokToken(ctx context.Context, ssoToken, tokenID st
 	return item, nil
 }
 
-func (s *TokenService) ImportGoogleFlow(ctx context.Context, email, token string) (*model.TokenAccount, error) {
-	email, token = strings.ToLower(strings.TrimSpace(email)), strings.TrimSpace(token)
+func (s *TokenService) ImportGoogleFlow(ctx context.Context, email string) (*model.TokenAccount, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
 	address, err := mail.ParseAddress(email)
-	if err != nil || address.Address != email || len(email) > 190 || token == "" || strings.ContainsAny(token, " \t\r\n;") {
-		return nil, errors.New("请填写 Flow 账号邮箱和 useapi.net API Token")
+	if err != nil || address.Address != email || len(email) > 254 {
+		return nil, errors.New("请填写有效的 Google Flow 账号邮箱")
 	}
-	balance, err := (googleflow.Account{Email: email, Token: token}).Balance(ctx)
-	if err != nil {
-		return nil, err
-	}
-	// One token can manage several connected accounts. The mailbox is the identity.
+	// An email identifies an account but cannot authorize a generation.
 	hash := sha256.Sum256([]byte(email))
 	now := time.Now()
 	item := &model.TokenAccount{
-		ID: fmt.Sprintf("GF%X", hash[:12]), Pool: "googleflow", AccountEmail: email, Value: token,
-		Status: "active", Concurrency: 1, AddedAt: &now, CreatedAt: now, UpdatedAt: now,
-		Meta: datatypes.JSONMap{"flow_tier": balance.UserPaygateTier},
-	}
-	if balance.Credits != nil {
-		item.Meta["cached_quota_remaining"] = *balance.Credits
-		item.Meta["cached_quota_at"] = now.Unix()
+		ID: fmt.Sprintf("GF%X", hash[:12]), Pool: "googleflow", AccountEmail: email,
+		Status: "pending", Concurrency: 1, AddedAt: &now, CreatedAt: now, UpdatedAt: now,
+		Meta: datatypes.JSONMap{},
 	}
 	if err := s.tokens.UpsertGoogleFlow(ctx, item); err != nil {
 		return nil, err
@@ -1548,13 +1539,7 @@ func (s *TokenService) probeQuota(ctx context.Context, pool, id string) (map[str
 	}
 
 	if item.Pool == "googleflow" {
-		data, err := googleFlowQuota(ctx, *item)
-		if err == nil && data["flow_tier"] != nil {
-			err = s.tokens.UpdateMergingMeta(ctx, item.Pool, item.ID, map[string]any{
-				"flow_tier": data["flow_tier"], "cached_quota_at": time.Now().Unix(),
-			}, nil)
-		}
-		return data, err
+		return unknownQuotaSnapshot(nil), nil
 	}
 
 	// muse exposes no allowance endpoint. The probe still validates the browser

@@ -2308,4 +2308,16 @@ FROM (VALUES
 ) AS routes(kind, model, capabilities)
 ON CONFLICT (id) DO NOTHING;
 `,
+	"000056_googleflow_jobs.sql": `
+CREATE TABLE googleflow_jobs (
+    id VARCHAR(64) PRIMARY KEY REFERENCES dispatch_attempts(id) ON DELETE CASCADE,
+    account_id VARCHAR(64) NOT NULL REFERENCES provider_accounts(id) ON DELETE CASCADE,
+    worker_id VARCHAR(36) NOT NULL,
+    kind VARCHAR(8) NOT NULL CHECK (kind IN ('image','video')),
+    payload JSONB,
+    result TEXT NOT NULL DEFAULT '',
+    expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX idx_flow_waiting ON googleflow_jobs (account_id, expires_at) WHERE payload IS NOT NULL;
+`,
 }

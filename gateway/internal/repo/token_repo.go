@@ -171,16 +171,9 @@ func (r *TokenRepository) Create(ctx context.Context, item *model.TokenAccount) 
 	return r.db.WithContext(ctx).Create(item).Error
 }
 
-// Rotating the useapi.net token must preserve manual disables, weights and usage.
+// Re-registering a mailbox must preserve its authorization and scheduling state.
 func (r *TokenRepository) UpsertGoogleFlow(ctx context.Context, item *model.TokenAccount) error {
-	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "id"}},
-		DoUpdates: clause.Assignments(map[string]any{
-			"value": item.Value, "meta": item.Meta, "updated_at": item.UpdatedAt,
-			"status": gorm.Expr("CASE WHEN provider_accounts.dead THEN 'active' ELSE provider_accounts.status END"),
-			"dead":   false, "fails": 0,
-		}),
-	}).Create(item).Error
+	return r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(item).Error
 }
 
 func (r *TokenRepository) Update(ctx context.Context, pool, id string, patch map[string]any) (*model.TokenAccount, error) {

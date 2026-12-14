@@ -166,6 +166,19 @@ type DispatchAttempt struct {
 	UpdatedAt      time.Time
 }
 
+// FlowJob exists only for a Flow dispatch. Claiming removes its private input.
+type FlowJob struct {
+	ID        string         `json:"id"`
+	AccountID string         `json:"accountId"`
+	WorkerID  string         `json:"-"`
+	Kind      string         `json:"kind"`
+	Payload   datatypes.JSON `json:"request"`
+	Result    string         `json:"-"`
+	ExpiresAt time.Time      `json:"expiresAt"`
+}
+
+func (FlowJob) TableName() string { return "googleflow_jobs" }
+
 type CanonicalModelDefinition struct {
 	Model  LogicalModel
 	Routes []ModelRoute

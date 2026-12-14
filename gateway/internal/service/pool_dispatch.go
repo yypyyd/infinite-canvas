@@ -620,7 +620,7 @@ func (s *V1Service) refreshDispatchQuota(parent context.Context, pool string, to
 	if !ok || strings.TrimSpace(plan.Route.QuotaBucketKey) == "" {
 		return nil
 	}
-	if pool == "chatgpt" && kind != "image" || pool == "grok" && kind == "text" {
+	if pool == "googleflow" || pool == "chatgpt" && kind != "image" || pool == "grok" && kind == "text" {
 		return nil
 	}
 	probeTimeout := 30 * time.Second
@@ -654,8 +654,6 @@ func (s *V1Service) refreshDispatchQuota(parent context.Context, pool string, to
 			if s.grok != nil && kind != "text" {
 				data, err = s.grok.FetchCreditsBalance(probeCtx, token.Value)
 			}
-		case "googleflow":
-			return googleFlowQuota(probeCtx, token)
 
 		}
 		return data, err
@@ -672,9 +670,6 @@ func (s *V1Service) refreshDispatchQuota(parent context.Context, pool string, to
 		total = &value
 	}
 	metaPatch := map[string]any{"cached_quota_at": int(time.Now().Unix())}
-	if pool == "googleflow" {
-		metaPatch["flow_tier"] = data["flow_tier"]
-	}
 	if total != nil {
 		metaPatch["cached_quota_total"] = canonicalQuotaNumber(*total)
 	}
@@ -707,6 +702,9 @@ func shouldMarkAccountQuota(err error) bool {
 }
 
 func poolAccountConcurrency(pool string, item model.TokenAccount) int {
+	if pool == "googleflow" {
+		return 1 // One signed-in browser can operate only one project at a time.
+	}
 	// Serialize each free account so concurrent requests cannot pass the
 	// last free slot before its successful completion updates the counter.
 	if item.AdobeFreeAccount() {
@@ -780,7 +778,7 @@ func (s *V1Service) markTokenFailure(ctx context.Context, pool string, token mod
 		// fails over for this request without permanently killing the account.
 		// muse is included: its cookie cannot be refreshed from this request path,
 		// so a definitive auth failure means the session has to be re-imported.
-		if pool == "chatgpt" || pool == "byteplus" || pool == "muse" || pool == "googleflow" {
+		if pool == "chatgpt" || pool == "byteplus" || pool == "muse" {
 			patch["status"] = "disabled"
 			patch["dead"] = true
 		}

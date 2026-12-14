@@ -723,7 +723,7 @@ export default function AdminModelsPage() {
                                         width: 220,
                                         render: (_, row) =>
                                             row.provider === "googleflow" ? (
-                                                "useapi.net"
+                                                "Flow 工作端"
                                             ) : (
                                                 <Flex vertical>
                                                     <Typography.Text className="text-xs" ellipsis={{ tooltip: row.proxy || "默认代理" }}>

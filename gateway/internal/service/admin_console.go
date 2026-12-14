@@ -601,6 +601,13 @@ func assembleAccountRow(account model.TokenAccount, bindings []model.AccountMode
 			}
 		}
 	}
+	if account.Pool == "googleflow" {
+		row["flow_video"] = account.Meta["flow_video"] == true
+		if account.Status == "pending" || account.Status == "active" && !flowOnline(account, now) {
+			row["status"], row["health"] = "pending", "pending"
+			row["readiness_detail"] = "等待已登录该邮箱的 Flow 工作端连接"
+		}
+	}
 	return row
 }
 
@@ -654,7 +661,7 @@ func (s *AdminConsoleService) ImportAccount(ctx context.Context, input AccountIm
 	case "muse":
 		account, err = s.tokenSvc.ImportMuseCookie(ctx, secret, "")
 	case "googleflow":
-		account, err = s.tokenSvc.ImportGoogleFlow(ctx, firstMapString(credential, "email"), firstMapString(credential, "api_token"))
+		account, err = s.tokenSvc.ImportGoogleFlow(ctx, firstMapString(credential, "email"))
 
 	}
 	if err != nil {
@@ -670,6 +677,10 @@ func (s *AdminConsoleService) ImportAccount(ctx context.Context, input AccountIm
 	}
 	if err := s.bindAccountRoutes(ctx, *account); err != nil {
 		return nil, err
+	}
+	if provider == "googleflow" {
+		s.bumpModels()
+		return s.accountRow(ctx, *account)
 	}
 	// Import is not accepted on faith. Resolve identity (where supported) and
 	// refresh the provider balance before returning the account to the UI.
@@ -692,9 +703,6 @@ func (s *AdminConsoleService) ImportAccount(ctx context.Context, input AccountIm
 	if err != nil {
 		return nil, err
 	}
-	if provider == "googleflow" {
-		s.bumpModels()
-	}
 	return s.accountRow(ctx, *account)
 }
 
@@ -708,7 +716,7 @@ func (s *AdminConsoleService) bindAccountRoutes(ctx context.Context, account mod
 				AccountID: account.ID, ModelRouteID: route.ID, Enabled: true, Entitled: true,
 				QuotaBucketKey: route.QuotaBucketKey,
 			}
-			// Flow token rotations keep per-account switches and cooldowns.
+			// Repeated Flow imports keep per-account switches and cooldowns.
 			if err := s.models.Routes().BindAccountRoute(ctx, binding, account.Pool == "googleflow"); err != nil {
 				return err
 			}
@@ -732,6 +740,9 @@ func (s *AdminConsoleService) UpdateAccount(ctx context.Context, accountID strin
 		if status == "active" && account.Pool == "chatgpt" && chatGPTTokenExpired(account.Value, time.Now()) {
 			return nil, errors.New("chatgpt access token has expired")
 		}
+		if status == "active" && account.Pool == "googleflow" && (account.Status != "active" || !flowOnline(*account, time.Now())) {
+			status = "pending"
+		}
 		updates["status"] = status
 		// Manual disablement is an operator scheduling choice, not proof that the
 		// credential is dead. Preserve the probe-derived dead flag when disabling;
@@ -749,6 +760,9 @@ func (s *AdminConsoleService) UpdateAccount(ctx context.Context, accountID strin
 	}
 	if value, ok := patch["max_concurrency"]; ok {
 		limit := intValueSafe(value)
+		if account.Pool == "googleflow" {
+			limit = 1
+		}
 		if limit < 0 || limit > 1000 {
 			return nil, errors.New("max_concurrency must be between 0 and 1000")
 		}
@@ -912,11 +926,13 @@ func (s *AdminConsoleService) RefreshAccountQuota(ctx context.Context, accountID
 	if err != nil {
 		return nil, err
 	}
-	result, err := s.tokenSvc.Quota(ctx, account.Pool, account.ID)
-	if err == nil && account.Pool == "googleflow" {
-		s.bumpModels()
+	if account.Pool == "googleflow" {
+		if !flowOnline(*account, time.Now()) {
+			return nil, errors.New("Google Flow 工作端已断开")
+		}
+		return map[string]any{"remaining": account.Meta["cached_quota_remaining"], "unchanged": true}, nil
 	}
-	return result, err
+	return s.tokenSvc.Quota(ctx, account.Pool, account.ID)
 }
 
 func trustedQuotaSnapshot(snapshot map[string]any) (remaining, total *float64, resetAt *time.Time, trusted bool) {

@@ -7,6 +7,12 @@ description: 当前后端主要数据表与字段说明
 
 本文档只记录后端当前已经使用的主要数据表。
 
+## 内置号池 Google Flow
+
+PostgreSQL 号池迁移 56 新增 `googleflow_jobs`。主键 `id` 引用 `dispatch_attempts.id`，`account_id` 引用 `provider_accounts.id`，两者均级联删除。`worker_id` 标识本次在线工作端，`kind` 为图片或视频。未领取时 `payload` 包含本次请求，领取事务同时清空输入并记录受理。`result` 保存私有媒体对象键或失败标志，`expires_at` 约束领取与交付窗口。
+
+账号表中的 `value` 仅保存 Flow 工作端随机编号，登录凭证留在运营方浏览器。`meta` 记录最后在线时间、2K、视频和参考图开关，视频积分使用 `googleflow.credits` 额度桶。
+
 ## 数据库
 
 后端使用 GORM 管理数据库连接和表结构迁移。

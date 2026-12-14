@@ -27,9 +27,9 @@ func (s *V1Service) usableCatalogRoutes(ctx context.Context, item model.LogicalM
 		return nil, err
 	}
 	for i, route := range enabled {
-		if route.Provider == "googleflow" && item.ID == "nano-banana-3" {
+		if route.Provider == "googleflow" {
 			ctx = withSchedulingCache(ctx)
-			if err := s.flowImageSizes(ctx, &enabled[i]); err != nil {
+			if err := s.flowCapabilities(ctx, &enabled[i], item.Kind); err != nil {
 				return nil, err
 			}
 		}

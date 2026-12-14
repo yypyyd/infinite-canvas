@@ -52,7 +52,6 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
     const [keyword, setKeyword] = useState("");
     const [importOpen, setImportOpen] = useState(false);
     const [flowImport, setFlowImport] = useState(false);
-    const [flowToken, setFlowToken] = useState("");
     const [flowEmails, setFlowEmails] = useState("");
     const [importText, setImportText] = useState("");
     const [fileItems, setFileItems] = useState<ImportItem[]>([]);
@@ -71,12 +70,11 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
 
     const accounts = useGatewayQuery(["accounts", page, limit, provider, status, keyword], (t) => gatewayApi.accounts(t, { page, limit, provider, status, q: keyword }), { refetchInterval: 15000 });
     const models = useGatewayQuery(["models"], gatewayApi.models);
-    const importItems = useMemo<ImportItem[]>(() => (flowImport ? googleFlowImports(flowToken, flowEmails) : uniqueCredentialImports([...parseCredentialImports(importText), ...fileItems])), [flowImport, flowToken, flowEmails, fileItems, importText]);
+    const importItems = useMemo<ImportItem[]>(() => (flowImport ? googleFlowImports(flowEmails) : uniqueCredentialImports([...parseCredentialImports(importText), ...fileItems])), [flowImport, flowEmails, fileItems, importText]);
     const deadCount = Object.values(accounts.data?.provider_health || {}).reduce((sum, counts) => sum + Number(counts?.dead || 0), 0);
 
     const closeImport = () => {
         setImportOpen(false);
-        setFlowToken("");
         setFlowEmails("");
         setImportWeight(0);
         setImportText("");
@@ -85,7 +83,7 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
     };
 
     const submitImport = async () => {
-        if (!importItems.length) return setImportResult(flowImport ? "请填写 useapi.net API Token 和 Flow 账号邮箱" : "未识别到可导入的账号凭据");
+        if (!importItems.length) return setImportResult(flowImport ? "请填写 Google Flow 账号邮箱" : "未识别到可导入的账号凭据");
         setImporting(true);
         const failures: string[] = [];
         let succeeded = 0;
@@ -278,7 +276,7 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
                         width: 108,
                         render: (value: string, item: GatewayAccount) => (
                             <Tooltip title={item.readiness_detail}>
-                                <Tag color={healthColors[value] || "default"}>{healthLabels[value] || value}</Tag>
+                                <Tag color={healthColors[value] || "default"}>{item.provider === "googleflow" && value === "pending" ? "待连接" : healthLabels[value] || value}</Tag>
                             </Tooltip>
                         ),
                     },
@@ -343,14 +341,14 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
                         title: "并发上限",
                         width: 120,
                         render: (_: unknown, item: GatewayAccount) => (
-                            <Tooltip title={item.provider === "chatgpt" ? "新导入的 ChatGPT 账号默认为 1" : "0 表示不限"}>
+                            <Tooltip title={item.provider === "googleflow" ? "每个 Flow 工作端串行处理任务" : item.provider === "chatgpt" ? "新导入的 ChatGPT 账号默认为 1" : "0 表示不限"}>
                                 <InputNumber
                                     key={`c-${item.id}-${item.max_concurrency}`}
                                     size="small"
                                     min={0}
                                     max={1000}
                                     defaultValue={item.max_concurrency}
-                                    disabled={Boolean(busyIds[item.id]) || batching}
+                                    disabled={item.provider === "googleflow" || Boolean(busyIds[item.id]) || batching}
                                     onBlur={(event) => {
                                         const value = Number(event.target.value);
                                         if (value !== item.max_concurrency) void runOnAccount(item.id, (t) => gatewayApi.updateAccount(t, item.id, { max_concurrency: value }), "并发已更新");
@@ -387,10 +385,10 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
                         fixed: "right",
                         render: (_: unknown, item: GatewayAccount) => (
                             <Space size={4}>
-                                <Button type="text" size="small" icon={<ExperimentOutlined />} disabled={Boolean(busyIds[item.id])} onClick={() => setTesting(item)}>
+                                <Button type="text" size="small" icon={<ExperimentOutlined />} disabled={Boolean(busyIds[item.id]) || (item.provider === "googleflow" && item.status !== "active")} onClick={() => setTesting(item)}>
                                     测试
                                 </Button>
-                                <Tooltip title="刷新额度">
+                                <Tooltip title={item.provider === "googleflow" ? "查看工作端上报的最新积分" : "刷新额度"}>
                                     <Button type="text" size="small" icon={<SyncOutlined />} loading={Boolean(busyIds[item.id])} disabled={batching} onClick={() => void runOnAccount(item.id, (t) => gatewayApi.refreshQuota(t, item.id), "额度已刷新")} />
                                 </Tooltip>
                                 <Popconfirm
@@ -442,8 +440,7 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
                     />
                     {flowImport ? (
                         <>
-                            <Typography.Text type="secondary">填写同一个 useapi.net Token 下已连接的 Flow 邮箱，每行一个。导入时只查询账号状态和视频积分，同邮箱再次导入会更新 Token。</Typography.Text>
-                            <Input.Password aria-label="useapi.net API Token" placeholder="useapi.net API Token" autoComplete="new-password" disabled={importing} value={flowToken} onChange={(event) => setFlowToken(event.target.value)} />
+                            <Typography.Text type="secondary">每行填写一个 Google Flow 邮箱。登记后，用已登录相同邮箱的 Ego 工作端连接号池。只有在线账号会接收任务。请勿粘贴密码或 Cookie。</Typography.Text>
                             <Input.TextArea aria-label="Flow 账号邮箱" placeholder="每行一个 Flow 账号邮箱" rows={5} autoComplete="off" disabled={importing} value={flowEmails} onChange={(event) => setFlowEmails(event.target.value)} />
                         </>
                     ) : (

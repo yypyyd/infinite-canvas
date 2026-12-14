@@ -59,26 +59,26 @@ ChatGPT 图片线路在 `account_model_routes.image_dispatch_round` 保存每个
 
 ### Google Flow 号池
 
-Google Flow 默认关闭。通过 [useapi.net 的 Google Flow API](https://useapi.net/docs/api-google-flow-v1) 使用已授权账号。启用前请确认允许将提示词和参考图发给该服务。视频会消耗所选账号的 Flow 积分，图片有独立限额。
+本站网关对外提供原有 `/api/v1` 图片和视频接口。Google Flow 登录保留在运营方控制的 Ego 浏览器，工作端在 [Flow 官网](https://flow.google.com/) 通过可见界面完成生成和下载，向服务器回传成品。请使用专用浏览器和授权账号，确认可以将请求的提示词及参考图提交到该账号。每次生成会在该账号内留下项目。
 
-1. 在后台「供应源 → 号池平台 → 账号 → 导入账号」选择「Google Flow」，输入 useapi.net API Token 和该 Token 下已连接的邮箱，每行一个。无需提供 Google 密码、Cookie 或 Gemini Key。
-2. 导入时按邮箱[查询账号健康状态和积分](https://useapi.net/docs/api-google-flow-v1/get-google-flow-accounts-email)。同邮箱重复导入会更新 Token，保留手动停用、权重、并发和模型路由开关。移除池内账号只影响本站。
-3. 回到「平台」启用 Google Flow，在「账号」中指定账号测试。视频测试会真实消耗积分。对外开放前，检查「模型」中的路由和「定价」中的站内算力价格。
+1. 在「供应源 → 号池平台 → 账号 → 导入账号」选择 Google Flow，每行填写一个邮箱。也可在自动识别中导入 `{"provider":"googleflow","email":"studio@example.com"}`。同邮箱重复登记保留原有开关和权重。
+2. 在工作机的 Ego Lite 登录本站管理员和对应的 Flow 账号，完成首次使用提示。工作端按英文界面定位，先在 Flow 关闭 Agent、切换到标准生成。核对当前 Flow 地址里的账号序号，例如 `/u/3/` 对应 `-UserIndex 3`，主账号使用 0。邮箱必须与页面当前账号完全匹配。
+3. 在仓库根目录运行下方命令，保持终端和浏览器工作区开启。后台显示已连接后，在「平台」启用 Google Flow，再从「账号」发起指定账号的测试。对外开放前检查模型和算力定价。
 
-通过「自动识别」批量导入时，每行可填写一个 JSON 对象。仅在管理员后台输入真实 Token。
-
-```json
-{"provider":"googleflow","email":"studio@example.com","api_token":"<useapi.net API Token>"}
+```powershell
+.\scripts\run-googleflow.ps1 -Email studio@example.com -UserIndex 3
 ```
 
-| 模型 ID | 本站规格 | 最多参考图 |
+脚本默认连接 `https://huantu.xyz`，其他部署用 `-Site` 指定本站 HTTPS 源。默认仅接收网页报价为 0 积分的 1K 文生图。按需加 `-Video` 允许消耗视频积分，`-References` 允许上传已授权的参考图（先在官网完成首次上传确认），`-Enable2K` 仅适用于已开通原生 2K 的账号。工作端每次只处理一个任务。按 Ctrl+C 停止，断开超过 55 秒后调度会跳过此账号。遇到登录、验证或页面变更时请在浏览器处理后重新连接。
+
+| 模型 ID | 本站规格 | 开启参考图后上限 |
 | --- | --- | --- |
 | `nano-banana-2-lite`、`nano-banana-2` | 1K | 10 张 |
-| `nano-banana-3` | 1K，付费账号可用 2K | 14 张 |
+| `nano-banana-3` | 1K，按账号开放 2K | 14 张 |
 | `veo-3.1-lite` | 720p，8 秒 | 3 张 |
 | `omni-flash-1.2` | 720p，3 至 10 秒 | 10 张 |
 
-视频支持横屏 16:9 和竖屏 9:16。参考图按顺序上传到选定账号。服务端记录已受理的任务号，恢复时只查询原任务和下载结果。提交结果不明确时不会自动重发。
+工作端在管理员登录状态下请求 `/api/admin/account-pool/googleflow/poll` 并通过 `/googleflow/jobs/{id}` 回传媒体。未领取任务超过 25 秒才可换号。领取后清空队列输入、绑定派发记录，恢复时只等待原结果。工作端退出前请等待在途任务结束，浏览器中断导致未回传的作品无法自动从 Google 重新下载。
 
 ## 从独立 Nexa 导入数据
 

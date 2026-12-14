@@ -239,14 +239,14 @@ function grokCredentials(value) {
     return null;
 }
 
-export function googleFlowImports(token, emails) {
-    if (typeof token !== "string" || !token.trim() || typeof emails !== "string") return [];
+export function googleFlowImports(emails) {
+    if (typeof emails !== "string") return [];
     const accounts = emails
         .toLowerCase()
         .split(/\r?\n/)
         .map((email) => email.trim())
         .filter(Boolean);
-    return [...new Set(accounts)].map((email) => ({ provider: "googleflow", credential: { email, api_token: token.trim() } }));
+    return [...new Set(accounts)].map((email) => ({ provider: "googleflow", credential: { email } }));
 }
 
 function parseJSONValue(value) {
@@ -259,7 +259,7 @@ function parseJSONValue(value) {
         return value.accounts.flatMap((item) => parseJSONValue(item));
     }
 
-    if (declaredPlatform(value) === "googleflow") return googleFlowImports(value.api_token, value.email);
+    if (declaredPlatform(value) === "googleflow") return googleFlowImports(value.email);
     const grok = grokCredentials(value);
     if (grok !== null) return grok;
     const chatgpt = chatGPTCredentials(value);

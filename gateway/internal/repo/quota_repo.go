@@ -87,7 +87,7 @@ func (r *QuotaRepository) ClaimRefreshDue(ctx context.Context, now time.Time, li
 	var items []model.AccountQuotaBucket
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
-			Where("bucket_key IN ?", []string{"chatgpt.image", "byteplus.computing_points", "grok.media", "adobe.credits", "googleflow.credits", "runway.credits", "oreate.points"}).
+			Where("bucket_key IN ?", []string{"chatgpt.image", "byteplus.computing_points", "grok.media", "adobe.credits", "runway.credits", "oreate.points"}).
 			Where("probe_until IS NULL OR probe_until <= ?", now).
 			Where("reserved = 0").
 			Where(`(refresh_after <= ? OR (refresh_after IS NULL AND (refreshed_at IS NULL OR refreshed_at <= ?)))

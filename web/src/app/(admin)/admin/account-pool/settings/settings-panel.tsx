@@ -90,7 +90,7 @@ export default function PoolSettingsPanel() {
                                 </Col>
                                 {pool === "googleflow" ? (
                                     <Col xs={24} md={14}>
-                                        <Typography.Text type="secondary">通过 useapi.net 连接，账号和 Token 在「账号」中管理。</Typography.Text>
+                                        <Typography.Text type="secondary">按邮箱绑定已登录的 Flow 工作端，断开后暂停接单。</Typography.Text>
                                     </Col>
                                 ) : (
                                     <>

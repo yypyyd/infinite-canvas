@@ -489,10 +489,6 @@ func (s *V1Service) dispatchImageRoutes(ctx context.Context, eventID string, log
 			data, url, lastErr = s.generateGoogleFlow(routeCtx, eventID, item, in.AccountID, in.ReferenceImages, googleflow.Request{
 				Prompt: in.Prompt, AspectRatio: ratio, Resolution: resolution,
 			})
-			if noStore && lastErr == nil && s.store != nil && s.store.Configured() {
-				url = imageCacheKey(eventID)
-			}
-
 		default:
 			lastErr = ErrProviderUnsupported
 		}
@@ -609,7 +605,7 @@ func routeFailoverSafe(err error) bool {
 		return false
 	}
 	return errors.Is(err, ErrNoProviderAccount) || errors.Is(err, ErrConcurrencyFull) ||
-		errors.Is(err, googleflow.ErrAuth) || errors.Is(err, googleflow.ErrAccount) || errors.Is(err, googleflow.ErrSubscription) || errors.Is(err, googleflow.ErrTemporary) ||
+		errors.Is(err, googleflow.ErrAuth) || errors.Is(err, googleflow.ErrAccount) || errors.Is(err, googleflow.ErrTemporary) ||
 		errors.Is(err, adobe.ErrEntitlement) || errors.Is(err, adobe.ErrAuth) || errors.Is(err, adobe.ErrQuotaExhausted) || errors.Is(err, adobe.ErrTemporaryUpstream) ||
 		errors.Is(err, byteplus.ErrAuth) || errors.Is(err, byteplus.ErrQuotaExhausted) || errors.Is(err, byteplus.ErrTemporaryUpstream) ||
 		errors.Is(err, chatgpt.ErrAuth) || errors.Is(err, chatgpt.ErrQuotaExhausted) || errors.Is(err, chatgpt.ErrTemporaryUpstream) ||

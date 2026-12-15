@@ -230,6 +230,20 @@ func builtinProviderModelOverrides(src model.BuiltinProviderSource) map[string]m
 	return out
 }
 
+// Existing video jobs belong to the in-process gateway even if a temporary
+// cooldown hides their model from the catalog for new requests.
+func builtinVideoTaskChannel(channelID string) (model.ModelChannel, bool) {
+	for _, provider := range BuiltinProviderOrder {
+		if channelID == BuiltinProviderChannelID(provider) {
+			return model.ModelChannel{
+				ID: channelID, Name: BuiltinProviderChannelName(provider), Protocol: "openai",
+				BaseURL: gateway.InternalBaseURL, APIKey: "in-process",
+			}, true
+		}
+	}
+	return model.ModelChannel{}, false
+}
+
 // builtinProviderChannels builds one virtual channel per enabled provider.
 func builtinProviderChannels(private model.PrivateSetting) []model.ModelChannel {
 	items := builtinPoolModels()

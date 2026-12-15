@@ -35,10 +35,11 @@ const (
 )
 
 var (
-	ErrAuth              = errors.New("muse auth failed")
-	ErrQuotaExhausted    = errors.New("muse quota exhausted")
-	ErrInvalidParams     = errors.New("muse invalid parameters")
-	ErrTemporaryUpstream = errors.New("muse upstream temporary error")
+	ErrAuth               = errors.New("muse auth failed")
+	ErrQuotaExhausted     = errors.New("muse quota exhausted")
+	ErrInvalidParams      = errors.New("muse invalid parameters")
+	ErrTemporaryUpstream  = errors.New("muse upstream temporary error")
+	errGatewayUnavailable = fmt.Errorf("%w: gateway unavailable", ErrTemporaryUpstream)
 	// ErrTaskFailed means the turn was accepted and finished without a usable
 	// artifact; it does not wrap ErrTemporaryUpstream so callers never resubmit.
 	ErrTaskFailed = errors.New("muse turn produced no artifact")
@@ -154,6 +155,8 @@ func (c *Client) apiJSON(ctx context.Context, method, path, cookie string, paylo
 		// muse answers 403 for egress and region problems, not for an expired
 		// session, so it must never mark the account dead.
 		return fmt.Errorf("%w: upstream refused the egress (HTTP %d)", ErrTemporaryUpstream, resp.StatusCode)
+	case resp.StatusCode >= 500 && resp.StatusCode < 600:
+		return fmt.Errorf("%w: %s HTTP %d", errGatewayUnavailable, path, resp.StatusCode)
 	case resp.StatusCode < 200 || resp.StatusCode > 299:
 		return fmt.Errorf("%w: HTTP %d", ErrTemporaryUpstream, resp.StatusCode)
 	}
@@ -284,10 +287,36 @@ func (c *Client) openTunnel(ctx context.Context, cookie string) (*tunnel, error)
 	if cookie == "" {
 		return nil, ErrAuth
 	}
-	session, err := c.readySession(ctx, cookie)
-	if err != nil {
-		return nil, err
+	var session *vmSession
+	return retryGateway(ctx, func() (*tunnel, error) {
+		if session == nil {
+			var err error
+			session, err = c.readySession(ctx, cookie)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return c.connectGateway(ctx, cookie, session)
+	})
+}
+
+// A freshly woken VM can still return HTTP 502. Retry only the connection,
+// never a chat turn or an upload. Each dial uses a fresh gateway token.
+func retryGateway(ctx context.Context, connect func() (*tunnel, error)) (*tunnel, error) {
+	for attempt := 0; ; attempt++ {
+		t, err := connect()
+		if !errors.Is(err, errGatewayUnavailable) || attempt >= 2 {
+			return t, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Duration(attempt+1) * 3 * time.Second):
+		}
 	}
+}
+
+func (c *Client) connectGateway(ctx context.Context, cookie string, session *vmSession) (*tunnel, error) {
 	token, notary, err := c.gatewayTokens(ctx, cookie, session.VMID)
 	if err != nil {
 		return nil, err

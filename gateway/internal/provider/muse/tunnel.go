@@ -240,8 +240,15 @@ func dialTunnel(ctx context.Context, wsURL, proxyURL string) (*tunnel, error) {
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
-	conn, _, err := dialer.DialContext(dialCtx, wsURL, nil)
+	conn, resp, err := dialer.DialContext(dialCtx, wsURL, nil)
 	if err != nil {
+		if resp != nil {
+			resp.Body.Close()
+			if resp.StatusCode >= 500 && resp.StatusCode < 600 {
+				return nil, fmt.Errorf("%w: websocket HTTP %d", errGatewayUnavailable, resp.StatusCode)
+			}
+			return nil, fmt.Errorf("%w: websocket HTTP %d", errTunnel, resp.StatusCode)
+		}
 		return nil, fmt.Errorf("%w: dial gateway: %v", errTunnel, err)
 	}
 	conn.SetReadDeadline(time.Now().Add(handshakeTimeout))
@@ -391,6 +398,10 @@ func (t *tunnel) request(ctx context.Context, verb, path string, headers []heade
 		t.mu.Lock()
 		delete(t.streams, id)
 		t.mu.Unlock()
+		// A partial write may have submitted the turn. Never send it twice.
+		if path == "/chat/stream" {
+			return nil, fmt.Errorf("%w: %v", ErrTaskSubmissionUnknown, err)
+		}
 		return nil, err
 	}
 	return s, nil

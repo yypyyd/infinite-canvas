@@ -1470,6 +1470,9 @@ func SelectFixedModelChannel(request PricingRequest, channelName string) (ModelC
 // Prefers channel id (provider/channel); falls back to legacy channel name / pool name.
 func SelectModelChannelForTask(request PricingRequest, channelID, channelName string) (ModelChannelSelection, error) {
 	if id := strings.TrimSpace(channelID); id != "" {
+		if channel, ok := builtinVideoTaskChannel(id); ok {
+			return ModelChannelSelection{Channel: channel}, nil
+		}
 		if selection, err := SelectModelChannelByName(request, id); err == nil {
 			return selection, nil
 		}

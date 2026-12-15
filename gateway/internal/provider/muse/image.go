@@ -50,7 +50,8 @@ type chatEvent struct {
 
 type eventPayload struct {
 	MessageID string         `json:"message_id"`
-	Text      string         `json:"text"`
+	SessionID string         `json:"session_id"`
+	TaskID    string         `json:"task_id"`
 	Status    string         `json:"status"`
 	Kind      string         `json:"kind"`
 	ImagePath string         `json:"image_path"`
@@ -161,8 +162,10 @@ func (c *Client) runMediaTurn(ctx context.Context, cookie, promptText string, re
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err := subscription.waitHead(turnCtx); err != nil {
+	if head, err := subscription.waitHead(turnCtx); err != nil {
 		return nil, nil, err
+	} else if head.status < 200 || head.status > 299 {
+		return nil, nil, fmt.Errorf("%w: chat subscription returned %d", ErrTemporaryUpstream, head.status)
 	}
 	go collect(subscription)
 
@@ -207,77 +210,21 @@ func (c *Client) runMediaTurn(ctx context.Context, cookie, promptText string, re
 		})
 	}()
 
-	var ourMessageID string
+	var ack turnAck
 	select {
-	case ack, ok := <-ackCh:
-		if !ok {
+	case ack = <-ackCh:
+		if ack.MessageID == "" {
 			return nil, nil, fmt.Errorf("%w: chat stream ended without turn ack", ErrTaskSubmissionUnknown)
 		}
-		ourMessageID = ack.MessageID
 	case <-turnCtx.Done():
 		return nil, nil, fmt.Errorf("%w: %v", ErrTaskSubmissionUnknown, turnCtx.Err())
 	}
 
-	var text strings.Builder
-	var artifact *mediaImage
-	var fallbackPath, status string
-	started := ourMessageID == ""
-	completed := false
-	for event := range events {
-		var payload eventPayload
-		if json.Unmarshal(event.Payload, &payload) != nil {
-			continue
-		}
-		switch event.Event {
-		case "message.user":
-			if payload.MessageID == ourMessageID {
-				started = true
-			}
-		case "delta.text_append":
-			if started {
-				text.WriteString(payload.Text)
-			}
-		case "delta.presentation":
-			if started && artifact == nil && strings.EqualFold(payload.Kind, wantKind) {
-				list := payload.Data.Images
-				if wantKind == "video" {
-					list = payload.Data.Videos
-				}
-				for _, candidate := range list {
-					if !candidate.Missing {
-						copyItem := candidate
-						artifact = &copyItem
-						if wantKind == "image" {
-							fallbackPath = payload.ImagePath
-						}
-						break
-					}
-				}
-			}
-		case "delta.message_done":
-			if started {
-				if artifact == nil {
-					artifact = resourceMedia(payload.Resources, wantKind)
-				}
-				status = payload.Status
-				completed = true
-			}
-		}
-		if completed {
-			break
-		}
+	artifact, status, err := waitMediaTurn(turnCtx, events, ack, wantKind)
+	if err != nil {
+		return nil, nil, err
 	}
-	if !completed {
-		if err := turnCtx.Err(); err != nil {
-			return nil, nil, fmt.Errorf("%w: %v", ErrTaskSubmissionUnknown, err)
-		}
-		return nil, nil, fmt.Errorf("%w: no message completion event", ErrTaskSubmissionUnknown)
-	}
-	if artifact == nil {
-		return nil, nil, fmt.Errorf("%w: assistant replied %q", ErrTaskFailed, truncate(text.String(), 200))
-	}
-
-	raw := firstNonEmpty(fallbackPath, artifact.Path, artifact.Variants["original"])
+	raw := firstNonEmpty(artifact.Path, artifact.Variants["original"])
 	assetURL, err := mediaURL(raw)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", ErrTaskFailed, err)
@@ -328,6 +275,92 @@ func (c *Client) runMediaTurn(ctx context.Context, cookie, promptText string, re
 		meta["content_type"] = detected
 	}
 	return asset, meta, nil
+}
+
+// Muse can finish a progress message while a video task is still running.
+// Only events after this turn's user message belong to the requested output.
+func waitMediaTurn(ctx context.Context, events <-chan chatEvent, ack turnAck, wantKind string) (*mediaImage, string, error) {
+	var artifact *mediaImage
+	started, progress := false, false
+	active := make(map[string]bool)
+	var grace <-chan time.Time
+	for {
+		var event chatEvent
+		select {
+		case next, ok := <-events:
+			if !ok {
+				return nil, "", fmt.Errorf("%w: subscription ended before result", ErrTaskSubmissionUnknown)
+			}
+			event = next
+		case <-ctx.Done():
+			return nil, "", fmt.Errorf("%w: %v", ErrTaskSubmissionUnknown, ctx.Err())
+		case <-grace:
+			return nil, "", ErrTaskFailed
+		}
+		if (!started && event.Event != "message.user") || event.Event == "delta.text_append" {
+			continue
+		}
+		var payload eventPayload
+		if json.Unmarshal(event.Payload, &payload) != nil {
+			continue
+		}
+		if event.Event == "message.user" && payload.MessageID == ack.MessageID {
+			started = true
+			ack.SessionID = firstNonEmpty(payload.SessionID, ack.SessionID)
+			continue
+		}
+		if !started || (ack.SessionID != "" && payload.SessionID != "" && payload.SessionID != ack.SessionID) {
+			continue
+		}
+		switch event.Event {
+		case "message.user":
+			return nil, "", fmt.Errorf("%w: another turn started", ErrTaskSubmissionUnknown)
+		case "task.status":
+			if wantKind != "video" || payload.TaskID == "" {
+				continue
+			}
+			switch payload.Status {
+			case "pending_init", "running":
+				active[payload.TaskID] = true
+				grace = nil
+			case "completed", "failed", "cancelled", "canceled":
+				delete(active, payload.TaskID)
+				// Task completion may precede the final presentation.
+				if progress && len(active) == 0 && artifact == nil && grace == nil {
+					grace = time.After(15 * time.Second)
+				}
+			}
+		case "delta.presentation":
+			if artifact != nil || !strings.EqualFold(payload.Kind, wantKind) {
+				continue
+			}
+			list := payload.Data.Images
+			if wantKind == "video" {
+				list = payload.Data.Videos
+			}
+			for _, candidate := range list {
+				if wantKind == "image" {
+					candidate.Path = firstNonEmpty(payload.ImagePath, candidate.Path)
+				}
+				if !candidate.Missing && firstNonEmpty(candidate.Path, candidate.Variants["original"]) != "" {
+					artifact = &candidate
+					grace = nil
+					break
+				}
+			}
+		case "delta.message_done":
+			if artifact == nil {
+				artifact = resourceMedia(payload.Resources, wantKind)
+			}
+			if artifact != nil {
+				return artifact, payload.Status, nil
+			}
+			if payload.Status != "completed" || (len(active) == 0 && grace == nil) {
+				return nil, "", fmt.Errorf("%w: %s message status %q", ErrTaskFailed, wantKind, truncate(payload.Status, 32))
+			}
+			progress = true
+		}
+	}
 }
 
 func resourceMedia(resources []turnResource, wantKind string) *mediaImage {

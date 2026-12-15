@@ -138,9 +138,13 @@ func reconcileRunningVideoTask(ctx context.Context, task model.GenerationTask) (
 	if len(task.StorageKeys) > 0 {
 		return true, FinishGenerationTask(task, model.GenerationTaskStatusSuccess, "")
 	}
-	channel, err := generationTaskChannel(task.ChannelName)
-	if err != nil {
-		return false, err
+	channel, builtin := builtinVideoTaskChannel(task.ChannelID)
+	if !builtin {
+		var err error
+		channel, err = generationTaskChannel(task.ChannelName)
+		if err != nil {
+			return false, err
+		}
 	}
 	statusURL := BuildModelChannelURL(channel, "/videos/"+url.PathEscape(task.UpstreamTaskID))
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, statusURL, nil)

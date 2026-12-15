@@ -236,3 +236,24 @@ func TestPropertyFirstApplicablePrice(t *testing.T) {
 		}
 	})
 }
+
+func TestBuiltinVideoPollingDuringCooldown(t *testing.T) {
+	original := builtinPoolModels
+	defer func() { builtinPoolModels = original }()
+	builtinPoolModels = func() []gateway.PoolModel { return nil }
+
+	req := PricingRequest{Model: "muse-video"}
+	if len(modelChannelSelectionsForRequest(builtinProviderChannels(model.PrivateSetting{}), req)) != 0 {
+		t.Fatal("unavailable model must not accept new work")
+	}
+	id := BuiltinProviderChannelID("muse")
+	selection, err := SelectModelChannelForTask(req, id, "Meta Muse")
+	if err != nil || selection.Channel.ID != id || selection.Channel.BaseURL != gateway.InternalBaseURL {
+		t.Fatalf("existing job lost its channel: %v", err)
+	}
+	for _, other := range []string{"", "Meta Muse", "third-party", "builtin-provider-unknown"} {
+		if _, ok := builtinVideoTaskChannel(other); ok {
+			t.Fatalf("unexpected channel match: %q", other)
+		}
+	}
+}

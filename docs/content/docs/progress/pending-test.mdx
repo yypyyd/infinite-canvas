@@ -60,6 +60,10 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 ## Meta Muse（muse.ai）内置图片与视频渠道
 
+- 修复视频仍在生成时，第一条文字进度消息结束就被误判为失败。按本轮用户消息和会话跟踪视频任务，等到视频展示事件或最终资源列表再取回文件。任务全部结束后给末尾事件保留 15 秒，已提交但结果未知时不重发。
+- Muse 连接准备和 WebSocket 握手遇到上游 5xx 时，最多在 3 秒、6 秒后各重试一次。已提交的内置视频任务按原渠道 ID 查询和归档，账号临时冷却只影响新任务的可用性。
+- 通过生产环境后台测试流程复现先返回文字、约 59 秒后才出现视频的事件顺序。另一次首次握手 HTTP 502，等待 3 秒后接通。实测横屏和竖屏文生视频及单参考图图生视频，下载的 MP4 均完整解码，视频为 H.264、音轨为 AAC、时长 10 秒。仍需从用户页面确认刷新或离开后的个人生成记录、归档及失败退款。
+
 - 新增内置号池平台 `muse`，公开模型 `muse-image`（1K，比例 1:1 / 16:9 / 9:16 / 4:3 / 3:4，最多 1 张参考图）与 `muse-video`（720p，固定原生 10s，原生带合成音频，比例 1:1 / 16:9 / 9:16 / 4:3 / 3:4，最多 4 张参考图，迁移 `000053` 自动为已有 `muse` 账号绑定视频路由）。生成不走独立 API：账号的云端 VM 里的 agent 执行一次自然语言对话轮次，比例与参考素材要求附加在提示词中，因此上游不保证精确尺寸。
 - 接入方式为纯 HTTP：浏览器 Cookie（必须含 `hatch_sess`）→ `POST /api/auth/check` 验活 → `GET /api/session` 取 VM → `POST /api/hatch/token` 取网关令牌 → `wss://hatch.metaaivm.com/v1/noise` 上完成 `Noise_XX_25519_AESGCM_SHA256` 握手 → protobuf 分帧的 HTTP-over-Noise 多路复用 → `POST /chat/stream` 发轮次、`POST /chat/subscribe` 订阅事件（支持图片 `data.images` 及视频 `data.videos` / `resources`）、`POST /fs/write` 写参考图、释放聊天隧道后在独立隧道通过 `GET /fs/raw/...` 取回产物（视频 `/content` 带对象存储缓存与 Range 206 支持）。未引入任何浏览器依赖。
 - 修复 `BodyChunk` 末帧空载荷（`end_body=true` 且无 `data`）在 `tunnel.dispatch` 漏判导致 `/fs/raw` 拉图挂起、多轮历史事件反压阻塞 `readLoop`、查询串未剥离以及 `ErrTaskSubmissionUnknown` 触发号池跨号重发和事件长期挂起的问题；补充 25s WebSocket Ping 保活与 `muse-image` 编辑能力兜底。

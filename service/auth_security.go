@@ -32,8 +32,8 @@ func (e authError) RetryAfter() int     { return e.retryAfter }
 
 func AdminSessionMaxAge() int {
 	hours := config.Cfg.JWTExpireHours
-	if hours <= 0 || hours > 12 {
-		hours = 12
+	if hours <= 0 || hours > 7*24 {
+		hours = 7 * 24
 	}
 	return hours * 3600
 }

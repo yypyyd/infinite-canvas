@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 
+import { renewAdminSession } from "@/services/api/auth";
 import { useConfigStore } from "@/stores/use-config-store";
 import { usePricingStore } from "@/stores/use-pricing-store";
 import { useUserStore } from "@/stores/use-user-store";
@@ -16,6 +17,7 @@ export function ClientRootInit({ children }: { children: ReactNode }) {
     const pathname = usePathname();
     const hydrateUser = useUserStore((state) => state.hydrateUser);
     const userId = useUserStore((state) => state.user?.id || "");
+    const isAdmin = useUserStore((state) => state.user?.role === "admin");
     const organizationId = useUserStore((state) => state.user?.organizationId || "");
     const loadPublicSettings = useConfigStore((state) => state.loadPublicSettings);
     const loadPricing = usePricingStore((state) => state.loadPricing);
@@ -31,6 +33,25 @@ export function ClientRootInit({ children }: { children: ReactNode }) {
     useEffect(() => {
         if (!isLoginPage) void hydrateUser();
     }, [hydrateUser, isLoginPage]);
+
+    useEffect(() => {
+        if (!isAdmin || isLoginPage) return;
+        const controller = new AbortController();
+        let nextRenewal = 0;
+        const onActivity = (event: Event) => {
+            if (!event.isTrusted || document.visibilityState !== "visible" || Date.now() < nextRenewal) return;
+            nextRenewal = Date.now() + 5 * 60_000;
+            void renewAdminSession(controller.signal).catch(() => {
+                if (controller.signal.aborted) return;
+                nextRenewal = Date.now() + 30_000;
+                void useUserStore.getState().refreshUser();
+            });
+        };
+        for (const type of ["pointerdown", "keydown", "wheel"]) {
+            window.addEventListener(type, onActivity, { capture: true, passive: true, signal: controller.signal });
+        }
+        return () => controller.abort();
+    }, [isAdmin, isLoginPage, userId]);
 
     useEffect(() => {
         if (!userId) {

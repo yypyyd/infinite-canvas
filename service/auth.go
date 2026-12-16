@@ -265,20 +265,40 @@ func ParseToken(tokenText string) (TokenClaims, error) {
 
 var errSessionLookupUnavailable = authError{status: http.StatusServiceUnavailable, message: "暂时无法读取登录状态，请稍后重试", retryAfter: 1}
 
+func sessionUser(claims TokenClaims) (model.User, bool, error) {
+	user, ok, err := repository.GetUserByID(claims.UserID)
+	if err != nil {
+		return model.User{}, false, errSessionLookupUnavailable
+	}
+	if !ok || user.Status == model.UserStatusBan || claims.TokenVersion != user.TokenVersion || claims.TokenVersion < 1 {
+		return model.User{}, false, nil
+	}
+	return user, true, nil
+}
+
+func RenewAdminSession(tokenText string) (string, error) {
+	claims, err := ParseToken(tokenText)
+	if err != nil || !claims.Admin || claims.Role != model.UserRoleAdmin {
+		return "", authError{http.StatusUnauthorized, "请先登录后台", 0}
+	}
+	user, ok, err := sessionUser(claims)
+	if err != nil {
+		return "", err
+	}
+	if !ok || user.Role != model.UserRoleAdmin || user.Status != model.UserStatusActive {
+		return "", authError{http.StatusUnauthorized, "登录状态无效", 0}
+	}
+	return newToken(user)
+}
+
 func CurrentAuthUser(tokenText string) (model.AuthUser, bool, error) {
 	claims, err := ParseToken(tokenText)
 	if err != nil {
 		return model.AuthUser{}, false, nil
 	}
-	user, ok, err := repository.GetUserByID(claims.UserID)
-	if err != nil {
-		return model.AuthUser{}, false, errSessionLookupUnavailable
-	}
-	if !ok {
-		return model.AuthUser{}, false, nil
-	}
-	if user.Status == model.UserStatusBan || claims.TokenVersion != user.TokenVersion || claims.TokenVersion < 1 {
-		return model.AuthUser{}, false, nil
+	user, ok, err := sessionUser(claims)
+	if err != nil || !ok {
+		return model.AuthUser{}, false, err
 	}
 	normalizeUserDefaults(&user)
 	authUser := model.PublicUser(user)
@@ -545,13 +565,13 @@ func newSession(user model.User) (model.AuthSession, error) {
 }
 
 func newToken(user model.User) (string, error) {
-	expireHours := config.Cfg.JWTExpireHours
-	if expireHours <= 0 {
-		expireHours = 168
+	lifetime := time.Duration(config.Cfg.JWTExpireHours) * time.Hour
+	if user.Role == model.UserRoleAdmin {
+		lifetime = time.Duration(AdminSessionMaxAge()) * time.Second
+	} else if lifetime <= 0 {
+		lifetime = 7 * 24 * time.Hour
 	}
-	if user.Role == model.UserRoleAdmin && expireHours > 12 {
-		expireHours = 12
-	}
+	issued := time.Now()
 	claims := TokenClaims{
 		TokenVersion: user.TokenVersion,
 		Admin:        user.Role == model.UserRoleAdmin,
@@ -559,8 +579,8 @@ func newToken(user model.User) (string, error) {
 		Username:     user.Username,
 		Role:         user.Role,
 		RegisteredClaims: jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Duration(expireHours) * time.Hour)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
+			ExpiresAt: jwt.NewNumericDate(issued.Add(lifetime)),
+			IssuedAt:  jwt.NewNumericDate(issued),
 			Subject:   user.ID,
 		},
 	}

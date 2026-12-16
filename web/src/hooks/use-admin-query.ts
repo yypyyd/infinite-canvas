@@ -10,16 +10,16 @@ export const ADMIN_DEFAULT_PAGE_SIZE = 10;
 
 export function useAdminQueryError(error: unknown, fallbackMessage: string) {
     const { message } = App.useApp();
-    const clearSession = useUserStore((state) => state.clearSession);
+    const refreshUser = useUserStore((state) => state.refreshUser);
 
     useEffect(() => {
         if (!error) return;
         const errorMessage = error instanceof Error ? error.message : fallbackMessage;
         message.error(errorMessage);
-        if (errorMessage.includes("未登录") || errorMessage.includes("权限不足") || errorMessage.includes("登录状态无效")) {
-            clearSession();
+        if (errorMessage.includes("未登录") || errorMessage.includes("请先登录") || errorMessage.includes("权限不足") || errorMessage.includes("登录状态无效")) {
+            void refreshUser();
         }
-    }, [clearSession, error, fallbackMessage, message]);
+    }, [refreshUser, error, fallbackMessage, message]);
 }
 
 export function useAdminMutation<TData, TVariables>({

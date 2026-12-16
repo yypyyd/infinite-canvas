@@ -93,11 +93,30 @@ func Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if session.User.Role == model.UserRoleAdmin {
-		http.SetCookie(w, &http.Cookie{Name: "infinite_canvas_admin_session", Value: session.Token, Path: "/api", MaxAge: service.AdminSessionMaxAge(), HttpOnly: true, Secure: requestIsSecure(r), SameSite: http.SameSiteStrictMode})
+		setAdminSessionCookie(w, r, session.Token)
 	} else {
 		setUserSessionCookie(w, r, session.Token)
 	}
 	OK(w, session)
+}
+
+func RenewAdminSession(w http.ResponseWriter, r *http.Request) {
+	cookie, err := r.Cookie("infinite_canvas_admin_session")
+	if err != nil {
+		FailStatus(w, http.StatusUnauthorized, "请先登录后台")
+		return
+	}
+	token, err := service.RenewAdminSession(cookie.Value)
+	if err != nil {
+		FailError(w, err)
+		return
+	}
+	setAdminSessionCookie(w, r, token)
+	OK(w, true)
+}
+
+func setAdminSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
+	http.SetCookie(w, &http.Cookie{Name: "infinite_canvas_admin_session", Value: token, Path: "/api", MaxAge: service.AdminSessionMaxAge(), HttpOnly: true, Secure: requestIsSecure(r), SameSite: http.SameSiteStrictMode})
 }
 
 func Logout(w http.ResponseWriter, r *http.Request) {

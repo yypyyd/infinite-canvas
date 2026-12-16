@@ -18,6 +18,7 @@ func New() *gin.Engine {
 	api.POST("/auth/register", gin.WrapF(handler.Register))
 	api.POST("/auth/email-code", gin.WrapF(handler.SendRegistrationEmailCode))
 	api.POST("/auth/login", gin.WrapF(handler.Login))
+	api.POST("/auth/renew-admin", gin.WrapF(handler.RenewAdminSession))
 	api.GET("/auth/login-challenge", gin.WrapF(handler.LoginChallenge))
 	api.POST("/auth/logout", gin.WrapF(handler.Logout))
 	api.GET("/auth/me", middleware.OptionalAuth, gin.WrapF(handler.CurrentUser))

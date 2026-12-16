@@ -115,6 +115,10 @@ export async function login(payload: LoginPayload) {
     return apiPost<AuthSession>("/api/auth/login", payload);
 }
 
+export function renewAdminSession(signal: AbortSignal) {
+    return apiPost<boolean>("/api/auth/renew-admin", undefined, undefined, { signal, timeout: 10000 });
+}
+
 export async function fetchLoginChallenge() {
     return apiGet<{ siteKey: string }>("/api/auth/login-challenge");
 }

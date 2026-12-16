@@ -85,8 +85,14 @@ func TestSessionAlgorithmAndAdminLifetime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !claims.Admin || claims.TokenVersion != 7 || claims.ExpiresAt.Sub(claims.IssuedAt.Time) > 12*time.Hour {
+	if !claims.Admin || claims.TokenVersion != 7 || claims.ExpiresAt.Sub(claims.IssuedAt.Time) != 7*24*time.Hour || AdminSessionMaxAge() != 604800 {
 		t.Fatal("admin session scope, version or lifetime is incorrect")
+	}
+	for _, tc := range []struct{ configured, want int }{{0, 168}, {48, 48}, {720, 168}} {
+		config.Cfg.JWTExpireHours = tc.configured
+		if AdminSessionMaxAge() != tc.want*3600 {
+			t.Fatalf("unexpected admin lifetime for %d hours", tc.configured)
+		}
 	}
 	wrongAlgorithm, err := jwt.NewWithClaims(jwt.SigningMethodHS384, claims).SignedString([]byte(config.Cfg.JWTSecret))
 	if err != nil {

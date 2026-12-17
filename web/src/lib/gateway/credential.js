@@ -364,10 +364,7 @@ function parseJSONValue(value) {
                 }
                 const email = String(value.email || "").trim();
                 const label = String(value.label || "").trim() || email;
-                const credential =
-                    cookies_exp || email
-                        ? { cookie: finalCookie, ...(cookies_exp ? { cookies_exp } : {}), ...(email ? { email } : {}) }
-                        : finalCookie;
+                const credential = cookies_exp || email ? { cookie: finalCookie, ...(cookies_exp ? { cookies_exp } : {}), ...(email ? { email } : {}) } : finalCookie;
                 return [
                     {
                         provider,
@@ -432,7 +429,9 @@ function looksLikeJSONLine(line) {
  * Structured multi-account exports (arrays, {accounts:[...]}) stay supported.
  */
 function parseTextDocument(text, label = "import", { strictJSON = false } = {}) {
-    const body = String(text ?? "").replace(/^\uFEFF/, "").trim();
+    const body = String(text ?? "")
+        .replace(/^\uFEFF/, "")
+        .trim();
     if (!body) return [];
     try {
         return parseJSONValue(JSON.parse(body));

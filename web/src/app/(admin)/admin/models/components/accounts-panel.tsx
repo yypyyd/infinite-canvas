@@ -452,7 +452,8 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
                 <Space direction="vertical" style={{ width: "100%" }}>
                     <Typography.Text type="secondary">
                         粘贴 Access Token / Cookie / SSO / 完整多账号 JSON（数组、每行 JSON/NDJSON、或 accounts 数组包裹）；平台会自动识别。也可上传 .json / .txt / .ndjson / .jsonl / .zip（ZIP 内嵌套文本文件会递归识别多个 Adobe 等账号）。Adobe
-                        按当前格式入库：cookie 必填，arp_session_token 可选（兼容 x-arp-session-id 等别名）；email / ims_sid / 顶层 sherlockToken 忽略。Muse 支持原始 Cookie 或含 cookies / cookies_exp 的 JSON，包含 __Host-hatch_one_tap 时自动开启 One-Tap 免密续期。
+                        按当前格式入库：cookie 必填，arp_session_token 可选（兼容 x-arp-session-id 等别名）；email / ims_sid / 顶层 sherlockToken 忽略。Muse 支持原始 Cookie 或含 cookies / cookies_exp 的 JSON，包含 __Host-hatch_one_tap 时自动开启 One-Tap
+                        免密续期。
                     </Typography.Text>
                     <Input.TextArea rows={8} value={importText} onChange={(event) => setImportText(event.target.value)} placeholder="每行一条凭据" />
                     <Upload.Dragger

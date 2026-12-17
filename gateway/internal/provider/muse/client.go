@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -36,6 +37,7 @@ const (
 
 var (
 	ErrAuth               = errors.New("muse auth failed")
+	ErrNotActivated       = errors.New("muse account not activated")
 	ErrQuotaExhausted     = errors.New("muse quota exhausted")
 	ErrInvalidParams      = errors.New("muse invalid parameters")
 	ErrTemporaryUpstream  = errors.New("muse upstream temporary error")
@@ -53,10 +55,26 @@ type Client struct {
 	proxypool.EgressConfig
 
 	deviceID string
+	baseURL  string
+	nowFn    func() time.Time
 }
 
 func NewClient(proxy string) *Client {
 	return &Client{EgressConfig: proxypool.NewEgressConfig(proxy), deviceID: uuid.NewString()}
+}
+
+func (c *Client) baseOrigin() string {
+	if c != nil && strings.TrimSpace(c.baseURL) != "" {
+		return strings.TrimRight(strings.TrimSpace(c.baseURL), "/")
+	}
+	return origin
+}
+
+func (c *Client) now() time.Time {
+	if c != nil && c.nowFn != nil {
+		return c.nowFn()
+	}
+	return time.Now()
 }
 
 func (c *Client) egressProxy(account string) string {
@@ -72,9 +90,10 @@ func (c *Client) newHTTPClient(timeout time.Duration, account string) (*http.Cli
 }
 
 // IsMuseCookie identifies a muse.ai credential: a browser Cookie header that
-// carries the hatch_sess session cookie.
+// carries the hatch_sess session cookie or __Host-hatch_one_tap renewal token.
 func IsMuseCookie(value string) bool {
-	return cookieValue(normalizeCookie(value), "hatch_sess") != ""
+	cookies := ParseCookies(value)
+	return cookies[SessionCookie] != "" || cookies[OneTapCookie] != ""
 }
 
 func normalizeCookie(value string) string {
@@ -93,36 +112,36 @@ func normalizeCookie(value string) string {
 	return value
 }
 
-func cookieValue(cookie, name string) string {
-	for _, part := range strings.Split(cookie, ";") {
-		key, value, ok := strings.Cut(strings.TrimSpace(part), "=")
-		if ok && strings.EqualFold(strings.TrimSpace(key), name) {
-			return strings.TrimSpace(value)
-		}
-	}
-	return ""
-}
-
 func newRequestID() string { return uuid.NewString() }
 
 // apiJSON calls a muse.ai endpoint with the browser session and decodes the
 // JSON reply into out.
 func (c *Client) apiJSON(ctx context.Context, method, path, cookie string, payload any, out any) error {
-	cookie = normalizeCookie(cookie)
-	if cookie == "" {
-		return ErrAuth
+	_, err := c.apiJSONWithJar(ctx, method, path, cookie, nil, nil, payload, out)
+	return err
+}
+
+func (c *Client) apiJSONWithJar(ctx context.Context, method, path, cookie string, jar map[string]string, exp map[string]int64, payload any, out any) (bool, error) {
+	cookieHeader := ""
+	if jar != nil {
+		cookieHeader = SerializeCookies(jar)
+	} else {
+		cookieHeader = normalizeCookie(cookie)
+	}
+	if cookieHeader == "" {
+		return false, ErrAuth
 	}
 	var body io.Reader
 	if payload != nil {
 		encoded, err := json.Marshal(payload)
 		if err != nil {
-			return fmt.Errorf("%w: encode request: %v", ErrInvalidParams, err)
+			return false, fmt.Errorf("%w: encode request: %v", ErrInvalidParams, err)
 		}
 		body = bytes.NewReader(encoded)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, origin+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, c.baseOrigin()+path, body)
 	if err != nil {
-		return fmt.Errorf("%w: create request: %v", ErrTemporaryUpstream, err)
+		return false, fmt.Errorf("%w: create request: %v", ErrTemporaryUpstream, err)
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "*/*")
@@ -131,42 +150,56 @@ func (c *Client) apiJSON(ctx context.Context, method, path, cookie string, paylo
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	req.Header.Set("Sec-Fetch-Mode", "cors")
 	req.Header.Set("Sec-Fetch-Dest", "empty")
-	req.Header.Set("Cookie", cookie)
+	req.Header.Set("Cookie", cookieHeader)
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	client, err := c.newHTTPClient(apiTimeout, cookie)
+	egressKey := accountKeyFromContext(ctx, cookieHeader)
+	client, err := c.newHTTPClient(apiTimeout, egressKey)
 	if err != nil {
-		return err
+		return false, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrTemporaryUpstream, err)
+		return false, fmt.Errorf("%w: %v", ErrTemporaryUpstream, err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes))
 	if err != nil {
-		return fmt.Errorf("%w: read response: %v", ErrTemporaryUpstream, err)
+		return false, fmt.Errorf("%w: read response: %v", ErrTemporaryUpstream, err)
+	}
+	rotated := false
+	if jar != nil && resp.StatusCode >= 200 && resp.StatusCode <= 299 {
+		rotated = harvestResponseCookies(resp, jar, exp, c.now(), true)
 	}
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
-		return ErrAuth
+		return rotated, ErrAuth
 	case resp.StatusCode == http.StatusForbidden, resp.StatusCode == http.StatusProxyAuthRequired:
+		if resp.StatusCode == http.StatusForbidden {
+			var denied struct {
+				Type   string `json:"type"`
+				Reason string `json:"reason"`
+			}
+			if json.Unmarshal(raw, &denied) == nil && strings.EqualFold(strings.TrimSpace(denied.Type), "hatchAdmissionInvalidated") {
+				return rotated, fmt.Errorf("%w: %s", ErrNotActivated, strings.TrimSpace(denied.Reason))
+			}
+		}
 		// muse answers 403 for egress and region problems, not for an expired
 		// session, so it must never mark the account dead.
-		return fmt.Errorf("%w: upstream refused the egress (HTTP %d)", ErrTemporaryUpstream, resp.StatusCode)
+		return rotated, fmt.Errorf("%w: upstream refused the egress (HTTP %d)", ErrTemporaryUpstream, resp.StatusCode)
 	case resp.StatusCode >= 500 && resp.StatusCode < 600:
-		return fmt.Errorf("%w: %s HTTP %d", errGatewayUnavailable, path, resp.StatusCode)
+		return rotated, fmt.Errorf("%w: %s HTTP %d", errGatewayUnavailable, path, resp.StatusCode)
 	case resp.StatusCode < 200 || resp.StatusCode > 299:
-		return fmt.Errorf("%w: HTTP %d", ErrTemporaryUpstream, resp.StatusCode)
+		return rotated, fmt.Errorf("%w: HTTP %d", ErrTemporaryUpstream, resp.StatusCode)
 	}
 	if out == nil {
-		return nil
+		return rotated, nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("%w: decode response: %v", ErrTemporaryUpstream, err)
+		return rotated, fmt.Errorf("%w: decode response: %v", ErrTemporaryUpstream, err)
 	}
-	return nil
+	return rotated, nil
 }
 
 // FetchProfile validates the session against /api/auth/check. The upstream
@@ -281,22 +314,86 @@ func (c *Client) gatewayTokens(ctx context.Context, cookie, vmID string) (string
 }
 
 // openTunnel resolves the account's VM, mints a gateway token, and completes
-// the Noise handshake.
+// the Noise handshake. Any Set-Cookie rotation returned by /api/session,
+// /api/hatch/vm/wake, or /api/hatch/token is carried into subsequent steps and
+// flushed to the account context sink before returning.
 func (c *Client) openTunnel(ctx context.Context, cookie string) (*tunnel, error) {
-	cookie = normalizeCookie(cookie)
-	if cookie == "" {
+	ac, _ := accountContextFrom(ctx)
+	jar, exp := CleanCookies(ParseCookies(cookie), ac.cookiesExp)
+	initialCookie := SerializeCookies(jar)
+	if initialCookie == "" {
 		return nil, ErrAuth
 	}
+	initialExp := cloneExpMap(exp)
+	flushCookies := func() {
+		if ac.onUpdate == nil {
+			return
+		}
+		cleanCK, cleanExp := CleanCookies(jar, exp)
+		nextCookie := SerializeCookies(cleanCK)
+		if nextCookie != initialCookie || !maps.Equal(initialExp, cleanExp) {
+			ac.onUpdate(CookieUpdate{Cookie: nextCookie, CookiesExp: cleanExp})
+			initialCookie = nextCookie
+			initialExp = cloneExpMap(cleanExp)
+		}
+	}
+	defer flushCookies()
+
 	var session *vmSession
 	return retryGateway(ctx, func() (*tunnel, error) {
 		if session == nil {
-			var err error
-			session, err = c.readySession(ctx, cookie)
-			if err != nil {
+			var resolved vmSession
+			if _, err := c.apiJSONWithJar(ctx, http.MethodGet, "/api/session", "", jar, exp, nil, &resolved); err != nil {
 				return nil, err
 			}
+			if resolved.Status != "assigned" || strings.TrimSpace(resolved.VMID) == "" {
+				return nil, fmt.Errorf("%w: session status %q", ErrTemporaryUpstream, resolved.Status)
+			}
+			if !strings.EqualFold(resolved.VMState, "RUNNING") {
+				payload := map[string]any{
+					"vm_id":              resolved.VMID,
+					"retry_count":        0,
+					"connect_attempt_id": newRequestID(),
+				}
+				if _, err := c.apiJSONWithJar(ctx, http.MethodPost, "/api/hatch/vm/wake", "", jar, exp, payload, nil); err != nil {
+					return nil, err
+				}
+			}
+			session = &resolved
 		}
-		return c.connectGateway(ctx, cookie, session)
+		tokenPayload := map[string]any{
+			"vmAddress":     "wss://" + session.VMID + ".metaaivm.com/",
+			"vmName":        session.VMID,
+			"force_refresh": true,
+		}
+		var tokenReply struct {
+			Token       string `json:"token"`
+			NotaryToken string `json:"notary_token"`
+			NotaryCamel string `json:"notaryToken"`
+		}
+		if _, err := c.apiJSONWithJar(ctx, http.MethodPost, "/api/hatch/token", "", jar, exp, tokenPayload, &tokenReply); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(tokenReply.Token) == "" {
+			return nil, fmt.Errorf("%w: gateway token missing from response", ErrTemporaryUpstream)
+		}
+		notary := tokenReply.NotaryToken
+		if notary == "" {
+			notary = tokenReply.NotaryCamel
+		}
+		flushCookies()
+
+		query := url.Values{}
+		query.Set("vm_id", session.VMID)
+		query.Set("auth_token", tokenReply.Token)
+		if notary != "" {
+			query.Set("notary_token", notary)
+		}
+		query.Set("app_id", appID)
+		query.Set("app_version", appVersion)
+		query.Set("request_id", newRequestID())
+		wsURL := "wss://" + gatewayHost + noisePath + "?" + query.Encode()
+		return dialTunnel(ctx, wsURL, c.egressProxy(accountKeyFromContext(ctx, initialCookie)))
 	})
 }
 
@@ -314,22 +411,4 @@ func retryGateway(ctx context.Context, connect func() (*tunnel, error)) (*tunnel
 		case <-time.After(time.Duration(attempt+1) * 3 * time.Second):
 		}
 	}
-}
-
-func (c *Client) connectGateway(ctx context.Context, cookie string, session *vmSession) (*tunnel, error) {
-	token, notary, err := c.gatewayTokens(ctx, cookie, session.VMID)
-	if err != nil {
-		return nil, err
-	}
-	query := url.Values{}
-	query.Set("vm_id", session.VMID)
-	query.Set("auth_token", token)
-	if notary != "" {
-		query.Set("notary_token", notary)
-	}
-	query.Set("app_id", appID)
-	query.Set("app_version", appVersion)
-	query.Set("request_id", newRequestID())
-	wsURL := "wss://" + gatewayHost + noisePath + "?" + query.Encode()
-	return dialTunnel(ctx, wsURL, c.egressProxy(cookie))
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yypyyd/infinite-canvas/gateway/internal/model"
@@ -172,6 +173,11 @@ type TokenService struct {
 
 	grok *grok.Client
 	muse *muse.Client
+
+	// museRenewLocks serializes One-Tap / session cookie renewals per Muse
+	// account so concurrent maintenance sweeps, manual refreshes, and 401
+	// self-healing requests never double-spend a rotating One-Tap nonce.
+	museRenewLocks sync.Map
 
 	// sem caps concurrent background pending-probe goroutines (mirrors Python's
 	// 10-worker _quota_check_pool) so a big paste doesn't fire hundreds of
@@ -1047,25 +1053,47 @@ func (s *TokenService) ImportGrokToken(ctx context.Context, ssoToken, tokenID st
 }
 
 // ImportMuseCookie validates a browser Cookie header against muse.ai and stores
-// it as an active account. muse sessions cannot be refreshed from this process,
-// so a cookie that fails validation is rejected instead of imported.
-func (s *TokenService) ImportMuseCookie(ctx context.Context, cookie, tokenID string) (*model.TokenAccount, error) {
+// it as an active account. When __Host-hatch_one_tap is present and hatch_sess
+// is missing or already expired, it runs one native One-Tap exchange up front
+// before rejecting the import.
+func (s *TokenService) ImportMuseCookie(ctx context.Context, cookie string, cookiesExp map[string]int64, tokenID string) (*model.TokenAccount, error) {
 	s.applyProxy(ctx)
-	cookie = strings.TrimSpace(cookie)
+	cookie = muse.CleanCookieHeader(cookie)
+	_, cleanExp := muse.CleanCookies(muse.ParseCookies(cookie), cookiesExp)
 	if !muse.IsMuseCookie(cookie) {
 		return nil, errors.New("not a muse cookie")
 	}
 	if s.muse == nil {
 		return nil, errors.New("muse client not configured")
 	}
-	profile, err := s.muse.FetchProfile(ctx, cookie)
-	if err != nil {
-		return nil, err
-	}
 	if strings.TrimSpace(tokenID) == "" {
 		tokenID = newTokenID("muse")
 	}
+	museCtx := muse.WithAccountContext(ctx, tokenID, cleanExp, nil)
+	if muse.ParseCookies(cookie)[muse.SessionCookie] == "" {
+		res, otErr := s.muse.RenewOneTap(museCtx, tokenID, cookie, cleanExp)
+		if otErr != nil {
+			return nil, otErr
+		}
+		cookie = res.Cookie
+		cleanExp = res.CookiesExp
+	}
+	profile, err := s.muse.FetchProfile(museCtx, cookie)
+	if errors.Is(err, muse.ErrAuth) && muse.HasOneTapCookie(cookie) {
+		if res, otErr := s.muse.RenewOneTap(museCtx, tokenID, cookie, cleanExp); otErr == nil && res != nil && res.Cookie != "" {
+			cookie = res.Cookie
+			cleanExp = res.CookiesExp
+			profile, err = s.muse.FetchProfile(museCtx, cookie)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
 	meta := datatypes.JSONMap{"muse_viewer_id": stringValue(profile["user_id"])}
+	for k, v := range museExpiryMetaPatch(cookie, cleanExp, time.Time{}, true, now) {
+		meta[k] = v
+	}
 	item, err := s.createToken(ctx, "muse", tokenID, cookie, "active", meta)
 	if err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
@@ -1516,14 +1544,18 @@ func (s *TokenService) probeQuota(ctx context.Context, pool, id string) (map[str
 		}, nil
 	}
 
-	// muse exposes no allowance endpoint. The probe still validates the browser
-	// session so an expired cookie surfaces as an auth failure.
+	// muse exposes no allowance endpoint. Probing performs dual-layer session
+	// renewal (proactive/reactive One-Tap + 48h /api/session lease refresh) and
+	// persists any rotated cookies.
 	if poolToType(item.Pool) == "muse" && s.muse != nil {
-		data, err := s.muse.FetchCreditsBalance(ctx, item.Value)
+		_, _, err := s.RenewMuseAccount(ctx, item.ID, true, true)
 		if err != nil {
-			return nil, err
+			var unavail *muse.SessionUnavailableError
+			if !errors.As(err, &unavail) {
+				return nil, err
+			}
 		}
-		return unknownQuotaSnapshot(data), nil
+		return unknownQuotaSnapshot(map[string]any{"unknown": true}), nil
 	}
 
 	remaining, hasRemaining := jsonMapFloat(item.Meta, "cached_quota_remaining")

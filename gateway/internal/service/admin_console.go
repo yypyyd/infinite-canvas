@@ -566,11 +566,23 @@ func assembleAccountRow(account model.TokenAccount, bindings []model.AccountMode
 	} else if account.Status == "quota" || account.Status == "pending" || account.Fails > 0 || quotaState == "empty" {
 		health = "degraded"
 	}
-	sessionExpiresAt, sessionState := bytePlusSessionStatus(account, time.Now())
-	if sessionState == "expired" {
-		health = "unhealthy"
-	} else if sessionState == "expiring" && health == "healthy" {
-		health = "degraded"
+	sessionExpiresAt, sessionState := bytePlusSessionStatus(account, now)
+	var readinessDetail string
+	var museSession map[string]any
+	if account.Pool == "muse" {
+		sessionExpiresAt, sessionState, readinessDetail, museSession = museSessionStatus(account, now)
+		oneTapReady := boolValueWithDefault(museSession["one_tap_ready"], false)
+		if sessionState == "expired" && !oneTapReady {
+			health = "unhealthy"
+		} else if sessionState == "expiring" && health == "healthy" {
+			health = "degraded"
+		}
+	} else {
+		if sessionState == "expired" {
+			health = "unhealthy"
+		} else if sessionState == "expiring" && health == "healthy" {
+			health = "degraded"
+		}
 	}
 	label := strings.TrimSpace(account.AccountDisplayName)
 	if label == "" {
@@ -599,6 +611,12 @@ func assembleAccountRow(account model.TokenAccount, bindings []model.AccountMode
 			if health == "healthy" {
 				row["health"] = "degraded"
 			}
+		}
+	}
+	if account.Pool == "muse" {
+		row["muse_session"] = museSession
+		if readinessDetail != "" {
+			row["readiness_detail"] = readinessDetail
 		}
 	}
 	return row
@@ -652,7 +670,8 @@ func (s *AdminConsoleService) ImportAccount(ctx context.Context, input AccountIm
 		account, err = s.tokenSvc.ImportGrokToken(ctx, secret, "")
 
 	case "muse":
-		account, err = s.tokenSvc.ImportMuseCookie(ctx, secret, "")
+		secret = museCredentialSecret(input.Credential, credential, secret)
+		account, err = s.tokenSvc.ImportMuseCookie(ctx, secret, museCookiesExpFromCredential(input.Credential, credential), "")
 
 	}
 	if err != nil {
@@ -661,8 +680,17 @@ func (s *AdminConsoleService) ImportAccount(ctx context.Context, input AccountIm
 	if account == nil {
 		return nil, errors.New("provider did not return an account")
 	}
+	identityPatch := map[string]any{}
 	if label := strings.TrimSpace(input.Label); label != "" {
-		if updated, updateErr := s.tokens.Update(ctx, account.Pool, account.ID, map[string]any{"account_display_name": label}); updateErr == nil {
+		identityPatch["account_display_name"] = label
+	}
+	if account.Pool == "muse" && strings.TrimSpace(account.AccountEmail) == "" {
+		if email := firstMapString(credential, "email"); email != "" {
+			identityPatch["account_email"] = email
+		}
+	}
+	if len(identityPatch) > 0 {
+		if updated, updateErr := s.tokens.Update(ctx, account.Pool, account.ID, identityPatch); updateErr == nil {
 			account = updated
 		}
 	}
@@ -1384,10 +1412,15 @@ func cookieFromCredential(values map[string]any) string {
 	}
 	raw, ok := values["cookies"].([]any)
 	if !ok {
-		// Some browser exporters provide a name/value object instead of the
-		// conventional cookies[] array. Sort the keys so the normalized Cookie
-		// header and its account fingerprint stay stable across imports.
-		if cookieMap, mapOK := values["cookies_map"].(map[string]any); mapOK {
+		// Some browser exporters (and muse2api accounts.json) provide a
+		// name/value object under "cookies" or "cookies_map" instead of a
+		// cookies[] array. Sort the keys so the normalized Cookie header and
+		// its account fingerprint stay stable across imports.
+		cookieMap, mapOK := values["cookies"].(map[string]any)
+		if !mapOK {
+			cookieMap, mapOK = values["cookies_map"].(map[string]any)
+		}
+		if mapOK {
 			keys := make([]string, 0, len(cookieMap))
 			for name, value := range cookieMap {
 				if strings.TrimSpace(name) != "" && strings.TrimSpace(fmt.Sprint(value)) != "" {

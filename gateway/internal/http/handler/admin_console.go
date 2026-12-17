@@ -3,11 +3,13 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/muse"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/service"
 	"gorm.io/gorm"
 )
@@ -290,6 +292,21 @@ func adminConsoleError(c *gin.Context, err error) {
 		c.JSON(http.StatusBadRequest, gin.H{"detail": message})
 		return
 	}
+	switch {
+	case errors.Is(err, muse.ErrNotActivated):
+		c.JSON(http.StatusBadRequest, gin.H{"detail": "Muse 账号未激活或无工作区准入权限，请先在官网完成激活"})
+		return
+	case errors.Is(err, muse.ErrAuth), errors.Is(err, service.ErrProviderAuth):
+		c.JSON(http.StatusBadRequest, gin.H{"detail": "凭据无效或已过期"})
+		return
+	case errors.Is(err, muse.ErrInvalidParams):
+		c.JSON(http.StatusBadRequest, gin.H{"detail": "参数或代理配置无效"})
+		return
+	case errors.Is(err, muse.ErrTemporaryUpstream), errors.Is(err, service.ErrProviderTemporary):
+		c.JSON(http.StatusBadGateway, gin.H{"detail": "上游校验暂时不可用（出口受限或网络超时），请检查代理后重试"})
+		return
+	}
+	log.Printf("admin console %s %s failed: %s", c.Request.Method, c.FullPath(), service.PublicGenerationMessage(err))
 	// Provider errors and infrastructure errors can contain response bodies,
 	// bearer tokens, cookies, proxy URLs, or database details. Only the explicit
 	// validation messages above are safe to reflect to the administrator.

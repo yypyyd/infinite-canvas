@@ -546,6 +546,31 @@ func (s *V1Service) refreshAdobeToken(ctx context.Context, tokenID string) (mode
 	return *t, true
 }
 
+// refreshMuseToken silently renews a Muse account via One-Tap / /api/session
+// after a mid-flight 401 and returns the updated row so the caller can retry
+// once with the fresh cookie.
+func (s *V1Service) refreshMuseToken(ctx context.Context, tokenID, failedCookie string) (model.TokenAccount, bool) {
+	if s.refresh == nil {
+		return model.TokenAccount{}, false
+	}
+	account, err := s.refresh.RenewMuseAccount(ctx, tokenID, failedCookie)
+	if err != nil || account == nil || strings.TrimSpace(account.Value) == "" {
+		return model.TokenAccount{}, false
+	}
+	return *account, true
+}
+
+func (s *V1Service) museRequestContext(ctx context.Context, token model.TokenAccount) context.Context {
+	var onUpdate func(muse.CookieUpdate)
+	if s.refresh != nil {
+		accountID := token.ID
+		onUpdate = func(update muse.CookieUpdate) {
+			s.refresh.PersistMuseCookieUpdate(ctx, accountID, update)
+		}
+	}
+	return muse.WithAccountContext(ctx, token.ID, museCookiesExpFromMeta(token.Meta), onUpdate)
+}
+
 func (s *V1Service) ListModels(ctx context.Context, extended bool) ([]map[string]any, error) {
 	items, err := s.models.Routes().ListLogical(ctx, true)
 	if err != nil {
@@ -2249,7 +2274,12 @@ func (s *V1Service) OpenVideoContentRange(ctx context.Context, principal *APIPri
 		if acct == nil || strings.TrimSpace(acct.Value) == "" {
 			return nil, fmt.Errorf("%w: muse account no longer available for this video", ErrProviderTemporary)
 		}
-		data, ct, openErr := s.muse.OpenAsset(ctx, acct.Value, file)
+		data, ct, openErr := s.muse.OpenAsset(s.museRequestContext(ctx, *acct), acct.Value, file)
+		if errors.Is(openErr, muse.ErrAuth) {
+			if refreshed, ok := s.refreshMuseToken(ctx, acct.ID, acct.Value); ok {
+				data, ct, openErr = s.muse.OpenAsset(s.museRequestContext(ctx, refreshed), refreshed.Value, file)
+			}
+		}
 		if openErr != nil {
 			return nil, openErr
 		}
@@ -2525,7 +2555,12 @@ func (s *V1Service) OpenImageContent(ctx context.Context, principal *APIPrincipa
 		if acct == nil || strings.TrimSpace(acct.Value) == "" {
 			return nil, "", fmt.Errorf("%w: muse account no longer available for this image", ErrProviderTemporary)
 		}
-		data, ct, openErr := s.muse.OpenAsset(ctx, acct.Value, ev.File)
+		data, ct, openErr := s.muse.OpenAsset(s.museRequestContext(ctx, *acct), acct.Value, ev.File)
+		if errors.Is(openErr, muse.ErrAuth) {
+			if refreshed, ok := s.refreshMuseToken(ctx, acct.ID, acct.Value); ok {
+				data, ct, openErr = s.muse.OpenAsset(s.museRequestContext(ctx, refreshed), refreshed.Value, ev.File)
+			}
+		}
 		if openErr != nil {
 			return nil, "", openErr
 		}
@@ -3486,13 +3521,17 @@ func (s *V1Service) generateMuseImage(ctx context.Context, eventID string, model
 		DownloadResult: !noStore,
 	}
 	var imageURL string
+	var failedCookie string
 	data, err := s.runPoolWithFailover(ctx, eventID, "muse", active, "image", func(token model.TokenAccount) ([]byte, error) {
-		result, meta, genErr := s.muse.GenerateImage(ctx, token.Value, request)
+		failedCookie = token.Value
+		result, meta, genErr := s.muse.GenerateImage(s.museRequestContext(ctx, token), token.Value, request)
 		if genErr == nil {
 			imageURL = strings.TrimSpace(stringValue(meta["image_url"]))
 		}
 		return result, genErr
-	}, museErrClass, nil, true)
+	}, museErrClass, func(id string) (model.TokenAccount, bool) {
+		return s.refreshMuseToken(ctx, id, failedCookie)
+	}, true)
 	return data, imageURL, err
 }
 
@@ -3532,13 +3571,17 @@ func (s *V1Service) generateMuseVideo(ctx context.Context, eventID string, model
 		DownloadResult:  downloadResult,
 	}
 	var videoURL string
+	var failedCookie string
 	data, err := s.runPoolWithFailover(ctx, eventID, "muse", active, "video", func(token model.TokenAccount) ([]byte, error) {
-		result, meta, genErr := s.muse.GenerateVideo(ctx, token.Value, request)
+		failedCookie = token.Value
+		result, meta, genErr := s.muse.GenerateVideo(s.museRequestContext(ctx, token), token.Value, request)
 		if genErr == nil {
 			videoURL = strings.TrimSpace(stringValue(meta["video_url"]))
 		}
 		return result, genErr
-	}, museErrClass, nil, true)
+	}, museErrClass, func(id string) (model.TokenAccount, bool) {
+		return s.refreshMuseToken(ctx, id, failedCookie)
+	}, true)
 	return data, videoURL, err
 }
 

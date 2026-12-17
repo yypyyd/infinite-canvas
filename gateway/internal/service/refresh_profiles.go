@@ -10,6 +10,7 @@ import (
 	"github.com/yypyyd/infinite-canvas/gateway/internal/model"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/adobe"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/byteplus"
+	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/muse"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/repo"
 	"gorm.io/datatypes"
 )
@@ -261,4 +262,18 @@ func (s *RefreshProfileService) Update(ctx context.Context, id string, body map[
 
 func (s *RefreshProfileService) Delete(ctx context.Context, id string) error {
 	return s.profiles.Delete(ctx, id)
+}
+
+func (s *RefreshProfileService) RenewMuseAccount(ctx context.Context, id, failedCookie string) (*model.TokenAccount, error) {
+	if s == nil || s.tokenSvc == nil {
+		return nil, errors.New("muse refresh service not configured")
+	}
+	return s.tokenSvc.RenewMuseAccountOnAuth(ctx, id, failedCookie)
+}
+
+func (s *RefreshProfileService) PersistMuseCookieUpdate(ctx context.Context, id string, update muse.CookieUpdate) {
+	if s == nil || s.tokenSvc == nil {
+		return
+	}
+	s.tokenSvc.PersistMuseCookieUpdate(ctx, id, update)
 }

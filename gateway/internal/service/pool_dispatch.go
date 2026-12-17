@@ -770,9 +770,10 @@ func (s *V1Service) markTokenFailure(ctx context.Context, pool string, token mod
 		// grok is intentionally excluded: a grok sso can momentarily 401 while
 		// still valid (upstream blip / proxy / anti-bot), so an auth failure just
 		// fails over for this request without permanently killing the account.
-		// muse is included: its cookie cannot be refreshed from this request path,
-		// so a definitive auth failure means the session has to be re-imported.
-		if pool == "chatgpt" || pool == "byteplus" || pool == "muse" {
+		// muse accounts carrying __Host-hatch_one_tap are disabled inside
+		// RenewMuseAccountOnAuth only on confirmed auth rejection, so a
+		// transient One-Tap outage won't permanently kill a recoverable account.
+		if pool == "chatgpt" || pool == "byteplus" || (pool == "muse" && (s.refresh == nil || !muse.HasOneTapCookie(token.Value))) {
 			patch["status"] = "disabled"
 			patch["dead"] = true
 		}

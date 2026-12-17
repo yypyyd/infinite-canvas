@@ -86,7 +86,7 @@ func publicGenerationError(cause error) error {
 		return ErrConcurrencyFull
 	case errors.Is(cause, ErrProviderAuth), errors.Is(cause, adobe.ErrAuth), errors.Is(cause, adobe.ErrEntitlement),
 		errors.Is(cause, byteplus.ErrAuth), errors.Is(cause, chatgpt.ErrAuth),
-		errors.Is(cause, grok.ErrAuth), errors.Is(cause, muse.ErrAuth):
+		errors.Is(cause, grok.ErrAuth), errors.Is(cause, muse.ErrAuth), errors.Is(cause, muse.ErrNotActivated):
 		return ErrProviderAuth
 	case errors.Is(cause, ErrProviderQuota), errors.Is(cause, adobe.ErrQuotaExhausted),
 		errors.Is(cause, byteplus.ErrQuotaExhausted), errors.Is(cause, chatgpt.ErrQuotaExhausted),

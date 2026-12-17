@@ -42,6 +42,19 @@ export type GatewayAccountRoute = { id: string; route_id: string; model_id: stri
 
 export type GatewayQuotaBucket = { name: string; remaining: number | null; total: number | null; reserved: number; reset_at?: string; unit?: string; refreshed_at?: string; next_refresh_at?: string };
 
+export type GatewayMuseSession = {
+    one_tap_ready?: boolean;
+    one_tap_due?: boolean;
+    vml_expires_at?: string;
+    sess_expires_at?: string;
+    onetap_expires_at?: string;
+    last_keepalive_at?: string;
+    last_one_tap_at?: string;
+    renew_note?: string;
+    renew_error?: string;
+    vm_state?: string;
+};
+
 export type GatewayAccount = {
     id: string;
     provider: string;
@@ -58,12 +71,14 @@ export type GatewayAccount = {
     image_limited?: boolean;
     video_limited?: boolean;
     adobe_model_quotas?: Partial<Record<"image" | "video", { remaining: number; total: number; checked_at?: string } | null>>;
+    muse_session?: GatewayMuseSession;
     success_total: number;
     fail_total: number;
     consecutive_failures: number;
     last_used_at?: string;
     created_at?: string;
     session_expires_at?: string;
+    session_state?: string;
     readiness?: string;
     readiness_detail?: string;
 };

@@ -1,6 +1,6 @@
 "use client";
 
-import { DeleteOutlined, ExperimentOutlined, ImportOutlined, ReloadOutlined, SyncOutlined } from "@ant-design/icons";
+import { DeleteOutlined, ExperimentOutlined, ImportOutlined, InboxOutlined, ReloadOutlined, SyncOutlined } from "@ant-design/icons";
 import { Alert, Button, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Tooltip, Typography, Upload } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
@@ -11,7 +11,7 @@ import { gatewayApi, type GatewayAccount } from "@/services/api/gateway";
 import { formatTime, providerLabels, useGatewayAction, useGatewayQuery, useGatewayToken } from "../../account-pool/use-gateway";
 import { AccountTestModal } from "../../account-pool/accounts/account-test-modal";
 
-type ImportItem = { provider: string; credential: unknown };
+type ImportItem = { provider: string; credential: unknown; label?: string; source?: string };
 
 const healthColors: Record<string, string> = { healthy: "green", degraded: "orange", unhealthy: "red", active: "green", quota: "orange", pending: "blue", disabled: "default", dead: "red", busy: "gold" };
 const healthLabels: Record<string, string> = { healthy: "健康", degraded: "受限", unhealthy: "异常", active: "可用", quota: "额度耗尽", pending: "待验证", disabled: "已停用", dead: "凭据失效", busy: "忙碌" };
@@ -21,6 +21,17 @@ const quotaUnitLabels: Record<string, string> = { generations: "次", credits: "
 
 function formatQuota(remaining: number | null, total: number | null, unit = "") {
     return remaining == null ? "待查询" : `${remaining}${total == null ? "" : `/${total}`}${unit ? ` ${quotaUnitLabels[unit] || unit}` : ""}`;
+}
+
+function formatMuseRemaining(expiresAt?: string) {
+    if (!expiresAt) return "待保活";
+    const ms = Date.parse(expiresAt) - Date.now();
+    if (!Number.isFinite(ms)) return "待保活";
+    if (ms <= 0) return "已过期";
+    const hours = ms / 3_600_000;
+    if (hours >= 48) return `剩 ${Math.floor(hours / 24)} 天`;
+    if (hours >= 1) return `剩 ${Math.floor(hours)} 小时`;
+    return `剩 ${Math.max(1, Math.floor(ms / 60_000))} 分钟`;
 }
 
 const statusFilterOptions = [
@@ -44,8 +55,10 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
     const [importOpen, setImportOpen] = useState(false);
     const [importText, setImportText] = useState("");
     const [fileItems, setFileItems] = useState<ImportItem[]>([]);
+    const [uploadedFiles, setUploadedFiles] = useState<{ name: string; count: number }[]>([]);
     const [importWeight, setImportWeight] = useState(0);
     const [importing, setImporting] = useState(false);
+    const [importProgress, setImportProgress] = useState("");
     const [importResult, setImportResult] = useState("");
     const [testing, setTesting] = useState<GatewayAccount | null>(null);
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -65,23 +78,33 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
     const submitImport = async () => {
         if (!importItems.length) return setImportResult("未识别到可导入的账号凭据");
         setImporting(true);
+        setImportResult("");
         const failures: string[] = [];
         let succeeded = 0;
-        for (const item of importItems) {
+        for (let index = 0; index < importItems.length; index++) {
+            const item = importItems[index];
+            setImportProgress(`正在导入 ${index + 1} / ${importItems.length}…`);
             try {
-                const created = await gatewayApi.importAccount(token, { provider: item.provider, credential: item.credential });
+                const created = await gatewayApi.importAccount(token, {
+                    provider: item.provider,
+                    credential: item.credential,
+                    ...(item.label ? { label: item.label } : {}),
+                });
                 succeeded++;
                 if (importWeight && created.data?.id) await gatewayApi.updateAccount(token, created.data.id, { weight: importWeight });
             } catch (error) {
-                failures.push(`${item.provider}: ${error instanceof Error ? error.message : "导入失败"}`);
+                const name = item.label || item.source || item.provider;
+                failures.push(`${name}: ${error instanceof Error ? error.message : "导入失败"}`);
             }
         }
         setImporting(false);
+        setImportProgress("");
         await accounts.refetch();
         if (!failures.length) {
             setImportOpen(false);
             setImportText("");
             setFileItems([]);
+            setUploadedFiles([]);
             setImportResult("");
         } else setImportResult(`成功 ${succeeded} · 失败 ${failures.length} · ${failures.slice(0, 3).join("；")}`);
     };
@@ -258,6 +281,32 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
                         width: 280,
                         ellipsis: { showTitle: false },
                         render: (value: string, item: GatewayAccount) => {
+                            if (item.provider === "muse") {
+                                const session = item.muse_session;
+                                const summary = `会话${formatMuseRemaining(item.session_expires_at)} · ${session?.one_tap_ready ? "免密续期✓" : "仅48h保活"}`;
+                                const lines = [
+                                    `工作区租约 (hatch_vml)：${formatTime(session?.vml_expires_at)}`,
+                                    `主会话 (hatch_sess)：${formatTime(session?.sess_expires_at)}`,
+                                    `免密凭据 (__Host-hatch_one_tap)：${session?.one_tap_ready ? (session?.onetap_expires_at ? formatTime(session.onetap_expires_at) : "已就绪") : "未包含"}`,
+                                    `上次保活：${formatTime(session?.last_keepalive_at)}`,
+                                    session?.last_one_tap_at ? `上次免密续签：${formatTime(session.last_one_tap_at)}` : "",
+                                    session?.renew_note ? `状态：${session.renew_note}` : "",
+                                    session?.renew_error ? `最近异常：${session.renew_error}` : "",
+                                ].filter(Boolean);
+                                return (
+                                    <Tooltip
+                                        title={
+                                            <div>
+                                                {lines.map((line, index) => (
+                                                    <div key={index}>{line}</div>
+                                                ))}
+                                            </div>
+                                        }
+                                    >
+                                        <span className="block truncate tabular-nums">{summary}</span>
+                                    </Tooltip>
+                                );
+                            }
                             const quotas =
                                 item.provider === "adobe"
                                     ? (["image", "video"] as const).map((kind) => {
@@ -360,8 +409,15 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
                                 <Button type="text" size="small" icon={<ExperimentOutlined />} disabled={Boolean(busyIds[item.id])} onClick={() => setTesting(item)}>
                                     测试
                                 </Button>
-                                <Tooltip title="刷新额度">
-                                    <Button type="text" size="small" icon={<SyncOutlined />} loading={Boolean(busyIds[item.id])} disabled={batching} onClick={() => void runOnAccount(item.id, (t) => gatewayApi.refreshQuota(t, item.id), "额度已刷新")} />
+                                <Tooltip title={item.provider === "muse" ? "续期并检测会话" : "刷新额度"}>
+                                    <Button
+                                        type="text"
+                                        size="small"
+                                        icon={<SyncOutlined />}
+                                        loading={Boolean(busyIds[item.id])}
+                                        disabled={batching}
+                                        onClick={() => void runOnAccount(item.id, (t) => gatewayApi.refreshQuota(t, item.id), item.provider === "muse" ? "会话已续期" : "额度已刷新")}
+                                    />
                                 </Tooltip>
                                 <Popconfirm
                                     title="删除该账号？"
@@ -396,24 +452,57 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
                 <Space direction="vertical" style={{ width: "100%" }}>
                     <Typography.Text type="secondary">
                         粘贴 Access Token / Cookie / SSO / 完整多账号 JSON（数组、每行 JSON/NDJSON、或 accounts 数组包裹）；平台会自动识别。也可上传 .json / .txt / .ndjson / .jsonl / .zip（ZIP 内嵌套文本文件会递归识别多个 Adobe 等账号）。Adobe
-                        按当前格式入库：cookie 必填，arp_session_token 可选（兼容 x-arp-session-id 等别名）；email / ims_sid / 顶层 sherlockToken 忽略。
+                        按当前格式入库：cookie 必填，arp_session_token 可选（兼容 x-arp-session-id 等别名）；email / ims_sid / 顶层 sherlockToken 忽略。Muse 支持原始 Cookie 或含 cookies / cookies_exp 的 JSON，包含 __Host-hatch_one_tap 时自动开启 One-Tap 免密续期。
                     </Typography.Text>
                     <Input.TextArea rows={8} value={importText} onChange={(event) => setImportText(event.target.value)} placeholder="每行一条凭据" />
-                    <Upload
+                    <Upload.Dragger
                         multiple
                         accept=".json,.txt,.ndjson,.jsonl,.zip,application/json,application/zip,text/plain"
                         showUploadList={false}
+                        disabled={importing}
                         beforeUpload={async (file) => {
-                            const items = (await parseCredentialFile(file)) as ImportItem[];
-                            setFileItems((previous) => [...previous, ...items]);
+                            try {
+                                const items = (await parseCredentialFile(file)) as ImportItem[];
+                                setFileItems((previous) => [...previous, ...items]);
+                                setUploadedFiles((previous) => [...previous, { name: file.name, count: items.length }]);
+                                setImportResult("");
+                            } catch (error) {
+                                setImportResult(`${file.name}: ${error instanceof Error ? error.message : "文件解析失败"}`);
+                            }
                             return false;
                         }}
                     >
-                        <Button>选择文件</Button>
-                    </Upload>
+                        <p className="ant-upload-drag-icon">
+                            <InboxOutlined />
+                        </p>
+                        <p className="ant-upload-text">点击或拖拽上传 .zip 压缩包 / .json / .txt / .ndjson</p>
+                        <p className="ant-upload-hint">支持直接上传含多个账号 JSON 文件的 ZIP 压缩包（自动递归解压并过滤无关文件）</p>
+                    </Upload.Dragger>
+                    {uploadedFiles.length ? (
+                        <Space wrap align="center">
+                            {uploadedFiles.map((file, index) => (
+                                <Tag key={`${file.name}-${index}`} color="green">
+                                    {file.name}（识别 {file.count} 个）
+                                </Tag>
+                            ))}
+                            <Button
+                                size="small"
+                                type="link"
+                                disabled={importing}
+                                onClick={() => {
+                                    setFileItems([]);
+                                    setUploadedFiles([]);
+                                    setImportResult("");
+                                }}
+                            >
+                                清空已选文件
+                            </Button>
+                        </Space>
+                    ) : null}
                     <Space>
                         <Typography.Text>导入后权重</Typography.Text>
                         <InputNumber min={-1000} max={1000} value={importWeight} onChange={(value) => setImportWeight(Number(value) || 0)} />
+                        {importProgress ? <Typography.Text type="secondary">{importProgress}</Typography.Text> : null}
                     </Space>
                     <Space wrap>
                         {Object.entries(importItems.reduce<Record<string, number>>((counts, item) => ({ ...counts, [item.provider]: (counts[item.provider] || 0) + 1 }), {})).map(([name, count]) => (

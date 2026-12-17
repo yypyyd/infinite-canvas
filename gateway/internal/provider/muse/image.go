@@ -112,7 +112,26 @@ func (c *Client) runMediaTurn(ctx context.Context, cookie, promptText string, re
 		}
 	}
 
-	t, err := c.openTunnel(ctx, cookie)
+	latestCookie := cookie
+	if ac, ok := accountContextFrom(ctx); ok {
+		parentUpdate := ac.onUpdate
+		ctx = WithAccountContext(ctx, ac.accountID, ac.cookiesExp, func(update CookieUpdate) {
+			if update.Cookie != "" {
+				latestCookie = update.Cookie
+			}
+			if parentUpdate != nil {
+				parentUpdate(update)
+			}
+		})
+	} else {
+		ctx = WithAccountContext(ctx, "", nil, func(update CookieUpdate) {
+			if update.Cookie != "" {
+				latestCookie = update.Cookie
+			}
+		})
+	}
+
+	t, err := c.openTunnel(ctx, latestCookie)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -260,9 +279,9 @@ func (c *Client) runMediaTurn(ctx context.Context, cookie, promptText string, re
 	var detected string
 	for attempt := 0; attempt < 2; attempt++ {
 		if workspacePath, ok := workspacePathOf(raw); ok {
-			asset, detected, err = c.readWorkspaceFile(readCtx, cookie, workspacePath)
+			asset, detected, err = c.readWorkspaceFile(readCtx, latestCookie, workspacePath)
 		} else {
-			asset, detected, err = c.OpenAsset(readCtx, cookie, assetURL)
+			asset, detected, err = c.OpenAsset(readCtx, latestCookie, assetURL)
 		}
 		if err == nil {
 			break

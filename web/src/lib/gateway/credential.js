@@ -98,13 +98,89 @@ function cookieFromObject(value) {
             .map((cookie) => `${cookie.name}=${cookie.value}`)
             .join("; ");
     }
+    if (value.cookies && typeof value.cookies === "object") {
+        return Object.entries(value.cookies)
+            .filter(([name, cookieValue]) => name && cookieValue != null && String(cookieValue).trim() !== "")
+            .map(([name, cookieValue]) => `${name}=${String(cookieValue).trim()}`)
+            .join("; ");
+    }
     return "";
+}
+
+const MUSE_EPHEMERAL_COOKIES = new Set([
+    "hatch_native_auth_csrf",
+    "hatch_native_auth_state",
+    "hatch_native_auth_temp",
+    "hatch_native_auth_save_login",
+    "hatch_native_auth_provider_sso",
+    "hatch_native_auth_provider_disclosure",
+    "hatch_native_auth_provider_completion",
+    "oauth_csrf_token",
+    "hatch_post_login_oauth_url",
+]);
+
+function isMuseCookieDomain(domain) {
+    const host = String(domain || "")
+        .trim()
+        .toLowerCase()
+        .replace(/^\.+/, "");
+    return host === "muse.ai" || host.endsWith(".muse.ai");
+}
+
+function museCookieArrayResult(items) {
+    if (!Array.isArray(items) || !items.length) return { cookie: "", cookies_exp: null };
+    const hasMuseDomain = items.some((item) => item && typeof item === "object" && isMuseCookieDomain(item.domain));
+    const pairs = [];
+    const seen = new Set();
+    const exp = {};
+    for (const item of items) {
+        if (!item || typeof item !== "object") continue;
+        if (hasMuseDomain && !isMuseCookieDomain(item.domain)) continue;
+        const name = String(item.name || "").trim();
+        const val = String(item.value ?? "").trim();
+        if (!name || !val || MUSE_EPHEMERAL_COOKIES.has(name) || seen.has(name)) continue;
+        seen.add(name);
+        pairs.push(`${name}=${val}`);
+        const ts = Math.floor(Number(item.expirationDate ?? item.expires ?? item.expiry) || 0);
+        if (ts > 0) exp[name] = ts;
+    }
+    return {
+        cookie: pairs.join("; "),
+        cookies_exp: Object.keys(exp).length ? exp : null,
+    };
+}
+
+function cookieExpiresFromValue(value) {
+    const out = {};
+    const readMap = (source) => {
+        if (!source || typeof source !== "object" || Array.isArray(source)) return;
+        for (const [name, raw] of Object.entries(source)) {
+            const ts = Math.floor(Number(raw) || 0);
+            if (name && ts > 0) out[name] = ts;
+        }
+    };
+    const readArray = (items) => {
+        if (!Array.isArray(items)) return;
+        for (const item of items) {
+            if (!item || typeof item !== "object" || !item.name) continue;
+            const ts = Math.floor(Number(item.expirationDate ?? item.expires ?? item.expiry) || 0);
+            if (ts > 0) out[item.name] = ts;
+        }
+    };
+    if (Array.isArray(value)) {
+        readArray(value);
+    } else if (value && typeof value === "object") {
+        readMap(value.cookies_exp);
+        readMap(value.expires);
+        readArray(value.cookies);
+    }
+    return Object.keys(out).length ? out : null;
 }
 
 function cookieProvider(value) {
     const cookie = String(value || "");
     if (/(?:^|;\s*)OUID=[^;]+/i.test(cookie) && /(?:^|;\s*)ouss=[^;]+/i.test(cookie)) return "oreate";
-    if (/(?:^|;\s*)hatch_sess=[^;]+/i.test(cookie)) return "muse";
+    if (/(?:^|;\s*)(?:hatch_sess|__Host-hatch_one_tap)=[^;]+/i.test(cookie)) return "muse";
     const cookies = cookie
         .split(";")
         .map((part) => {
@@ -240,7 +316,14 @@ function grokCredentials(value) {
 
 function parseJSONValue(value) {
     if (Array.isArray(value) && value.length && value.every((item) => item && typeof item === "object" && "name" in item && "value" in item)) {
-        return classifyString(value.map((cookie) => `${cookie.name}=${cookie.value}`).join("; "));
+        const cookie = value.map((item) => `${item.name}=${item.value}`).join("; ");
+        if (cookieProvider(cookie) === "muse") {
+            const filtered = museCookieArrayResult(value);
+            const finalCookie = cookieProvider(filtered.cookie) === "muse" ? filtered.cookie : cookie;
+            const cookies_exp = filtered.cookies_exp || cookieExpiresFromValue(value);
+            return [{ provider: "muse", credential: cookies_exp ? { cookie: finalCookie, cookies_exp } : finalCookie }];
+        }
+        return classifyString(cookie);
     }
     if (Array.isArray(value)) return value.flatMap((item) => parseJSONValue(item));
 
@@ -266,6 +349,30 @@ function parseJSONValue(value) {
                     {
                         provider,
                         credential: arpSessionToken ? { cookie, arp_session_token: arpSessionToken } : { cookie },
+                    },
+                ];
+            }
+            if (provider === "muse") {
+                let finalCookie = cookie;
+                let cookies_exp = cookieExpiresFromValue(value);
+                if (Array.isArray(value.cookies)) {
+                    const filtered = museCookieArrayResult(value.cookies);
+                    if (cookieProvider(filtered.cookie) === "muse") {
+                        finalCookie = filtered.cookie;
+                        cookies_exp = filtered.cookies_exp || cookies_exp;
+                    }
+                }
+                const email = String(value.email || "").trim();
+                const label = String(value.label || "").trim() || email;
+                const credential =
+                    cookies_exp || email
+                        ? { cookie: finalCookie, ...(cookies_exp ? { cookies_exp } : {}), ...(email ? { email } : {}) }
+                        : finalCookie;
+                return [
+                    {
+                        provider,
+                        ...(label ? { label } : {}),
+                        credential,
                     },
                 ];
             }
@@ -325,7 +432,7 @@ function looksLikeJSONLine(line) {
  * Structured multi-account exports (arrays, {accounts:[...]}) stay supported.
  */
 function parseTextDocument(text, label = "import", { strictJSON = false } = {}) {
-    const body = String(text ?? "").trim();
+    const body = String(text ?? "").replace(/^\uFEFF/, "").trim();
     if (!body) return [];
     try {
         return parseJSONValue(JSON.parse(body));
@@ -398,12 +505,23 @@ function parseCredentialFileBytes(bytes, filename = "accounts.json") {
             },
         });
         if (limitError) throw new Error(limitError);
-        for (const [name, content] of Object.entries(files)) {
-            items.push(...parseTextDocument(strFromU8(content), name, { strictJSON: IMPORT_TEXT_EXT.test(name) && /\.(json|ndjson|jsonl)$/i.test(name) }));
+        const entryNames = Object.keys(files).sort();
+        for (const name of entryNames) {
+            const content = files[name];
+            const strictJSON = IMPORT_TEXT_EXT.test(name) && /\.(json|ndjson|jsonl)$/i.test(name);
+            try {
+                const parsed = parseTextDocument(strFromU8(content), name, { strictJSON });
+                for (const item of parsed) {
+                    items.push(item.source ? item : { ...item, source: name });
+                }
+            } catch {
+                // Skip non-credential or malformed entries inside a multi-file ZIP
+                // so one stray file does not discard valid account JSONs.
+            }
         }
     } else {
         const strictJSON = /\.(json|ndjson|jsonl)$/i.test(filename);
-        items = parseTextDocument(strFromU8(data), filename, { strictJSON });
+        items = parseTextDocument(strFromU8(data), filename, { strictJSON }).map((item) => (item.source ? item : { ...item, source: filename }));
     }
 
     items = uniqueCredentialImports(items);

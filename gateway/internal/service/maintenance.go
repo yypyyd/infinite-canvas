@@ -36,6 +36,7 @@ type MaintenanceService struct {
 	lastMediaPrune  time.Time
 	quotaRecoverAge time.Duration
 	quotaRefreshing atomic.Bool
+	museRefreshing  atomic.Bool
 }
 
 func NewMaintenanceService(tokens *repo.TokenRepository, tokenSvc *TokenService, events *repo.EventRepository, refresh *RefreshProfileService, settings *repo.SiteSettingRepository, models *repo.ModelRepository, store *storage.Client, recovery *V1Service) *MaintenanceService {
@@ -123,6 +124,22 @@ func (m *MaintenanceService) refreshDueQuota(ctx context.Context) {
 	}()
 }
 
+// renewDueMuseAccounts sweeps enabled Muse accounts asynchronously so slow
+// upstream renewals never block the 60s maintenance tick.
+func (m *MaintenanceService) renewDueMuseAccounts(ctx context.Context) {
+	if m.tokenSvc == nil || !m.museRefreshing.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer m.museRefreshing.Store(false)
+		if n, err := m.tokenSvc.RenewDueMuseAccounts(ctx); err != nil {
+			log.Printf("maintenance: renew_muse failed")
+		} else if n > 0 {
+			log.Printf("maintenance: renewed %d muse cookie(s)", n)
+		}
+	}()
+}
+
 func (m *MaintenanceService) tick(ctx context.Context) {
 	m.reconcileInterruptedDispatches(ctx)
 	m.resumeAcceptedImages(ctx)
@@ -171,7 +188,7 @@ func (m *MaintenanceService) tick(ctx context.Context) {
 		m.tokenSvc.ReprobeStalePendingAdobe(ctx, m.stalePending)
 	}
 
-	// 2. Auto-renew Adobe cookies whose refresh interval has elapsed.
+	// 2. Auto-renew Adobe/BytePlus cookie profiles whose refresh interval has elapsed.
 	if m.refresh != nil {
 		if n, err := m.refresh.RefreshDue(ctx); err != nil {
 			log.Printf("maintenance: refresh_due failed")
@@ -179,6 +196,9 @@ func (m *MaintenanceService) tick(ctx context.Context) {
 			log.Printf("maintenance: refreshed %d cookie profile(s)", n)
 		}
 	}
+
+	// 2a. Auto-renew Muse cookies (48h hatch_vml keepalive + 30d/90d One-Tap).
+	m.renewDueMuseAccounts(ctx)
 
 	// 3. Fail long-pending events so credential tasks do not remain stuck after a
 	//    process restart. 2API has no downstream credit debit/refund path.

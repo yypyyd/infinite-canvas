@@ -14,6 +14,11 @@ export function buildAgentCanvasContext(state: AgentCanvasState, selected: strin
         defaults: {
             imageModel: config.imageModel || config.model,
             videoModel: config.videoModel || config.model,
+            audioModel: config.audioModel || "",
+            audioVoice: config.audioVoice || "",
+            audioFormat: config.audioFormat || "",
+            audioSpeed: config.audioSpeed || "",
+            audioInstructions: config.audioInstructions || "",
             size: config.size,
             quality: config.quality,
             resolution: config.vquality,

@@ -10,8 +10,8 @@ import (
 const defaultVideoTurnTimeout = 15 * time.Minute
 
 // VideoRequest mirrors the provider-neutral video request. muse's native video
-// tool produces a ~10s 720p clip with synthesized audio and accepts natural-
-// language aspect ratio and reference images (up to 4).
+// tool produces a ~10s or ~30s 720p clip with synthesized audio and accepts
+// natural-language aspect ratio, duration, and reference images (up to 4).
 type VideoRequest struct {
 	Model           string
 	Prompt          string

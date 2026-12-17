@@ -200,7 +200,22 @@ func agentRunTranscript(steps []model.AgentStep, compact, textOnly bool) []agent
 		}
 		pending, toolMessages = nil, nil
 	}
-	for _, step := range steps {
+	// 长成片流程中对较早的只读/计划步骤自动压缩，保留最近步骤完整信息，防止上下文膨胀失忆。
+	toolIndices := make([]int, 0, len(steps))
+	latestSkillIdx := map[string]int{}
+	for idx, step := range steps {
+		if step.Type == model.AgentStepTypeTool && (step.Status == model.AgentStepStatusCompleted || step.Status == model.AgentStepStatusFailed) {
+			toolIndices = append(toolIndices, idx)
+			if step.ToolName == "skill.read" {
+				latestSkillIdx[step.Input] = idx
+			}
+		}
+	}
+	staleCutoff := -1
+	if !compact && len(toolIndices) > 10 {
+		staleCutoff = toolIndices[len(toolIndices)-8]
+	}
+	for idx, step := range steps {
 		if step.Type == model.AgentStepTypeCompletion {
 			flush()
 			if step.Status != model.AgentStepStatusCompleted {
@@ -223,7 +238,13 @@ func agentRunTranscript(steps []model.AgentStep, compact, textOnly bool) []agent
 		}
 		callID := agentTranscriptCallID(step.ToolCallID)
 		pending.ToolCalls = append(pending.ToolCalls, agentChatToolCall{ID: callID, Type: "function", Function: agentChatToolFunction{Name: agentToolAlias(step.ToolName), Arguments: step.Input}})
-		toolMessages = append(toolMessages, agentChatMessage{Role: "tool", ToolCallID: callID, Content: agentTranscriptToolContent(step, compact)})
+		compactStep := compact
+		if !compactStep && staleCutoff >= 0 && idx < staleCutoff {
+			if step.ToolName == "canvas.read" || step.ToolName == "canvas.plan" || (step.ToolName == "skill.read" && latestSkillIdx[step.Input] != idx) {
+				compactStep = true
+			}
+		}
+		toolMessages = append(toolMessages, agentChatMessage{Role: "tool", ToolCallID: callID, Content: agentTranscriptToolContent(step, compactStep)})
 	}
 	flush()
 	if textOnly && len(result) > 1 {

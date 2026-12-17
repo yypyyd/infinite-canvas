@@ -2,7 +2,30 @@
 
 import { useEffect, useState } from "react";
 import { theme as antdTheme } from "antd";
-import { Bookmark, BookOpen, Brain, ChevronDown, Clapperboard, Eye, ImageIcon, LayoutGrid, Link2, ListChecks, LoaderCircle, MessageCircleQuestion, PencilLine, ScanSearch, SlidersHorizontal, Sparkles, Trash2, Type } from "lucide-react";
+import {
+    Bookmark,
+    BookOpen,
+    Brain,
+    Camera,
+    ChevronDown,
+    Clapperboard,
+    Eye,
+    Film,
+    Grid2x2,
+    ImageIcon,
+    LayoutGrid,
+    Link2,
+    ListChecks,
+    LoaderCircle,
+    MessageCircleQuestion,
+    PencilLine,
+    ScanSearch,
+    SlidersHorizontal,
+    Sparkles,
+    Trash2,
+    Type,
+    Volume2,
+} from "lucide-react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { cn } from "@/lib/utils";
@@ -21,7 +44,11 @@ const STAGE_ICONS: Record<CanvasAssistantStage["kind"], typeof Sparkles> = {
     inspect: Eye,
     image: ImageIcon,
     image_edit: ImageIcon,
+    split_grid: Grid2x2,
     video: Clapperboard,
+    extract_frame: Camera,
+    audio: Volume2,
+    compose: Film,
     arrange: LayoutGrid,
     text: Type,
     config: SlidersHorizontal,

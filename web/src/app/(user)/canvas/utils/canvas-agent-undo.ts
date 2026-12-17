@@ -22,7 +22,7 @@ export function createAgentPatch(name: AgentToolName, result: AgentToolResult, b
         return patch;
     }
     const batch = name === "canvas.apply_ops";
-    const createdIds = new Set(result.images?.map((item) => item.nodeId) || (result.video ? [result.video.nodeId] : name === "canvas.add_text" || name === "canvas.add_config" ? [result.nodeId!] : []));
+    const createdIds = new Set(result.images?.map((item) => item.nodeId) || (result.video ? [result.video.nodeId] : result.audio ? [result.audio.nodeId] : name === "canvas.add_text" || name === "canvas.add_config" ? [result.nodeId!] : []));
     const ids = batch || name === "canvas.arrange" ? new Set(result.nodeIds) : name === "canvas.update_text" ? [result.nodeId!] : createdIds;
     const previousNodes = new Map(before.nodes.map((node) => [node.id, node]));
     const nextNodes = new Map(after.nodes.map((node) => [node.id, node]));

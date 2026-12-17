@@ -1,0 +1,11 @@
+### 当前视频模型专属配方：Kling 4.0
+- **语言与素材编号**：画面描写用**英文**，角色台词保留原语种放双引号内；参考图/视频按传入顺序严格写 `@Image1`、`@Image2`、`@Video1`，**不混用 `@图片1`**。
+- **推荐四段结构**（无参考素材时省去 `[Asset Roles]`）：
+  - `[Asset Roles]` 逐一说明每个 `@ImageN` 的职责（首帧构图、角色脸与服装、场景布局）并指出不要带入的无关元素。
+  - `[Overall Settings]` 写明画幅、单镜或多镜总时长、画风媒介、光线、景别运镜；**不需要自带字幕和配乐时必须写 `No subtitles, no background music.`**（Kling 4.0 默认会自己乱加字幕和 BGM！）。
+  - `[Sequence of Events]` 按时间轴铺满镜长：`0–2 s: ... 2–4 s: ... 4 s–end: ...`。
+  - `[Audio]` 写明谁用什么语种与语气说原语种台词、环境声与动作音效（同框不说话的角色写 `listens silently with lips closed`）。
+- **关键实测防坑**：
+  - Kling 4.0 默认开启智能分镜：**单镜必须写 `one continuous N-second shot`**，防止模型中途自行硬切。
+  - 多镜合生时在 `[Overall Settings]` 写 `hard cuts at 3.0 and 6.0 seconds`，在 `[Sequence of Events]` 写 `SHOT 1 — 0.0–3.0s:` 逐镜衔接。
+  - 传入分镜故事板图时必须写明输出全屏连续成片画面、不要出现宫格分割线或批注文字。

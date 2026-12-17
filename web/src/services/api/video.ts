@@ -5,7 +5,8 @@ import { defaultVideoDurations, defaultVideoRatios, defaultVideoResolutions, nor
 import { resolveMediaUrl, storedMediaFile, uploadMediaFile, type UploadedFile } from "@/services/file-storage";
 import { imageToDataUrl } from "@/services/image-storage";
 import { requestImageQuestion, type ChatCompletionMessage } from "@/services/api/image";
-import { authorizationHeaders, organizationHeaders } from "@/services/api/request";
+import { apiPost, authorizationHeaders, organizationHeaders } from "@/services/api/request";
+import type { CanvasComposeSpec } from "@/services/api/agent";
 import { useConfigStore, type AiConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import type { ReferenceImage } from "@/types/image";
@@ -22,6 +23,11 @@ const VIDEO_POLL_TIMEOUT_MS = 30 * 60 * 1000;
 export type VideoGenerationResult = { blob?: Blob; url?: string; storageKey?: string; bytes?: number; mimeType?: string };
 export type VideoCreativeMode = "analysis" | "viral";
 export type VideoCreativeResult = { analysis: string; script: string; videoPrompt: string; frames: string[] };
+export type CanvasComposeResponse = { storageKey: string; durationMs: number; width: number; height: number; spec: CanvasComposeSpec };
+
+export function requestCanvasCompose(spec: CanvasComposeSpec) {
+    return apiPost<CanvasComposeResponse>("/api/v1/canvas/compose", spec);
+}
 
 export async function requestVideoCreativeAnalysis(config: AiConfig, sourceUrl: string, mode: VideoCreativeMode, context: { platform: string; audience?: string; sellingPoint?: string }, options?: RequestOptions): Promise<VideoCreativeResult> {
     const frames = await extractVideoKeyFrames(sourceUrl, 6, options?.signal);

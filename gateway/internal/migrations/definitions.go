@@ -2283,4 +2283,12 @@ ON CONFLICT (account_id, model_route_id) DO NOTHING;
 CREATE INDEX IF NOT EXISTS idx_dispatch_route_account
     ON dispatch_attempts (model_route_id, account_id);
 `,
+	"000055_muse_video_durations.sql": `-- Extend Muse video route duration choices to include 30s.
+UPDATE model_routes
+SET capabilities = (
+    SELECT jsonb_agg(jsonb_set(profile, '{durations}', '["10s","30s"]'::jsonb) ORDER BY ordinal)
+    FROM jsonb_array_elements(capabilities) WITH ORDINALITY AS items(profile, ordinal)
+), updated_at = NOW()
+WHERE id = 'video.muse-video.muse';
+`,
 }

@@ -51,7 +51,7 @@ WORKDIR /app
 # postgresql 提供内置账号池的嵌入式数据库：幻图使用 SQLite 且未配置 POOL_POSTGRES_DSN 时，
 # 入口脚本在容器内启动它（仅 Unix socket，数据在 /app/data/pool-postgres）。
 # 去掉 PostgreSQL 的 LLVM JIT（约 130MB），入口脚本以 jit=off 启动嵌入式库。
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates default-mysql-client postgresql postgresql-client ffmpeg \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates default-mysql-client postgresql postgresql-client ffmpeg fonts-wqy-zenhei \
  && rm -f /usr/lib/postgresql/*/lib/llvmjit* && rm -rf /usr/lib/postgresql/*/lib/bitcode \
  && dpkg -r --force-depends libllvm14 libz3-4 \
  && rm -rf /var/lib/apt/lists/*

@@ -10,7 +10,7 @@ import { saveAs } from "file-saver";
 import { requestEdit, requestGeneration, requestImageQuestion } from "@/services/api/image";
 import { fetchGenerationTaskRecovery } from "@/services/api/generation-task";
 import { requestAudioGeneration, storeGeneratedAudio } from "@/services/api/audio";
-import { requestVideoCreativeAnalysis, requestVideoGeneration, storeGeneratedVideo, type VideoCreativeMode } from "@/services/api/video";
+import { requestCanvasCompose, requestVideoCreativeAnalysis, requestVideoGeneration, storeGeneratedVideo, type VideoCreativeMode } from "@/services/api/video";
 import {
     GENERATION_HISTORY_CHANGED_EVENT,
     readCanvasImageGenerationResults,
@@ -24,7 +24,7 @@ import { workspaceFileUrl } from "@/services/api/workspace";
 import { clearWorkspaceProjectConflict, workspaceOwnerId } from "@/services/workspace-changes";
 import { defaultConfig, resolveSavedModel, type AiConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { resolveImageUrl, storeGeneratedImage, uploadImage, type UploadedImage } from "@/services/image-storage";
-import { resolveMediaUrl, uploadMediaFile, type UploadedFile } from "@/services/file-storage";
+import { resolveMediaUrl, storedMediaFile, uploadMediaFile, type UploadedFile } from "@/services/file-storage";
 import { nanoid } from "nanoid";
 import { getDataUrlByteSize, normalizeImageCount, readImageMeta } from "@/lib/image-utils";
 import { supportsImageQuality, supportsImageReferences, type ImageModelDefinition } from "@/lib/image-model-capabilities";
@@ -103,6 +103,7 @@ import {
     CANVAS_AGENT_RUN_REVERTED_EVENT,
     type CanvasAgentOverlayState,
     CanvasNodeType,
+    type CanvasAssistantAudio,
     type CanvasAssistantGenerationPlaceholder,
     type CanvasAssistantImage,
     type CanvasAssistantSession,
@@ -3661,20 +3662,20 @@ function InfiniteCanvasPage() {
     );
 
     const startAssistantGeneration = useCallback(
-        ({ runId, callId, type, count, prompt, sourceNodeIds, generationRecordId, nodeIds }: CanvasAssistantGenerationPlaceholder) => {
-            const nodeType = type === "image" ? CanvasNodeType.Image : CanvasNodeType.Video;
-            const expectedCount = type === "image" ? normalizeImageCount(count) : 1;
+        ({ runId, callId, type, count, prompt, sourceNodeIds, generationRecordId, composeSpec, nodeIds }: CanvasAssistantGenerationPlaceholder) => {
+            const nodeType = type === "image" ? CanvasNodeType.Image : type === "audio" ? CanvasNodeType.Audio : CanvasNodeType.Video;
+            const expectedCount = type === "image" ? Math.max(1, Math.min(16, Math.round(count) || normalizeImageCount(count))) : 1;
             const spec = NODE_DEFAULT_SIZE[nodeType];
             const existing = nodesRef.current
                 .filter((node) => node.type === nodeType && node.metadata?.agentRunId === runId && node.metadata?.agentToolCallId === callId)
                 .sort((left, right) => (left.metadata?.agentGenerationIndex || 0) - (right.metadata?.agentGenerationIndex || 0));
             const sources = nodesRef.current.filter((node) => sourceNodeIds.includes(node.id));
             const center = getCanvasCenter();
-            const gap = 32;
-            const columns = Math.min(expectedCount, 4);
+            const gap = 36;
+            const columns = expectedCount === 9 || expectedCount === 6 ? 3 : Math.min(expectedCount, 4);
             const rows = Math.ceil(expectedCount / columns);
             const preferredOrigin = sources.length
-                ? { x: Math.max(...sources.map((node) => node.position.x + node.width)) + 64, y: Math.min(...sources.map((node) => node.position.y)) }
+                ? { x: Math.max(...sources.map((node) => node.position.x + node.width)) + 72, y: Math.min(...sources.map((node) => node.position.y)) }
                 : { x: center.x - (columns * spec.width + (columns - 1) * gap) / 2, y: center.y - (rows * spec.height + (rows - 1) * gap) / 2 };
             // 新的一组占位整体避开已有节点；续生成时沿用已有占位的位置。
             const origin = existing.length ? existing[0].position : findFreeSlot({ ...preferredOrigin, width: columns * spec.width + (columns - 1) * gap, height: rows * spec.height + (rows - 1) * gap }, nodesRef.current.map(nodeRect), "right");
@@ -3685,7 +3686,7 @@ function InfiniteCanvasPage() {
                 return {
                     id: freeNodeIds[offset] || nanoid(),
                     type: nodeType,
-                    title: prompt.slice(0, 32) || (type === "image" ? "Generated Image" : "Generated Video"),
+                    title: prompt.slice(0, 32) || (type === "image" ? "Generated Image" : type === "audio" ? "口播配音" : composeSpec ? "合成成片" : "Generated Video"),
                     position: { x: origin.x + (index % columns) * (spec.width + gap), y: origin.y + Math.floor(index / columns) * (spec.height + gap) },
                     width: spec.width,
                     height: spec.height,
@@ -3694,6 +3695,7 @@ function InfiniteCanvasPage() {
                         status: NODE_STATUS_LOADING,
                         generationMode: type,
                         generationRecordId,
+                        composeSpec,
                         agentRunId: runId,
                         agentToolCallId: callId,
                         agentGenerationIndex: index,
@@ -3766,13 +3768,40 @@ function InfiniteCanvasPage() {
                       .sort((left, right) => (left.metadata?.agentGenerationIndex || 0) - (right.metadata?.agentGenerationIndex || 0))
                 : [];
             const center = getCanvasCenter();
-            const gap = 32;
-            const totalWidth = stored.reduce((sum, item) => sum + item.size.width, 0) + Math.max(0, stored.length - 1) * gap;
-            let x = center.x - totalWidth / 2;
+            const gap = 36;
+            // 多张图片按实际尺寸重新排成无重叠网格，避免放大后以占位中心落位而互相压住。
+            const multiPositions = (() => {
+                if (stored.length <= 1) return null;
+                const columns = stored.length === 9 || stored.length === 6 ? 3 : Math.min(stored.length, 4);
+                const rows = Math.ceil(stored.length / columns);
+                const colWidths = Array.from({ length: columns }, (_, col) => Math.max(...stored.filter((_, idx) => idx % columns === col).map((item) => item.size.width), 0));
+                const rowHeights = Array.from({ length: rows }, (_, row) => Math.max(...stored.slice(row * columns, (row + 1) * columns).map((item) => item.size.height), 0));
+                const totalW = colWidths.reduce((sum, w) => sum + w, 0) + Math.max(0, columns - 1) * gap;
+                const totalH = rowHeights.reduce((sum, h) => sum + h, 0) + Math.max(0, rows - 1) * gap;
+                const placeholderIds = new Set(placeholders.map((node) => node.id));
+                const otherRects = nodesRef.current.filter((node) => !placeholderIds.has(node.id)).map(nodeRect);
+                const anchor = placeholders[0] ? { x: placeholders[0].position.x, y: placeholders[0].position.y } : { x: center.x - totalW / 2, y: center.y - totalH / 2 };
+                const origin = findFreeSlot({ x: anchor.x, y: anchor.y, width: totalW, height: totalH }, otherRects, "right");
+                const colX: number[] = [];
+                colWidths.reduce((acc, w, idx) => {
+                    colX[idx] = acc;
+                    return acc + w + gap;
+                }, origin.x);
+                const rowY: number[] = [];
+                rowHeights.reduce((acc, h, idx) => {
+                    rowY[idx] = acc;
+                    return acc + h + gap;
+                }, origin.y);
+                return stored.map((_, idx) => ({ x: colX[idx % columns], y: rowY[Math.floor(idx / columns)] }));
+            })();
             const resolved = stored.map(({ image, storedImage, meta, size: nodeSize }, index) => {
                 // 带节点编号的结果按编号对上占位节点，其余按顺序对应。
                 const placeholder = image.nodeId ? placeholders.find((node) => node.id === image.nodeId) : placeholders[index];
-                const position = placeholder ? { x: placeholder.position.x + placeholder.width / 2 - nodeSize.width / 2, y: placeholder.position.y + placeholder.height / 2 - nodeSize.height / 2 } : { x, y: center.y - nodeSize.height / 2 };
+                const position = multiPositions
+                    ? multiPositions[index]
+                    : placeholder
+                      ? { x: placeholder.position.x + placeholder.width / 2 - nodeSize.width / 2, y: placeholder.position.y + placeholder.height / 2 - nodeSize.height / 2 }
+                      : { x: center.x - nodeSize.width / 2, y: center.y - nodeSize.height / 2 };
                 const node: CanvasNodeData = {
                     id: placeholder?.id || image.nodeId || nanoid(),
                     type: CanvasNodeType.Image,
@@ -3790,7 +3819,6 @@ function InfiniteCanvasPage() {
                         sourceNodeIds: image.sourceNodeIds,
                     },
                 };
-                if (!placeholder) x += nodeSize.width + gap;
                 return node;
             });
             const resolvedById = new Map(resolved.map((node) => [node.id, node]));
@@ -3841,11 +3869,21 @@ function InfiniteCanvasPage() {
             const node: CanvasNodeData = {
                 id: placeholder?.id || video.nodeId || nanoid(),
                 type: CanvasNodeType.Video,
-                title: video.prompt.slice(0, 32) || "Generated Video",
+                title: video.prompt.slice(0, 32) || (video.composeSpec ? "合成成片" : "Generated Video"),
                 position,
                 width: nodeSize.width,
                 height: nodeSize.height,
-                metadata: { ...placeholder?.metadata, ...videoMetadata(video), prompt: video.prompt, agentRunId: video.agentRunId, agentToolCallId: video.agentToolCallId, agentGenerationIndex: 0, sourceNodeIds: video.sourceNodeIds },
+                metadata: {
+                    ...placeholder?.metadata,
+                    ...videoMetadata(video),
+                    prompt: video.prompt,
+                    durationMs: video.durationMs ?? placeholder?.metadata?.durationMs,
+                    composeSpec: video.composeSpec ?? placeholder?.metadata?.composeSpec,
+                    agentRunId: video.agentRunId,
+                    agentToolCallId: video.agentToolCallId,
+                    agentGenerationIndex: 0,
+                    sourceNodeIds: video.sourceNodeIds,
+                },
             };
             const nextNodes = placeholder ? nodesRef.current.map((item) => (item.id === placeholder.id ? node : item)) : [...nodesRef.current, node];
             const existingConnections = new Set(connectionsRef.current.map((connection) => `${connection.fromNodeId}:${connection.toNodeId}`));
@@ -3869,6 +3907,107 @@ function InfiniteCanvasPage() {
             return { nodeId: node.id, storageKey: video.storageKey };
         },
         [focusAssistantNodes, markAssistantHistory, markGrowingConnections, getCanvasCenter, screenToCanvas, size.height, size.width],
+    );
+
+    const insertAssistantAudio = useCallback(
+        async (audio: UploadedFile & CanvasAssistantAudio, signal?: AbortSignal) => {
+            signal?.throwIfAborted();
+            if (!audio.storageKey) throw new Error("音频尚未保存到工作区");
+            const center = getCanvasCenter();
+            const spec = NODE_DEFAULT_SIZE[CanvasNodeType.Audio];
+            const selected = nodesRef.current.filter((node) => audio.sourceNodeIds?.includes(node.id));
+            const placeholder = nodesRef.current.find((node) => node.type === CanvasNodeType.Audio && node.metadata?.agentRunId === audio.agentRunId && node.metadata?.agentToolCallId === audio.agentToolCallId);
+            const preferred = selected.length ? { x: Math.max(...selected.map((node) => node.position.x + node.width)) + 56, y: Math.min(...selected.map((node) => node.position.y)) } : { x: center.x - spec.width / 2, y: center.y - spec.height / 2 };
+            const position = placeholder ? placeholder.position : findFreeSlot({ ...preferred, width: spec.width, height: spec.height }, nodesRef.current.map(nodeRect), "right");
+            const node: CanvasNodeData = {
+                id: placeholder?.id || audio.nodeId || nanoid(),
+                type: CanvasNodeType.Audio,
+                title: audio.prompt.slice(0, 28) || "口播配音",
+                position,
+                width: spec.width,
+                height: spec.height,
+                metadata: {
+                    ...placeholder?.metadata,
+                    ...audioMetadata(audio),
+                    prompt: audio.prompt,
+                    durationMs: audio.durationMs ?? placeholder?.metadata?.durationMs,
+                    agentRunId: audio.agentRunId,
+                    agentToolCallId: audio.agentToolCallId,
+                    agentGenerationIndex: 0,
+                    sourceNodeIds: audio.sourceNodeIds,
+                },
+            };
+            const nextNodes = placeholder ? nodesRef.current.map((item) => (item.id === placeholder.id ? node : item)) : [...nodesRef.current, node];
+            const existingConnections = new Set(connectionsRef.current.map((connection) => `${connection.fromNodeId}:${connection.toNodeId}`));
+            const createdConnections = (audio.sourceNodeIds || []).flatMap((sourceNodeId) => {
+                const connection = normalizeConnection(sourceNodeId, node.id, nextNodes, "source");
+                if (!connection || existingConnections.has(`${connection.fromNodeId}:${connection.toNodeId}`)) return [];
+                existingConnections.add(`${connection.fromNodeId}:${connection.toNodeId}`);
+                return [{ id: nanoid(), ...connection }];
+            });
+            const nextConnections = [...connectionsRef.current, ...createdConnections];
+            markAssistantHistory(audio.agentRunId, audio.agentToolCallId);
+            nodesRef.current = nextNodes;
+            connectionsRef.current = nextConnections;
+            setNodes(nextNodes);
+            setConnections(nextConnections);
+            setSelectedNodeIds(new Set([node.id]));
+            setSelectedConnectionId(null);
+            markGrowingConnections(createdConnections.map((connection) => connection.id));
+            focusAssistantNodes([node], true, audio.agentRunId);
+            return { nodeId: node.id, storageKey: audio.storageKey };
+        },
+        [focusAssistantNodes, markAssistantHistory, markGrowingConnections, getCanvasCenter],
+    );
+
+    const recomposeVideoNode = useCallback(
+        async (target: CanvasNodeData) => {
+            const spec = target.metadata?.composeSpec;
+            if (!spec?.clips?.length) {
+                message.warning("该视频节点没有可重新合片的分镜配方");
+                return;
+            }
+            const byId = new Map(nodesRef.current.map((item) => [item.id, item]));
+            const resolvedClips = [];
+            for (let i = 0; i < spec.clips.length; i++) {
+                const clip = spec.clips[i];
+                const sourceNode = byId.get(clip.nodeId);
+                const storageKey = sourceNode?.metadata?.storageKey || clip.storageKey;
+                if (!storageKey) {
+                    message.error(`第 ${i + 1} 个分镜素材缺失或尚未保存，无法重新合片`);
+                    return;
+                }
+                const kind: "video" | "image" = sourceNode?.type === CanvasNodeType.Image ? "image" : sourceNode?.type === CanvasNodeType.Video ? "video" : clip.kind || (storageKey.startsWith("image:") ? "image" : "video");
+                const voiceNode = clip.voiceNodeId ? byId.get(clip.voiceNodeId) : undefined;
+                resolvedClips.push({
+                    ...clip,
+                    kind,
+                    storageKey,
+                    voiceStorageKey: voiceNode?.metadata?.storageKey || clip.voiceStorageKey,
+                });
+            }
+            const bgmNode = spec.bgmNodeId ? byId.get(spec.bgmNodeId) : undefined;
+            const requestSpec = { ...spec, clips: resolvedClips, bgmStorageKey: bgmNode?.metadata?.storageKey || spec.bgmStorageKey };
+            setNodes((prev) => prev.map((item) => (item.id === target.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_LOADING, errorDetails: undefined } } : item)));
+            const hide = message.loading("正在按最新分镜重新合成成片…", 0);
+            try {
+                const composed = await requestCanvasCompose(requestSpec);
+                const stored = { ...(await storedMediaFile(composed.storageKey)), width: composed.width || target.metadata?.naturalWidth, height: composed.height || target.metadata?.naturalHeight, durationMs: composed.durationMs };
+                const nextSize = fitNodeSize(stored.width || 1280, stored.height || 720, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
+                const nextNodes = nodesRef.current.map((item) => (item.id === target.id ? { ...item, width: nextSize.width, height: nextSize.height, metadata: { ...item.metadata, ...videoMetadata(stored), composeSpec: composed.spec } } : item));
+                nodesRef.current = nextNodes;
+                setNodes(nextNodes);
+                await flushActiveWorkspaceChanges().catch(() => {});
+                message.success("已按最新分镜重新合成成片");
+            } catch (error) {
+                const errMsg = error instanceof Error ? error.message : "重新合片失败";
+                setNodes((prev) => prev.map((item) => (item.id === target.id ? { ...item, metadata: { ...item.metadata, status: item.metadata?.content ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR, errorDetails: errMsg } } : item)));
+                message.error(errMsg);
+            } finally {
+                hide();
+            }
+        },
+        [message],
     );
 
     const arrangeAssistantNodes = useCallback(
@@ -4492,6 +4631,7 @@ function InfiniteCanvasPage() {
                     onSaveAsset={(node) => void saveNodeAsset(node)}
                     onVideoAnalysis={(node) => openVideoCreativePanel(node, "analysis")}
                     onViralVideo={(node) => openVideoCreativePanel(node, "viral")}
+                    onRecompose={(node) => void recomposeVideoNode(node)}
                     onMaskEdit={(node) => setMaskEditNodeId(node.id)}
                     onCrop={(node) => setCropNodeId(node.id)}
                     onSplit={(node) => setSplitNodeId(node.id)}
@@ -4681,6 +4821,7 @@ function InfiniteCanvasPage() {
                         onInsertImage={insertAssistantImage}
                         onInsertImages={insertAssistantImages}
                         onInsertVideo={insertAssistantVideo}
+                        onInsertAudio={insertAssistantAudio}
                         onStartGeneration={startAssistantGeneration}
                         onSettleGeneration={settleAssistantGeneration}
                         onArrangeNodes={arrangeAssistantNodes}

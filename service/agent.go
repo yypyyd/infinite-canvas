@@ -115,8 +115,10 @@ type AgentToolImage struct {
 }
 
 type AgentToolVideo struct {
-	NodeID     string `json:"nodeId"`
-	StorageKey string `json:"storageKey"`
+	NodeID      string             `json:"nodeId"`
+	StorageKey  string             `json:"storageKey"`
+	DurationMS  int                `json:"durationMs,omitempty"`
+	ComposeSpec *CanvasComposeSpec `json:"composeSpec,omitempty"`
 }
 
 type AgentToolPosition struct {
@@ -138,9 +140,12 @@ type AgentPlanItem struct {
 
 type AgentToolInspection struct {
 	Status        string   `json:"status"`
+	Verdict       string   `json:"verdict,omitempty"`
 	Summary       string   `json:"summary"`
 	Issues        []string `json:"issues"`
 	RevisedPrompt string   `json:"revisedPrompt,omitempty"`
+	TrimStartSec  *float64 `json:"trimStartSec,omitempty"`
+	TrimEndSec    *float64 `json:"trimEndSec,omitempty"`
 }
 
 type SubmitAgentToolResultRequest struct {
@@ -152,6 +157,7 @@ type SubmitAgentToolResultRequest struct {
 	Error          string               `json:"error,omitempty"`
 	Images         []AgentToolImage     `json:"images,omitempty"`
 	Video          *AgentToolVideo      `json:"video,omitempty"`
+	Audio          *AgentToolAudio      `json:"audio,omitempty"`
 	NodeIDs        []string             `json:"nodeIds,omitempty"`
 	Positions      []AgentToolPosition  `json:"positions,omitempty"`
 	NodeID         string               `json:"nodeId,omitempty"`
@@ -547,7 +553,7 @@ func submitAgentToolResult(user model.AuthUser, runID string, request SubmitAgen
 		if request.Error == "" {
 			return model.AgentRun{}, safeMessageError{message: "工具失败时必须返回错误"}
 		}
-		if len(request.Images) != 0 || request.Video != nil || len(request.NodeIDs) != 0 || len(request.Positions) != 0 || request.NodeID != "" || request.Text != "" || request.Placement != "" || request.Plan != nil || request.Skill != nil || request.Inspection != nil || request.Memory != nil || request.Observation != nil || len(request.Ops) != 0 {
+		if len(request.Images) != 0 || request.Video != nil || request.Audio != nil || len(request.NodeIDs) != 0 || len(request.Positions) != 0 || request.NodeID != "" || request.Text != "" || request.Placement != "" || request.Plan != nil || request.Skill != nil || request.Inspection != nil || request.Memory != nil || request.Observation != nil || len(request.Ops) != 0 {
 			return model.AgentRun{}, safeMessageError{message: "工具失败结果无效"}
 		}
 	} else if request.Error != "" {
@@ -1246,6 +1252,9 @@ func requestAgentCompletion(ctx context.Context, run model.AgentRun, userGroup, 
 		agentChatMessage{Role: "system", Content: modelCanvasContext},
 		agentChatMessage{Role: "system", Content: agentModelCapabilities()},
 	)
+	if recipes := agentActiveModelRecipes(run.Context); recipes != "" {
+		requestMessages = append(requestMessages, agentChatMessage{Role: "system", Content: recipes})
+	}
 	if len(memories) > 0 {
 		memoryPayload := make([]map[string]any, 0, len(memories))
 		for _, memory := range memories {
@@ -1683,18 +1692,30 @@ func agentModelToolResult(step model.AgentStep) any {
 			return map[string]string{"status": request.Status}
 		}
 		return map[string]string{"status": request.Status, "skill": request.Skill.Title, "content": request.Skill.Content}
-	case "image.generate", "image.edit":
+	case "image.generate", "image.edit", "image.split_grid", "video.extract_frame":
 		nodeIDs := make([]string, 0, len(request.Images))
 		for _, image := range request.Images {
 			nodeIDs = append(nodeIDs, image.NodeID)
 		}
 		return map[string]any{"status": request.Status, "nodeIds": nodeIDs}
-	case "video.generate":
-		nodeID := ""
+	case "video.generate", "video.compose":
+		payload := map[string]any{"status": request.Status, "nodeId": ""}
 		if request.Video != nil {
-			nodeID = request.Video.NodeID
+			payload["nodeId"] = request.Video.NodeID
+			if request.Video.DurationMS > 0 {
+				payload["durationMs"] = request.Video.DurationMS
+			}
 		}
-		return map[string]any{"status": request.Status, "nodeId": nodeID}
+		return payload
+	case "audio.generate":
+		payload := map[string]any{"status": request.Status, "nodeId": ""}
+		if request.Audio != nil {
+			payload["nodeId"] = request.Audio.NodeID
+			if request.Audio.DurationMS > 0 {
+				payload["durationMs"] = request.Audio.DurationMS
+			}
+		}
+		return payload
 	case "canvas.apply_ops":
 		return agentApplyOpsModelResult(step, request)
 	case "agent.ask_user":
@@ -1756,7 +1777,7 @@ func failedAgentToolCallCount(steps []model.AgentStep) int {
 
 // agentRepeatableTool 是允许以相同参数再次调用的工具：媒体分批生成、刷新画布、更新计划和读取 Skill。
 func agentRepeatableTool(name string) bool {
-	return name == "image.generate" || name == "image.edit" || name == "video.generate" || name == "canvas.read" || agentServerTool(name)
+	return name == "image.generate" || name == "image.edit" || name == "video.generate" || name == "audio.generate" || name == "video.compose" || name == "canvas.read" || agentServerTool(name)
 }
 
 func completedAgentToolCall(steps []model.AgentStep, name, input string) bool {
@@ -1905,7 +1926,7 @@ func normalizeAgentCanvasContext(value AgentCanvasContext) (AgentCanvasContext, 
 		visibleIDs = append(visibleIDs, id)
 	}
 	defaults := map[string]string{}
-	for _, key := range []string{"imageModel", "videoModel", "size", "quality", "resolution", "duration", "generateAudio"} {
+	for _, key := range []string{"imageModel", "videoModel", "audioModel", "audioVoice", "audioFormat", "audioSpeed", "audioInstructions", "size", "quality", "resolution", "duration", "generateAudio"} {
 		defaults[key] = truncateAgentRunes(value.Defaults[key], 120)
 	}
 	result := AgentCanvasContext{Autonomy: autonomy, SelectedNodeIDs: validSelectedIDs, FocusNodeIDs: focusIDs, VisibleNodeIDs: visibleIDs, Nodes: make([]AgentCanvasNode, 0, len(nodes)), Connections: connections, Defaults: defaults}
@@ -2062,6 +2083,9 @@ func agentRunNodeAuthorization(run model.AgentRun) (agentNodeAuthorization, erro
 		if result.Video != nil {
 			authorization.NodeIDs[result.Video.NodeID], authorization.VideoNodeIDs[result.Video.NodeID] = struct{}{}, struct{}{}
 		}
+		if result.Audio != nil {
+			authorization.NodeIDs[result.Audio.NodeID], authorization.AudioNodeIDs[result.Audio.NodeID] = struct{}{}, struct{}{}
+		}
 		if result.NodeID != "" {
 			authorization.NodeIDs[result.NodeID] = struct{}{}
 			if step.ToolName == "canvas.add_text" {
@@ -2208,6 +2232,73 @@ func decodeAgentToolArguments(name, value string, authorization agentNodeAuthori
 			return nil, "", err
 		}
 		arguments = imageEditArguments{AgentMediaOptions: input.AgentMediaOptions, NodeID: input.NodeID, Prompt: input.Prompt, Count: count}
+	case "image.split_grid":
+		var input imageSplitGridArguments
+		if err := decodeAgentJSONValue(value, &input); err != nil {
+			return nil, "", errors.New("image.split_grid arguments invalid")
+		}
+		input.NodeID = strings.TrimSpace(input.NodeID)
+		if input.NodeID == "" || input.Rows < 1 || input.Rows > agentSplitGridMaxSide || input.Columns < 1 || input.Columns > agentSplitGridMaxSide || input.Rows*input.Columns < 2 || input.Rows*input.Columns > 16 {
+			return nil, "", errors.New("image.split_grid rows or columns invalid")
+		}
+		if input.InsetRatio < 0 || input.InsetRatio > 0.12 || !finite(input.InsetRatio) {
+			return nil, "", errors.New("image.split_grid insetRatio invalid")
+		}
+		if _, valid := authorization.ImageNodeIDs[input.NodeID]; !valid {
+			return nil, "", errors.New("image.split_grid nodeId unauthorized")
+		}
+		arguments = input
+	case "video.extract_frame":
+		var input videoExtractFrameArguments
+		if err := decodeAgentJSONValue(value, &input); err != nil {
+			return nil, "", errors.New("video.extract_frame arguments invalid")
+		}
+		input.NodeID, input.Position = strings.TrimSpace(input.NodeID), strings.ToLower(strings.TrimSpace(input.Position))
+		if input.Position == "" {
+			input.Position = "last"
+		}
+		if input.NodeID == "" || (input.Position != "last" && input.Position != "first" && input.Position != "seconds") {
+			return nil, "", errors.New("video.extract_frame arguments invalid")
+		}
+		if input.Position == "seconds" && (input.Seconds == nil || *input.Seconds < 0 || !finite(*input.Seconds)) {
+			return nil, "", errors.New("video.extract_frame seconds invalid")
+		}
+		if _, valid := authorization.VideoNodeIDs[input.NodeID]; !valid {
+			return nil, "", errors.New("video.extract_frame nodeId unauthorized")
+		}
+		arguments = input
+	case "audio.generate":
+		var input audioGenerateArguments
+		if err := decodeAgentJSONValue(value, &input); err != nil {
+			return nil, "", errors.New("audio.generate arguments invalid")
+		}
+		input.Text = strings.TrimSpace(input.Text)
+		if input.Text == "" || utf8.RuneCountInString(input.Text) > 2000 {
+			return nil, "", errors.New("audio.generate text invalid")
+		}
+		for _, text := range []string{input.Model, input.Voice, input.Speed, input.Format} {
+			if utf8.RuneCountInString(text) > 120 {
+				return nil, "", errors.New("audio.generate options invalid")
+			}
+		}
+		if utf8.RuneCountInString(input.Instructions) > 500 {
+			return nil, "", errors.New("audio.generate instructions too long")
+		}
+		normalizedSources, err := normalizeAuthorizedNodeIDs(input.SourceNodeIDs, authorization.NodeIDs, 6, "audio.generate sourceNodeIds")
+		if err != nil {
+			return nil, "", err
+		}
+		input.SourceNodeIDs = normalizedSources
+		arguments = input
+	case "video.compose":
+		var input CanvasComposeSpec
+		if err := decodeAgentJSONValue(value, &input); err != nil {
+			return nil, "", errors.New("video.compose arguments invalid")
+		}
+		if err := validateComposeSpec(&input, authorization, true); err != nil {
+			return nil, "", err
+		}
+		arguments = input
 	case "image.inspect":
 		var input imageInspectArguments
 		if err := decodeAgentJSONValue(value, &input); err != nil || len(input.NodeIDs) < 1 || len(input.NodeIDs) > 4 {
@@ -2253,7 +2344,7 @@ func decodeAgentToolArguments(name, value string, authorization agentNodeAuthori
 		if input.Duration != nil {
 			duration = *input.Duration
 		}
-		if duration < 1 || duration > 20 {
+		if duration < 1 || duration > 30 {
 			return nil, "", errors.New("video.generate duration invalid")
 		}
 		imageIDs := append([]string{}, input.ImageNodeIDs...)
@@ -2627,9 +2718,37 @@ func validateAgentToolSuccess(name string, arguments any, request *SubmitAgentTo
 		if inspection.Status != "needs_revision" && inspection.RevisedPrompt != "" {
 			return safeMessageError{message: "媒体视觉验收调整建议无效"}
 		}
-	case "video.generate":
-		if request.Plan != nil || request.Video == nil || len(request.Images) != 0 || len(request.NodeIDs) != 0 || len(request.Positions) != 0 || request.NodeID != "" || request.Text != "" || request.Placement != "" {
-			return safeMessageError{message: "视频生成工具结果无效"}
+	case "image.split_grid":
+		input := arguments.(imageSplitGridArguments)
+		expectedCount := input.Rows * input.Columns
+		if request.Plan != nil || request.Video != nil || request.Audio != nil || len(request.Images) < 1 || len(request.Images) > expectedCount || len(request.NodeIDs) != 0 || len(request.Positions) != 0 || request.NodeID != "" || request.Text != "" || request.Placement != "" {
+			return safeMessageError{message: "图片切分工具结果无效"}
+		}
+		for i := range request.Images {
+			request.Images[i].NodeID, request.Images[i].StorageKey = strings.TrimSpace(request.Images[i].NodeID), strings.TrimSpace(request.Images[i].StorageKey)
+			if request.Images[i].NodeID == "" || request.Images[i].StorageKey == "" {
+				return safeMessageError{message: "切分结果图片无效"}
+			}
+		}
+	case "video.extract_frame":
+		if request.Plan != nil || request.Video != nil || request.Audio != nil || len(request.Images) != 1 || len(request.NodeIDs) != 0 || len(request.Positions) != 0 || request.NodeID != "" || request.Text != "" || request.Placement != "" {
+			return safeMessageError{message: "视频抽帧工具结果无效"}
+		}
+		request.Images[0].NodeID, request.Images[0].StorageKey = strings.TrimSpace(request.Images[0].NodeID), strings.TrimSpace(request.Images[0].StorageKey)
+		if request.Images[0].NodeID == "" || request.Images[0].StorageKey == "" {
+			return safeMessageError{message: "抽取的视频帧无效"}
+		}
+	case "audio.generate":
+		if request.Plan != nil || request.Video != nil || request.Audio == nil || len(request.Images) != 0 || len(request.NodeIDs) != 0 || len(request.Positions) != 0 || request.NodeID != "" || request.Text != "" || request.Placement != "" {
+			return safeMessageError{message: "音频生成工具结果无效"}
+		}
+		request.Audio.NodeID, request.Audio.StorageKey = strings.TrimSpace(request.Audio.NodeID), strings.TrimSpace(request.Audio.StorageKey)
+		if request.Audio.NodeID == "" || request.Audio.StorageKey == "" {
+			return safeMessageError{message: "工具结果音频无效"}
+		}
+	case "video.generate", "video.compose":
+		if request.Plan != nil || request.Video == nil || request.Audio != nil || len(request.Images) != 0 || len(request.NodeIDs) != 0 || len(request.Positions) != 0 || request.NodeID != "" || request.Text != "" || request.Placement != "" {
+			return safeMessageError{message: "视频工具结果无效"}
 		}
 		request.Video.NodeID, request.Video.StorageKey = strings.TrimSpace(request.Video.NodeID), strings.TrimSpace(request.Video.StorageKey)
 		if request.Video.NodeID == "" || request.Video.StorageKey == "" {
@@ -2717,7 +2836,7 @@ func agentToolResultOutput(name string, request SubmitAgentToolResultRequest) an
 		return struct {
 			Skill AgentToolSkill `json:"skill"`
 		}{AgentToolSkill{ID: request.Skill.ID, Title: request.Skill.Title}}
-	case "image.generate", "image.edit":
+	case "image.generate", "image.edit", "image.split_grid", "video.extract_frame":
 		return struct {
 			Images []AgentToolImage `json:"images"`
 		}{request.Images}
@@ -2725,10 +2844,14 @@ func agentToolResultOutput(name string, request SubmitAgentToolResultRequest) an
 		return struct {
 			Inspection *AgentToolInspection `json:"inspection"`
 		}{request.Inspection}
-	case "video.generate":
+	case "video.generate", "video.compose":
 		return struct {
 			Video *AgentToolVideo `json:"video"`
 		}{request.Video}
+	case "audio.generate":
+		return struct {
+			Audio *AgentToolAudio `json:"audio"`
+		}{request.Audio}
 	case "canvas.arrange":
 		return struct {
 			NodeIDs   []string            `json:"nodeIds"`
@@ -2814,8 +2937,12 @@ func agentToolSchemas() []any {
 		map[string]any{"type": "function", "function": map[string]any{"name": "skill_read", "description": "读取一份专业创作 Skill（方法、检查点和自检清单），内容会附带创作通用规范；产出对应领域的专业结果前调用，同一轮读过的不必重读", "parameters": map[string]any{"type": "object", "properties": map[string]any{"skillId": map[string]any{"type": "string", "enum": agentSkillIDs()}}, "required": []string{"skillId"}, "additionalProperties": false}}},
 		map[string]any{"type": "function", "function": map[string]any{"name": "image_generate", "description": "根据提示词生成一至四张图片，可通过 referenceNodeIds 引用画布中的图片节点作为参考", "parameters": map[string]any{"type": "object", "properties": map[string]any{"prompt": map[string]any{"type": "string", "maxLength": 8000}, "count": map[string]any{"type": "integer", "minimum": 1, "maximum": 4, "default": 1}, "referenceNodeIds": map[string]any{"type": "array", "maxItems": 6, "uniqueItems": true, "items": map[string]any{"type": "string"}}}, "required": []string{"prompt"}, "additionalProperties": false}}},
 		map[string]any{"type": "function", "function": map[string]any{"name": "image_edit", "description": "以画布中一个图片节点为源图进行编辑修改，生成一至四张新图片并自动连线；用户要求修改、替换、调整已有图片时优先使用，而不是重新生成", "parameters": map[string]any{"type": "object", "properties": map[string]any{"nodeId": map[string]any{"type": "string"}, "prompt": map[string]any{"type": "string", "maxLength": 8000}, "count": map[string]any{"type": "integer", "minimum": 1, "maximum": 4, "default": 1}}, "required": []string{"nodeId", "prompt"}, "additionalProperties": false}}},
+		map[string]any{"type": "function", "function": map[string]any{"name": "image_split_grid", "description": "将画布上的 2x2、2x3 或 3x3 分镜宫格大图按行列无损切分为多个独立首帧图片节点（零额外算力费用），并自动连线自原宫格图", "parameters": map[string]any{"type": "object", "properties": map[string]any{"nodeId": map[string]any{"type": "string"}, "rows": map[string]any{"type": "integer", "minimum": 1, "maximum": 6}, "columns": map[string]any{"type": "integer", "minimum": 1, "maximum": 6}, "insetRatio": map[string]any{"type": "number", "minimum": 0, "maximum": 0.12, "description": "单格内缩比例以裁除宫格细线，默认 0.015"}}, "required": []string{"nodeId", "rows", "columns"}, "additionalProperties": false}}},
 		map[string]any{"type": "function", "function": map[string]any{"name": "image_inspect", "description": "使用视觉模型对照用户目标验收一至四个图片节点；图片生成后、总结完成前必须调用", "parameters": map[string]any{"type": "object", "properties": map[string]any{"nodeIds": map[string]any{"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": map[string]any{"type": "string"}}, "criteria": map[string]any{"type": "string", "maxLength": 2000}}, "required": []string{"nodeIds", "criteria"}, "additionalProperties": false}}},
-		map[string]any{"type": "function", "function": map[string]any{"name": "video_generate", "description": "生成一个视频；参考面与画布一致，最多 10 张图、3 个视频、3 个音频，实际以所选模型上限为准", "parameters": map[string]any{"type": "object", "properties": map[string]any{"prompt": map[string]any{"type": "string", "maxLength": 8000}, "duration": map[string]any{"type": "integer", "minimum": 1, "maximum": 20, "default": 6}, "imageNodeIds": map[string]any{"type": "array", "maxItems": 10, "uniqueItems": true, "items": map[string]any{"type": "string"}}, "videoNodeIds": map[string]any{"type": "array", "maxItems": 3, "uniqueItems": true, "items": map[string]any{"type": "string"}}, "audioNodeIds": map[string]any{"type": "array", "maxItems": 3, "uniqueItems": true, "items": map[string]any{"type": "string"}}, "imageNodeId": map[string]any{"type": "string"}}, "required": []string{"prompt"}, "additionalProperties": false}}},
+		map[string]any{"type": "function", "function": map[string]any{"name": "video_generate", "description": "生成一个视频；参考面与画布一致，最多 10 张图、3 个视频、3 个音频，实际以所选模型上限为准", "parameters": map[string]any{"type": "object", "properties": map[string]any{"prompt": map[string]any{"type": "string", "maxLength": 8000}, "duration": map[string]any{"type": "integer", "minimum": 1, "maximum": 30, "default": 6}, "imageNodeIds": map[string]any{"type": "array", "maxItems": 10, "uniqueItems": true, "items": map[string]any{"type": "string"}}, "videoNodeIds": map[string]any{"type": "array", "maxItems": 3, "uniqueItems": true, "items": map[string]any{"type": "string"}}, "audioNodeIds": map[string]any{"type": "array", "maxItems": 3, "uniqueItems": true, "items": map[string]any{"type": "string"}}, "imageNodeId": map[string]any{"type": "string"}}, "required": []string{"prompt"}, "additionalProperties": false}}},
+		map[string]any{"type": "function", "function": map[string]any{"name": "video_extract_frame", "description": "从画布上已有视频节点抽取尾帧（默认）或指定秒数画面作为新图片节点（零额外算力费用），用于下一镜无缝衔接首帧", "parameters": map[string]any{"type": "object", "properties": map[string]any{"nodeId": map[string]any{"type": "string"}, "position": map[string]any{"type": "string", "enum": []string{"last", "first", "seconds"}, "default": "last"}, "seconds": map[string]any{"type": "number", "minimum": 0}}, "required": []string{"nodeId"}, "additionalProperties": false}}},
+		map[string]any{"type": "function", "function": map[string]any{"name": "audio_generate", "description": "根据台词或旁白文本生成分镜口播音频节点，随后可在 video_compose 中作为某镜 voiceNodeId 与画面对齐混音", "parameters": map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string", "maxLength": 2000}, "model": map[string]any{"type": "string", "maxLength": 120}, "voice": map[string]any{"type": "string", "maxLength": 120}, "speed": map[string]any{"type": "string", "maxLength": 20, "description": "语速，如 1.0 或 1.1"}, "format": map[string]any{"type": "string", "enum": []string{"mp3", "wav", "opus", "aac"}}, "instructions": map[string]any{"type": "string", "maxLength": 500, "description": "语气与情绪指导"}, "sourceNodeIds": map[string]any{"type": "array", "maxItems": 6, "uniqueItems": true, "items": map[string]any{"type": "string"}}}, "required": []string{"text"}, "additionalProperties": false}}},
+		map[string]any{"type": "function", "function": map[string]any{"name": "video_compose", "description": "将画布上多个视频片段（或首帧图片动态分镜预演）按序合成完整 MP4 成片并落回画布最右侧（零额外上游费用）；保留视频原声，支持单镜入出点裁切、分镜口播 voiceNodeId 对齐、BGM 铺底与烧录中文字幕", "parameters": map[string]any{"type": "object", "properties": map[string]any{"title": map[string]any{"type": "string", "maxLength": 120}, "aspectRatio": map[string]any{"type": "string", "enum": []string{"9:16", "16:9", "1:1", "3:4", "4:3"}, "default": "9:16"}, "resolution": map[string]any{"type": "string", "enum": []string{"720p", "1080p"}, "default": "720p"}, "bgmNodeId": map[string]any{"type": "string"}, "bgmVolume": map[string]any{"type": "number", "minimum": 0.01, "maximum": 1, "default": 0.18}, "transition": map[string]any{"type": "string", "enum": []string{"cut", "fade"}, "default": "cut"}, "clips": map[string]any{"type": "array", "minItems": 1, "maxItems": 24, "items": map[string]any{"type": "object", "properties": map[string]any{"nodeId": map[string]any{"type": "string"}, "trimStartSec": map[string]any{"type": "number", "minimum": 0}, "trimEndSec": map[string]any{"type": "number", "minimum": 0.3}, "durationSec": map[string]any{"type": "number", "minimum": 0.3, "maximum": 30}, "motion": map[string]any{"type": "string", "enum": []string{"none", "zoom_in", "zoom_out", "pan_left", "pan_right"}, "description": "图片静帧运镜"}, "muteOriginal": map[string]any{"type": "boolean"}, "voiceNodeId": map[string]any{"type": "string"}, "subtitle": map[string]any{"type": "string", "maxLength": 200}}, "required": []string{"nodeId"}, "additionalProperties": false}}}, "required": []string{"clips"}, "additionalProperties": false}}},
 		map[string]any{"type": "function", "function": map[string]any{"name": "video_inspect", "description": "按时间顺序抽取关键帧并使用视觉模型对照用户目标验收一个视频节点；视频生成后、总结完成前必须调用", "parameters": map[string]any{"type": "object", "properties": map[string]any{"nodeId": map[string]any{"type": "string"}, "criteria": map[string]any{"type": "string", "maxLength": 2000}}, "required": []string{"nodeId", "criteria"}, "additionalProperties": false}}},
 		map[string]any{"type": "function", "function": map[string]any{"name": "canvas_arrange", "description": "重排画布中相关节点", "parameters": map[string]any{"type": "object", "properties": map[string]any{"nodeIds": map[string]any{"type": "array", "minItems": 2, "maxItems": 20, "uniqueItems": true, "items": map[string]any{"type": "string"}}, "mode": map[string]any{"type": "string", "enum": []string{"horizontal", "vertical", "grid"}}, "gap": map[string]any{"type": "integer", "minimum": 16, "maximum": 400, "default": 40}}, "required": []string{"nodeIds", "mode"}, "additionalProperties": false}}},
 		map[string]any{"type": "function", "function": map[string]any{"name": "canvas_add_text", "description": "仅当用户明确要求把文案、注释或其他文字放到画布上时插入文本节点，并可用连线关联来源；不得用来承载用户消息、助手回复、总结、问候或闲聊；落位优先选区右侧、下方或当前视口", "parameters": map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string", "maxLength": 4000}, "placement": map[string]any{"type": "string", "enum": []string{"center", "right_of_selection", "below_selection", "viewport"}, "default": "right_of_selection"}, "sourceNodeIds": map[string]any{"type": "array", "maxItems": 20, "uniqueItems": true, "items": map[string]any{"type": "string"}}}, "required": []string{"text"}, "additionalProperties": false}}},
@@ -2861,7 +2988,7 @@ func agentToolSchemas() []any {
 			properties["mode"] = map[string]any{"type": "string", "enum": []string{"image", "video"}}
 			properties["prompt"] = map[string]any{"type": "string", "maxLength": 8000}
 			properties["count"] = map[string]any{"type": "integer", "minimum": 1, "maximum": 4}
-			properties["duration"] = map[string]any{"type": "integer", "minimum": 1, "maximum": 20}
+			properties["duration"] = map[string]any{"type": "integer", "minimum": 1, "maximum": 30}
 		}
 	}
 	return schemas

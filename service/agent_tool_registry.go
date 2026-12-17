@@ -20,17 +20,23 @@ type agentToolDefinition struct {
 	Server bool
 	// Background 表示由服务端在后台执行（生成与视觉验收）：照常下发 tool.call，页面只负责把结果落到画布。
 	Background bool
+	// PresentsMedia 表示执行完成后会产生画布媒体节点，需要页面认领落到画布。
+	PresentsMedia bool
 }
 
 var agentToolRegistry = []agentToolDefinition{
 	{Name: "canvas.plan", Alias: "canvas_plan", Server: true},
 	{Name: "skill.read", Alias: "skill_read", Server: true},
 	{Name: "canvas.read", Alias: "canvas_read"},
-	{Name: "image.generate", Alias: "image_generate", Retryable: true, Revertible: true, MediaCost: 1, Background: true},
-	{Name: "image.edit", Alias: "image_edit", Retryable: true, Revertible: true, MediaCost: 1, Background: true},
+	{Name: "image.generate", Alias: "image_generate", Retryable: true, Revertible: true, MediaCost: 1, Background: true, PresentsMedia: true},
+	{Name: "image.edit", Alias: "image_edit", Retryable: true, Revertible: true, MediaCost: 1, Background: true, PresentsMedia: true},
+	{Name: "image.split_grid", Alias: "image_split_grid", Retryable: true, Revertible: true, Background: true, PresentsMedia: true},
 	{Name: "image.inspect", Alias: "image_inspect", Background: true},
-	{Name: "video.generate", Alias: "video_generate", Retryable: true, Revertible: true, MediaCost: 1, Background: true},
+	{Name: "video.generate", Alias: "video_generate", Retryable: true, Revertible: true, MediaCost: 1, Background: true, PresentsMedia: true},
+	{Name: "video.extract_frame", Alias: "video_extract_frame", Retryable: true, Revertible: true, Background: true, PresentsMedia: true},
+	{Name: "video.compose", Alias: "video_compose", Retryable: true, Revertible: true, Background: true, PresentsMedia: true},
 	{Name: "video.inspect", Alias: "video_inspect", Background: true},
+	{Name: "audio.generate", Alias: "audio_generate", Retryable: true, Revertible: true, MediaCost: 1, Background: true, PresentsMedia: true},
 	{Name: "canvas.arrange", Alias: "canvas_arrange", Retryable: true, Revertible: true},
 	{Name: "canvas.add_text", Alias: "canvas_add_text", Retryable: true, Revertible: true},
 	{Name: "canvas.add_config", Alias: "canvas_add_config", Retryable: true, Revertible: true},
@@ -68,9 +74,9 @@ func agentBackgroundTool(name string) bool {
 	return ok && definition.Background
 }
 
-// agentToolPresentation 是步骤创建时的落地状态：服务端生成的图片和视频需要页面落到画布，其余工具没有这一步。
+// agentToolPresentation 是步骤创建时的落地状态：服务端生成的图片、视频、音频和成片需要页面落到画布，其余工具没有这一步。
 func agentToolPresentation(name string) string {
-	if definition, ok := agentToolDefinitionFor(name); ok && definition.Background && definition.MediaCost > 0 {
+	if definition, ok := agentToolDefinitionFor(name); ok && definition.Background && definition.PresentsMedia {
 		return model.AgentPresentationPending
 	}
 	return ""

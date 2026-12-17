@@ -17,7 +17,7 @@ func validateAgentMediaOptions(value AgentMediaOptions, authorization agentNodeA
 	if value.Mode != "" && value.Mode != "image" && value.Mode != "video" {
 		return errors.New("media mode invalid")
 	}
-	if value.Count < 0 || value.Count > 4 || value.Duration < 0 || value.Duration > 20 {
+	if value.Count < 0 || value.Count > 4 || value.Duration < 0 || value.Duration > 30 {
 		return errors.New("media count or duration invalid")
 	}
 	if value.ConfigNodeID != "" {

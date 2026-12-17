@@ -51,15 +51,16 @@ var (
 
 // agentMediaPresentation 随 tool.call 下发给页面，用于生成占位节点、写生成记录并把结果落到画布。
 type agentMediaPresentation struct {
-	Type          string   `json:"type"`
-	NodeIDs       []string `json:"nodeIds"`
-	Prompt        string   `json:"prompt"`
-	SourceNodeIDs []string `json:"sourceNodeIds"`
-	Model         string   `json:"model"`
-	Size          string   `json:"size,omitempty"`
-	Quality       string   `json:"quality,omitempty"`
-	Resolution    string   `json:"resolution,omitempty"`
-	Seconds       int      `json:"seconds,omitempty"`
+	Type          string             `json:"type"`
+	NodeIDs       []string           `json:"nodeIds"`
+	Prompt        string             `json:"prompt"`
+	SourceNodeIDs []string           `json:"sourceNodeIds"`
+	Model         string             `json:"model"`
+	Size          string             `json:"size,omitempty"`
+	Quality       string             `json:"quality,omitempty"`
+	Resolution    string             `json:"resolution,omitempty"`
+	Seconds       int                `json:"seconds,omitempty"`
+	ComposeSpec   *CanvasComposeSpec `json:"composeSpec,omitempty"`
 }
 
 type agentMediaFile struct {
@@ -111,6 +112,9 @@ func agentRunCanvas(run model.AgentRun, steps []model.AgentStep) (AgentCanvasCon
 		}
 		if result.Video != nil {
 			generated(result.Video.NodeID, "video", result.Video.StorageKey)
+		}
+		if result.Audio != nil {
+			generated(result.Audio.NodeID, "audio", result.Audio.StorageKey)
 		}
 	}
 	return canvas, nodes, nil

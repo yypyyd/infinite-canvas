@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { ArrowUp, Bot, Check, Copy, History, Lightbulb, ListTree, LoaderCircle, LocateFixed, PanelRightClose, Plus, RotateCcw, Settings2, Sparkles, Square, ThumbsDown, ThumbsUp, Trash2, Undo2, Video, X } from "lucide-react";
+import { ArrowUp, Bot, Check, Copy, History, Lightbulb, ListTree, LoaderCircle, LocateFixed, PanelRightClose, Plus, RotateCcw, Settings2, Sparkles, Square, ThumbsDown, ThumbsUp, Trash2, Undo2, Video, Volume2, X } from "lucide-react";
 import { Button, InputNumber, Modal, Tooltip } from "antd";
 import { motion } from "motion/react";
 
@@ -64,6 +64,7 @@ import { CanvasResourceMentionTextarea } from "./canvas-resource-mention-textare
 import {
     CANVAS_AGENT_RUN_REVERTED_EVENT,
     CanvasNodeType,
+    type CanvasAssistantAudio,
     type CanvasAssistantGenerationPlaceholder,
     type CanvasAssistantImage,
     type CanvasAssistantMessage,
@@ -84,7 +85,7 @@ const PANEL_MOTION_MS = 500;
 const PANEL_MOTION_SECONDS = PANEL_MOTION_MS / 1000;
 const AGENT_RECONNECT_MAX_ATTEMPTS = 16;
 const AGENT_RECONNECT_MAX_DELAY_MS = 8_000;
-const DEFAULT_AGENT_BUDGET = { maxToolCalls: 20, maxMediaCalls: 3, maxDurationSec: 900, maxCredits: 100 };
+const DEFAULT_AGENT_BUDGET = { maxToolCalls: 40, maxMediaCalls: 12, maxDurationSec: 1800, maxCredits: 300 };
 const agentBudgetFromSettings = (settings?: AgentSettingsPreference | null) => ({
     maxToolCalls: settings?.maxToolCalls || DEFAULT_AGENT_BUDGET.maxToolCalls,
     maxMediaCalls: settings?.maxMediaCalls || DEFAULT_AGENT_BUDGET.maxMediaCalls,
@@ -92,7 +93,7 @@ const agentBudgetFromSettings = (settings?: AgentSettingsPreference | null) => (
     maxCredits: settings?.maxCredits || DEFAULT_AGENT_BUDGET.maxCredits,
 });
 const completedToolResults = new Map<string, AgentToolResult>();
-const REPLAY_SIDE_EFFECT_STAGES = new Set<CanvasAssistantStage["kind"]>(["image", "image_edit", "video", "arrange", "text", "config", "connect", "delete", "update_text", "remember", "forget"]);
+const REPLAY_SIDE_EFFECT_STAGES = new Set<CanvasAssistantStage["kind"]>(["image", "image_edit", "split_grid", "video", "extract_frame", "audio", "compose", "arrange", "text", "config", "connect", "delete", "update_text", "remember", "forget"]);
 const AGENT_AUTONOMY_OPTIONS: { value: AgentAutonomy; label: string; description: string }[] = [
     { value: "cautious", label: "谨慎", description: "关键创意信息不明确时先询问" },
     { value: "standard", label: "标准", description: "自动采用安全默认值，主体缺失才询问" },
@@ -114,6 +115,7 @@ type CanvasAssistantPanelProps = {
     onInsertImage: (image: CanvasAssistantImage) => void;
     onInsertImages: (images: CanvasAssistantImage[], signal?: AbortSignal) => Promise<{ nodeId: string; storageKey: string }[]>;
     onInsertVideo: (video: UploadedFile & CanvasAssistantVideo, signal?: AbortSignal) => Promise<{ nodeId: string; storageKey: string }>;
+    onInsertAudio: (audio: UploadedFile & CanvasAssistantAudio, signal?: AbortSignal) => Promise<{ nodeId: string; storageKey: string }>;
     onStartGeneration: (placeholder: CanvasAssistantGenerationPlaceholder) => void;
     onSettleGeneration: (runId: string, callId: string | undefined, status: "failed" | "cancelled", error?: string) => void;
     onArrangeNodes: (nodeIds: string[], mode: "horizontal" | "vertical" | "grid", gap: number, agentMeta?: { runId: string; callId: string; authorizedNodeIds: string[] }) => { nodeId: string; x: number; y: number }[];
@@ -150,6 +152,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     onInsertImage,
     onInsertImages,
     onInsertVideo,
+    onInsertAudio,
     onStartGeneration,
     onSettleGeneration,
     onArrangeNodes,
@@ -238,8 +241,8 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     const presentationLeases = useRef(new Map<string, number>());
     const readCanvasContext = useCallback(() => buildAgentCanvasContext(onReadCanvas(), Array.from(selectedNodeIdsRef.current), visibleNodeIdsRef.current, getAgentSettingsPreference()?.autonomy || "standard", effectiveConfigRef.current), [onReadCanvas]);
     const mediaPresenter = useMemo<AgentMediaPresenter>(
-        () => ({ historyOwnerId, projectId, readNodes: () => onReadCanvas().nodes, onStartGeneration, onInsertImages, onInsertVideo }),
-        [historyOwnerId, projectId, onReadCanvas, onStartGeneration, onInsertImages, onInsertVideo],
+        () => ({ historyOwnerId, projectId, readNodes: () => onReadCanvas().nodes, onStartGeneration, onInsertImages, onInsertVideo, onInsertAudio }),
+        [historyOwnerId, projectId, onReadCanvas, onStartGeneration, onInsertImages, onInsertVideo, onInsertAudio],
     );
 
     const stopPresentationLeases = useCallback((prefix = "", release = false) => {
@@ -288,7 +291,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
             if (!call) return undefined;
             stopPresentationLeases(key);
             const output = event.data.output;
-            if (event.data.status !== "success" || (!output?.images?.length && !output?.video)) {
+            if (event.data.status !== "success" || (!output?.images?.length && !output?.video && !output?.audio)) {
                 const error = output?.error || "生成失败";
                 await failAgentMediaPresentation(mediaPresenter, runId, callId, call.media, error).catch(() => {});
                 onSettleGeneration(runId, callId, "failed", error);
@@ -1614,10 +1617,10 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                             })}
                         </div>
                         <div className="grid grid-cols-2 gap-2 rounded-lg border p-3" style={{ borderColor: theme.node.stroke, background: theme.node.fill }}>
-                            <AgentBudgetField label="工具次数" value={agentBudget.maxToolCalls} min={1} max={30} onChange={(value) => setAgentBudget((current) => ({ ...current, maxToolCalls: value }))} />
-                            <AgentBudgetField label="媒体次数" value={agentBudget.maxMediaCalls} min={1} max={6} onChange={(value) => setAgentBudget((current) => ({ ...current, maxMediaCalls: value }))} />
-                            <AgentBudgetField label="最长分钟" value={Math.round(agentBudget.maxDurationSec / 60)} min={1} max={30} onChange={(value) => setAgentBudget((current) => ({ ...current, maxDurationSec: value * 60 }))} />
-                            <AgentBudgetField label="算力上限" value={agentBudget.maxCredits} min={1} max={10000} onChange={(value) => setAgentBudget((current) => ({ ...current, maxCredits: value }))} />
+                            <AgentBudgetField label="工具次数" value={agentBudget.maxToolCalls} min={1} max={80} onChange={(value) => setAgentBudget((current) => ({ ...current, maxToolCalls: value }))} />
+                            <AgentBudgetField label="媒体次数" value={agentBudget.maxMediaCalls} min={1} max={30} onChange={(value) => setAgentBudget((current) => ({ ...current, maxMediaCalls: value }))} />
+                            <AgentBudgetField label="最长分钟" value={Math.round(agentBudget.maxDurationSec / 60)} min={1} max={60} onChange={(value) => setAgentBudget((current) => ({ ...current, maxDurationSec: value * 60 }))} />
+                            <AgentBudgetField label="算力上限" value={agentBudget.maxCredits} min={1} max={50000} onChange={(value) => setAgentBudget((current) => ({ ...current, maxCredits: value }))} />
                         </div>
                         <p className="text-xs leading-5 opacity-60">每次付费请求由服务端检查剩余算力，超出上限不会发起或扣费。已开始的媒体任务继续按实际结果结算。</p>
                         <CanvasAgentMemories projectId={projectId} />
@@ -1908,7 +1911,7 @@ const AssistantMessageItem = memo(function AssistantMessageItem({
     // 助手回复不用气泡：上面是可折叠的工作轨迹，下面是 Markdown 正文和生成结果。
     const rawDisplayText = message.text.trim().toLowerCase() === "network error" && message.stages?.some((stage) => stage.kind === "ask") ? "" : message.text;
     const displayText = sanitizeAssistantDisplayText(rawDisplayText);
-    const alreadyOnCanvas = Boolean(message.stages?.some((stage) => ["config", "connect", "arrange", "text", "image", "video", "image_edit", "delete", "update_text"].includes(stage.kind)));
+    const alreadyOnCanvas = Boolean(message.stages?.some((stage) => ["config", "connect", "arrange", "text", "image", "video", "image_edit", "split_grid", "extract_frame", "audio", "compose", "delete", "update_text"].includes(stage.kind)));
     return (
         <div className="flex min-w-0 flex-col items-start gap-2">
             <CanvasAgentTrace message={message} />
@@ -1918,6 +1921,9 @@ const AssistantMessageItem = memo(function AssistantMessageItem({
             ))}
             {message.videos?.map((video) => (
                 <AssistantVideoResult key={`${video.agentToolCallId}:${video.nodeId || video.storageKey}`} video={video} onLocateNode={onLocateNode} />
+            ))}
+            {message.audios?.map((audio) => (
+                <AssistantAudioResult key={`${audio.agentToolCallId}:${audio.nodeId || audio.storageKey}`} audio={audio} onLocateNode={onLocateNode} />
             ))}
             {!assistantMessageIsActive(message) ? (
                 <div className="flex gap-1">
@@ -1950,7 +1956,7 @@ const AssistantMessageItem = memo(function AssistantMessageItem({
                             aria-label="结果无用"
                         />
                     ) : null}
-                    {!alreadyOnCanvas && !message.images?.length && !message.videos?.length && displayText ? (
+                    {!alreadyOnCanvas && !message.images?.length && !message.videos?.length && !message.audios?.length && displayText ? (
                         <Button shape="circle" size="small" style={{ borderColor: theme.node.stroke }} icon={<Plus className="size-3.5" />} onClick={() => onInsertText(displayText)} title="插入画布" />
                     ) : null}
                 </div>
@@ -2002,16 +2008,47 @@ function AssistantImageResult({ image, onInsert, onLocateNode }: { image: Canvas
 
 function AssistantVideoResult({ video, onLocateNode }: { video: CanvasAssistantVideo & { nodeId?: string }; onLocateNode: (nodeId: string) => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const isComposed = Boolean(video.composeSpec);
     return (
-        <div className="grid w-[280px] max-w-full grid-cols-[56px_minmax(0,1fr)] items-center gap-2 rounded-lg border p-2" style={{ background: theme.node.panel, borderColor: theme.node.stroke, color: theme.node.text }}>
+        <div
+            className="grid w-[280px] max-w-full grid-cols-[56px_minmax(0,1fr)] items-center gap-2 rounded-lg border p-2"
+            style={{ background: theme.node.panel, borderColor: isComposed ? theme.node.activeStroke : theme.node.stroke, color: theme.node.text }}
+        >
             <div className="relative size-14 overflow-hidden rounded-md" style={{ background: theme.node.fill }}>
                 <video src={video.url} muted preload="metadata" className="size-full object-cover" />
                 <Video className="absolute left-1/2 top-1/2 size-4 -translate-x-1/2 -translate-y-1/2" />
             </div>
             <div className="min-w-0">
-                <div className="line-clamp-2 text-xs font-medium leading-5">{video.prompt || "生成视频"}</div>
+                <div className="flex items-center gap-1.5">
+                    {isComposed ? (
+                        <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium" style={{ background: theme.toolbar.activeBg, color: theme.toolbar.activeText }}>
+                            成片
+                        </span>
+                    ) : null}
+                    <div className="min-w-0 truncate text-xs font-medium leading-5">{video.prompt || (isComposed ? "合成成片" : "生成视频")}</div>
+                </div>
                 {video.nodeId ? (
                     <Button type="text" size="small" className="!-ml-2 !mt-0.5 !h-7 !px-2" icon={<LocateFixed className="size-3.5" />} onClick={() => onLocateNode(video.nodeId!)}>
+                        在画布中定位
+                    </Button>
+                ) : null}
+            </div>
+        </div>
+    );
+}
+
+function AssistantAudioResult({ audio, onLocateNode }: { audio: CanvasAssistantAudio; onLocateNode: (nodeId: string) => void }) {
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    return (
+        <div data-canvas-no-zoom className="grid w-[280px] max-w-full grid-cols-[44px_minmax(0,1fr)] items-center gap-2 rounded-lg border p-2" style={{ background: theme.node.panel, borderColor: theme.node.stroke, color: theme.node.text }}>
+            <div className="grid size-11 place-items-center rounded-md" style={{ background: theme.node.fill, color: theme.node.muted }}>
+                <Volume2 className="size-4" />
+            </div>
+            <div className="min-w-0">
+                <div className="line-clamp-1 text-xs font-medium leading-5">{audio.prompt || "口播配音"}</div>
+                <audio src={audio.url} controls preload="metadata" className="mt-1 h-7 w-full" />
+                {audio.nodeId ? (
+                    <Button type="text" size="small" className="!-ml-2 !mt-0.5 !h-7 !px-2" icon={<LocateFixed className="size-3.5" />} onClick={() => onLocateNode(audio.nodeId!)}>
                         在画布中定位
                     </Button>
                 ) : null}
@@ -2296,46 +2333,74 @@ function agentConfirmationDetail(confirmation: NonNullable<CanvasAssistantMessag
 function buildCanvasSuggestions(nodes: CanvasNodeData[], connections: CanvasConnection[]): CanvasSuggestion[] {
     if (!nodes.length) {
         return [
-            { id: "starter-main-image", title: "概念视觉海报", description: "策划并生成一张高质感主题视觉图", prompt: "策划并生成一张干净、有强烈视觉焦点与电影级光影的概念艺术主视觉。" },
-            { id: "starter-scene", title: "氛围场景延展", description: "将主体自然融入更具故事感的空间环境", prompt: "生成一张具有自然光影层次与故事氛围的沉浸式场景视觉图。" },
-            { id: "starter-detail", title: "视觉叙事文案", description: "梳理画面主题、创意亮点与多屏叙事结构", prompt: "围绕当前创意主题规划一套简洁有力的中文视觉叙事文案与分屏结构。" },
-            { id: "starter-video", title: "分镜视频脚本", description: "输出可直接用于 AI 视频生成的镜头脚本", prompt: "创作一份 30 秒电影感短视频分镜脚本，包含开场运镜、情绪推进与画面节奏。" },
+            {
+                id: "starter-one-shot-film",
+                title: "一句话成片",
+                description: "从创意直出视觉设定、分镜、配音与完整 MP4 成片",
+                prompt: "帮我一句话成片（竖屏 9:16，约 20 秒）：暴雨夜，一位外卖骑手在霓虹街角捡到一枚会发光的怀表，打开后时间静止。请按完整导演流程铺在画布上并合成带字幕的成片 MP4。",
+            },
+            {
+                id: "starter-storyboard-grid",
+                title: "九宫格快出片",
+                description: "先出一张四宫格分镜定全片，再切格出视频拼成片",
+                prompt: "用四宫格分镜快出片的方式，帮我制作一条 16:9 的 15 秒治愈系清晨手冲咖啡短片：先出 2x2 分镜故事板让我看一眼，再切格生成视频并合成成片。",
+            },
+            {
+                id: "starter-ecommerce-video",
+                title: "产品广告短片",
+                description: "卖点分镜、质感运镜、口播字幕一条龙直出成片",
+                prompt: "帮我策划并制作一条 15 秒竖屏 9:16 质感产品广告短片：一款磨砂黑保温杯，清晨桌面自然光与升起热气，自动出分镜、视频、口播并合成带字幕的成片。",
+            },
+            {
+                id: "starter-product-suite",
+                title: "同风格视觉套图",
+                description: "主视觉、氛围场景、材质特写与延展视角整套出图",
+                prompt: "帮我策划并生成一套风格统一的 4 张概念视觉套图（主视觉 + 沉浸场景 + 材质特写 + 氛围延展），整齐排在画布上。",
+            },
         ];
     }
     const suggestions: CanvasSuggestion[] = [];
     const imageNodes = nodes.filter((node) => node.type === CanvasNodeType.Image);
     const textNodes = nodes.filter((node) => node.type === CanvasNodeType.Text);
     const videoNodes = nodes.filter((node) => node.type === CanvasNodeType.Video);
+    if (videoNodes.length >= 2) {
+        suggestions.push({
+            id: "compose-videos",
+            title: "一键合成完整成片",
+            description: `把画布上现有的 ${videoNodes.length} 段视频按序拼接、加字幕与配音导出成片。`,
+            prompt: "将画布上现有的视频片段按合理叙事顺序合成一条带中文字幕的完整成片 MP4，放到最右侧。",
+        });
+    }
+    if (imageNodes.length > 0 && videoNodes.length === 0) {
+        suggestions.push({
+            id: "image-to-film",
+            title: "基于当前图片做一条成片",
+            description: "锁定画布上的主体外观，规划分镜、生成视频并合成最终成片。",
+            prompt: "以画布上的图片作为核心主体参考，保持外观一致，策划 3 镜 15 秒竖屏 9:16 短片并直接生成视频、配字幕合成最终成片 MP4。",
+        });
+    }
+    if (imageNodes.length === 1) {
+        suggestions.push({
+            id: "split-or-extend",
+            title: "切分九宫格 / 延展分镜",
+            description: "若为宫格图可直接切分，或基于它出四宫格分镜故事板。",
+            prompt: "参考画布上的图片，生成一张主体一致的 2x2 四宫格分镜故事板并准备后续切格出片。",
+        });
+    }
     if (imageNodes.length >= 2 && imageNodes.length <= 20 && textNodes.length === 0) {
         suggestions.push({
             id: "add-copy",
             title: "为图片补充配文",
-            description: `当前有 ${imageNodes.length} 张图片但还没有文案节点，我可以为每张图片生成一句凝练配文。`,
+            description: `当前有 ${imageNodes.length} 张图片，可为每张补一句凝练配文。`,
             prompt: "为画布上的每张图片生成一句贴合画面氛围、简短有力的中文创意配文，并放在对应图片的右侧。",
-        });
-    }
-    if (imageNodes.length > 0) {
-        suggestions.push({
-            id: "scene-extension",
-            title: "延展同风格场景",
-            description: "基于画布图片继续生成不同视角与光影场景。",
-            prompt: "参考画布上的图片，再生成一张保持主体与美术风格一致的新场景延展视觉图。",
-        });
-    }
-    if (videoNodes.length > 0 && textNodes.length === 0) {
-        suggestions.push({
-            id: "video-title",
-            title: "给视频加标题",
-            description: "画布上有视频节点，我可以为它生成一个简洁标题文本节点。",
-            prompt: "为画布上的视频节点生成一个简洁、有吸引力的标题文本节点，放在视频上方。",
         });
     }
     if (imageNodes.length >= 2 && nodes.length <= 20 && connections.length < 2) {
         suggestions.push({
             id: "detail-structure",
             title: "编排故事板结构",
-            description: "把现有图片串联成完整的视觉叙事故事板。",
-            prompt: "分析画布上的图片，为它们编排一套连贯的视觉故事板结构，并补充每一幕的中文标题与旁白说明。",
+            description: "把现有图片串联成可执行的分镜故事板并合成动态预演。",
+            prompt: "分析画布上的图片，为它们编排连贯分镜顺序并先合成一条带字幕的动态分镜预演成片。",
         });
     }
     return suggestions.slice(0, 3);

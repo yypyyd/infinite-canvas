@@ -18,8 +18,11 @@ func agentClaimedMediaWithoutTools(content string) bool {
 // agentRunGeneratedMedia 判断本轮是否已有成功的媒体生成：有的话，正文里的“已生成”是如实汇报。
 func agentRunGeneratedMedia(steps []model.AgentStep) bool {
 	for _, step := range steps {
-		if (step.ToolName == "image.generate" || step.ToolName == "image.edit" || step.ToolName == "video.generate") && agentStepSucceeded(step) {
-			return true
+		switch step.ToolName {
+		case "image.generate", "image.edit", "image.split_grid", "video.generate", "video.extract_frame", "video.compose", "audio.generate":
+			if agentStepSucceeded(step) {
+				return true
+			}
 		}
 	}
 	return false

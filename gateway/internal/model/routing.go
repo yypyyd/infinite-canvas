@@ -326,14 +326,14 @@ func CanonicalRoutingCatalog() []CanonicalModelDefinition {
 			route("video.grok-imagine-video.grok", "grok-imagine-video", "grok", "grok-video", "grok-imagine-video", videoProfile([]string{"2:3", "3:2", "1:1", "9:16", "16:9"}, []string{"720p"}, []string{"6s", "10s"}, 6, 0, 0, 0, false, "asset")),
 		}},
 		// Muse has no structured generation parameters: the VM agent fulfils a
-		// natural-language turn, so only the aspect ratio is expressed, and it is
-		// expressed in the prompt. Native video outputs ~10s 720p with audio and
-		// accepts up to 4 reference images.
+		// natural-language turn, so only the aspect ratio and duration are
+		// expressed in the prompt. Native video outputs ~10s or ~30s 720p with
+		// audio and accepts up to 4 reference images.
 		{Model: LogicalModel{ID: "muse-image", Kind: "image", Name: "Muse Image", Enabled: true}, Routes: []ModelRoute{
 			route("image.muse-image.muse", "muse-image", "muse", "muse-image", "", imageProfile(commonImageRatios, []string{"1K"}, 1)),
 		}},
 		{Model: LogicalModel{ID: "muse-video", Kind: "video", Name: "Muse Video", Enabled: true}, Routes: []ModelRoute{
-			route("video.muse-video.muse", "muse-video", "muse", "muse-video", "", videoProfile(commonImageRatios, []string{"720p"}, []string{"10s"}, 4, 0, 0, 0, true, "asset")),
+			route("video.muse-video.muse", "muse-video", "muse", "muse-video", "", videoProfile(commonImageRatios, []string{"720p"}, []string{"10s", "30s"}, 4, 0, 0, 0, true, "asset")),
 		}},
 	}
 }

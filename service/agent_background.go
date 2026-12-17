@@ -137,7 +137,9 @@ func runAgentBackgroundTool(organizationID, userID, runID, callID string) {
 		return
 	}
 	timeout := agentGenerationTimeout
-	if definition, _ := agentToolDefinitionFor(step.ToolName); definition.MediaCost == 0 {
+	if step.ToolName == "video.compose" {
+		timeout = agentFilmToolTimeout
+	} else if definition, _ := agentToolDefinitionFor(step.ToolName); definition.MediaCost == 0 {
 		timeout = agentInspectionTimeout
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -212,6 +214,30 @@ func executeAgentBackgroundTool(ctx context.Context, user model.AuthUser, run mo
 	case videoInspectArguments:
 		inspection := inspectAgentVideo(ctx, user, run, steps, step.ToolCallID, input)
 		return SubmitAgentToolResultRequest{Status: "success", Inspection: &inspection}
+	case imageSplitGridArguments:
+		images, err := executeAgentSplitGrid(ctx, user, run, steps, step.ToolCallID, input)
+		if err != nil {
+			return failed(err)
+		}
+		return SubmitAgentToolResultRequest{Status: "success", Images: images}
+	case videoExtractFrameArguments:
+		images, err := executeAgentExtractFrame(ctx, user, run, steps, step.ToolCallID, input)
+		if err != nil {
+			return failed(err)
+		}
+		return SubmitAgentToolResultRequest{Status: "success", Images: images}
+	case audioGenerateArguments:
+		audio, err := executeAgentAudioGenerate(ctx, user, run, steps, step.ToolCallID, input)
+		if err != nil {
+			return failed(err)
+		}
+		return SubmitAgentToolResultRequest{Status: "success", Audio: audio}
+	case CanvasComposeSpec:
+		video, err := executeAgentVideoCompose(ctx, user, run, steps, step.ToolCallID, input)
+		if err != nil {
+			return failed(err)
+		}
+		return SubmitAgentToolResultRequest{Status: "success", Video: video}
 	}
 	spec, generates, err := resolveAgentMediaToolSpec(run, steps, step.ToolName, step.ToolCallID, arguments)
 	if err != nil || !generates {
@@ -248,7 +274,12 @@ func resolveAgentMediaToolSpec(run model.AgentRun, steps []model.AgentStep, name
 // 规格解析失败时不附带，由执行者按失败回写。
 func agentBackgroundToolMeta(run model.AgentRun, name, callID string, arguments any) map[string]any {
 	meta := map[string]any{"executor": "server"}
-	if spec, generates, err := resolveAgentMediaToolSpec(run, mustListAgentToolSteps(run), name, callID, arguments); generates && err == nil {
+	steps := mustListAgentToolSteps(run)
+	if media, ok := resolveAgentFilmToolPresentation(run, steps, name, callID, arguments); ok {
+		meta["media"] = media
+		return meta
+	}
+	if spec, generates, err := resolveAgentMediaToolSpec(run, steps, name, callID, arguments); generates && err == nil {
 		meta["media"] = spec.Media
 	}
 	return meta

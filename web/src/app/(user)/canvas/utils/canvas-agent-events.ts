@@ -1,5 +1,15 @@
 import type { AgentEvent, AgentSessionTimeline, AgentToolArguments, AgentToolInspection, AgentToolName, AgentToolResult } from "@/services/api/agent";
-import { CanvasNodeType, type CanvasAssistantConfirmation, type CanvasAssistantImage, type CanvasAssistantMessage, type CanvasAssistantReference, type CanvasAssistantStage, type CanvasAssistantVideo, type CanvasNodeData } from "../types";
+import {
+    CanvasNodeType,
+    type CanvasAssistantAudio,
+    type CanvasAssistantConfirmation,
+    type CanvasAssistantImage,
+    type CanvasAssistantMessage,
+    type CanvasAssistantReference,
+    type CanvasAssistantStage,
+    type CanvasAssistantVideo,
+    type CanvasNodeData,
+} from "../types";
 
 function nodeToReference(node: CanvasNodeData): CanvasAssistantReference {
     if (node.type === CanvasNodeType.Image) {
@@ -25,8 +35,13 @@ export function assistantStageForTool(name: AgentToolName, callId: string, argum
     if (name === "skill.read") return { callId, kind: "skill", label: "读取 Skill", status: "pending" };
     if (name === "image.generate" && "count" in argumentsValue) return { callId, kind: "image", label: `${argumentsValue.count} 张图片生成中`, status: "pending", imageCount: argumentsValue.count };
     if (name === "image.edit" && "count" in argumentsValue) return { callId, kind: "image_edit", label: `图片编辑中（${argumentsValue.count} 张）`, status: "pending", imageCount: argumentsValue.count };
+    if (name === "image.split_grid" && "rows" in argumentsValue && "columns" in argumentsValue)
+        return { callId, kind: "split_grid", label: `切分分镜宫格（${argumentsValue.rows}×${argumentsValue.columns}）`, status: "pending", imageCount: argumentsValue.rows * argumentsValue.columns, nodeId: argumentsValue.nodeId };
     if (name === "image.inspect" && "criteria" in argumentsValue && "nodeIds" in argumentsValue) return { callId, kind: "inspect", label: "正在验收图片内容", status: "pending", nodeIds: argumentsValue.nodeIds, inspectionMedia: "image" };
     if (name === "video.generate" && "duration" in argumentsValue) return { callId, kind: "video", label: "视频生成中", status: "pending" };
+    if (name === "video.extract_frame" && "nodeId" in argumentsValue) return { callId, kind: "extract_frame", label: "正在抽取视频参考帧", status: "pending", nodeId: argumentsValue.nodeId };
+    if (name === "audio.generate" && "text" in argumentsValue) return { callId, kind: "audio", label: "口播配音生成中", status: "pending" };
+    if (name === "video.compose" && "clips" in argumentsValue) return { callId, kind: "compose", label: `正在合成成片（${argumentsValue.clips.length} 段）`, status: "pending", nodeIds: argumentsValue.clips.map((clip) => clip.nodeId) };
     if (name === "video.inspect" && "criteria" in argumentsValue && "nodeId" in argumentsValue) return { callId, kind: "inspect", label: "正在验收视频内容", status: "pending", nodeId: argumentsValue.nodeId, inspectionMedia: "video" };
     if (name === "canvas.arrange" && "mode" in argumentsValue && "nodeIds" in argumentsValue) return { callId, kind: "arrange", label: "节点排列中", status: "pending", nodeIds: argumentsValue.nodeIds };
     if (name === "canvas.add_text" && "text" in argumentsValue && "placement" in argumentsValue) return { callId, kind: "text", label: "文本添加中", status: "pending" };
@@ -48,8 +63,14 @@ export function agentPreviewNodeIds(argumentsValue: AgentToolArguments): string[
     const push = (item: unknown) => {
         if (typeof item === "string" && item && !ids.includes(item)) ids.push(item);
     };
-    for (const key of ["nodeId", "fromNodeId", "toNodeId", "imageNodeId", "configNodeId"]) push(value[key]);
-    for (const key of ["nodeIds", "referenceNodeIds", "sourceNodeIds", "imageNodeIds"]) if (Array.isArray(value[key])) (value[key] as unknown[]).forEach(push);
+    for (const key of ["nodeId", "fromNodeId", "toNodeId", "imageNodeId", "configNodeId", "bgmNodeId"]) push(value[key]);
+    for (const key of ["nodeIds", "referenceNodeIds", "sourceNodeIds", "imageNodeIds", "videoNodeIds", "audioNodeIds"]) if (Array.isArray(value[key])) (value[key] as unknown[]).forEach(push);
+    if (Array.isArray(value.clips)) {
+        for (const clip of value.clips as Record<string, unknown>[]) {
+            push(clip?.nodeId);
+            push(clip?.voiceNodeId);
+        }
+    }
     if (Array.isArray(value.ops)) {
         for (const op of value.ops as Record<string, unknown>[]) {
             push(op?.nodeId);
@@ -69,24 +90,59 @@ export function mergeAssistantVideos(current: (CanvasAssistantVideo & { nodeId?:
     return [...current.filter((video) => video.agentToolCallId !== callId), ...next];
 }
 
+export function mergeAssistantAudios(current: CanvasAssistantAudio[], next: CanvasAssistantAudio[], callId: string) {
+    return [...current.filter((audio) => audio.agentToolCallId !== callId), ...next];
+}
+
 export function applyAssistantToolResult(message: CanvasAssistantMessage, runId: string, callId: string, name: AgentToolName, argumentsValue: AgentToolArguments, result: AgentToolResult, nodes: CanvasNodeData[]) {
     const resultImages = result.status === "success" ? result.images : undefined;
-    if ((name === "image.generate" || name === "image.edit") && resultImages && "prompt" in argumentsValue) {
+    if ((name === "image.generate" || name === "image.edit" || name === "image.split_grid" || name === "video.extract_frame") && resultImages) {
+        const fallbackPrompt = "prompt" in argumentsValue && typeof argumentsValue.prompt === "string" ? argumentsValue.prompt : name === "image.split_grid" ? "分镜切分" : "视频参考帧";
         const images = resultImages.flatMap((item) => {
             const node = nodes.find((candidate) => candidate.id === item.nodeId && candidate.type === CanvasNodeType.Image);
             const dataUrl = node?.metadata?.content;
             if (!node || !dataUrl) return [];
-            return [{ id: node.id, dataUrl, storageKey: item.storageKey, prompt: node.metadata?.prompt || argumentsValue.prompt || "", nodeId: node.id, agentRunId: runId, agentToolCallId: callId, sourceNodeIds: node.metadata?.sourceNodeIds }];
+            return [{ id: node.id, dataUrl, storageKey: item.storageKey, prompt: node.metadata?.prompt || fallbackPrompt, nodeId: node.id, agentRunId: runId, agentToolCallId: callId, sourceNodeIds: node.metadata?.sourceNodeIds }];
         });
         return images.length ? { ...message, images: mergeAssistantImages(message.images || [], images, callId) } : message;
     }
     const resultVideo = result.status === "success" ? result.video : undefined;
-    if (name === "video.generate" && resultVideo && "prompt" in argumentsValue) {
+    if ((name === "video.generate" || name === "video.compose") && resultVideo) {
         const node = nodes.find((candidate) => candidate.id === resultVideo.nodeId && candidate.type === CanvasNodeType.Video);
         const url = node?.metadata?.content;
         if (node && url) {
-            const video = { url, storageKey: resultVideo.storageKey, prompt: node.metadata?.prompt || argumentsValue.prompt || "", nodeId: node.id, agentRunId: runId, agentToolCallId: callId, sourceNodeIds: node.metadata?.sourceNodeIds };
+            const fallbackPrompt = "prompt" in argumentsValue && typeof argumentsValue.prompt === "string" ? argumentsValue.prompt : "title" in argumentsValue && typeof argumentsValue.title === "string" ? argumentsValue.title : "合成成片";
+            const video = {
+                url,
+                storageKey: resultVideo.storageKey,
+                prompt: node.metadata?.prompt || fallbackPrompt,
+                nodeId: node.id,
+                durationMs: resultVideo.durationMs ?? node.metadata?.durationMs,
+                composeSpec: resultVideo.composeSpec ?? node.metadata?.composeSpec,
+                agentRunId: runId,
+                agentToolCallId: callId,
+                sourceNodeIds: node.metadata?.sourceNodeIds,
+            };
             return { ...message, videos: mergeAssistantVideos(message.videos || [], [video], callId) };
+        }
+    }
+    const resultAudio = result.status === "success" && "audio" in result ? result.audio : undefined;
+    if (name === "audio.generate" && resultAudio) {
+        const node = nodes.find((candidate) => candidate.id === resultAudio.nodeId && candidate.type === CanvasNodeType.Audio);
+        const url = node?.metadata?.content;
+        if (node && url) {
+            const fallbackPrompt = "text" in argumentsValue && typeof argumentsValue.text === "string" ? argumentsValue.text : "口播配音";
+            const audio: CanvasAssistantAudio = {
+                url,
+                storageKey: resultAudio.storageKey,
+                prompt: node.metadata?.prompt || fallbackPrompt,
+                nodeId: node.id,
+                durationMs: resultAudio.durationMs ?? node.metadata?.durationMs,
+                agentRunId: runId,
+                agentToolCallId: callId,
+                sourceNodeIds: node.metadata?.sourceNodeIds,
+            };
+            return { ...message, audios: mergeAssistantAudios(message.audios || [], [audio], callId) };
         }
     }
     return message;
@@ -119,7 +175,7 @@ export function finishAssistantStage(stages: CanvasAssistantStage[], callId: str
             status,
             label: status === "failed" ? assistantStageFailedLabel(stage.kind) : inspection ? agentInspectionStageLabel(inspection, stage.inspectionMedia) : rejected && rejectedLabel ? rejectedLabel : assistantStageDoneLabel(stage),
             ask,
-            inspection: inspection ? { status: inspection.status, summary: inspection.summary, issues: inspection.issues || [] } : stage.inspection,
+            inspection: inspection ? { status: inspection.status, verdict: inspection.verdict, summary: inspection.summary, issues: inspection.issues || [], trimStartSec: inspection.trimStartSec, trimEndSec: inspection.trimEndSec } : stage.inspection,
         };
     });
 }
@@ -148,7 +204,11 @@ export function assistantStageDoneLabel(stage: CanvasAssistantStage) {
     if (stage.kind === "inspect") return stage.inspection ? agentInspectionStageLabel(stage.inspection, stage.inspectionMedia) : `${stage.inspectionMedia === "video" ? "视频" : "图片"}内容已验收`;
     if (stage.kind === "image") return `${stage.imageCount || ""} 张图片已生成`.trim();
     if (stage.kind === "image_edit") return `${stage.imageCount || ""} 张编辑图片已生成`.trim();
+    if (stage.kind === "split_grid") return `已切分 ${stage.imageCount || ""} 格分镜首帧`.trim();
     if (stage.kind === "video") return "视频已生成";
+    if (stage.kind === "extract_frame") return "视频参考帧已抽取";
+    if (stage.kind === "audio") return "口播配音已生成";
+    if (stage.kind === "compose") return "成片 MP4 已合成";
     if (stage.kind === "arrange") return stage.label.startsWith("正在编辑画布") ? stage.label.replace("正在编辑画布", "画布已编辑") : "节点已排列";
     if (stage.kind === "text") return "文本已添加";
     if (stage.kind === "config") return "配置节点已添加";
@@ -172,7 +232,11 @@ export function assistantStageFailedLabel(kind: CanvasAssistantStage["kind"]) {
             inspect: "视觉验收失败",
             image: "图片生成失败",
             image_edit: "图片编辑失败",
+            split_grid: "分镜宫格切分失败",
             video: "视频生成失败",
+            extract_frame: "视频抽帧失败",
+            audio: "口播配音生成失败",
+            compose: "成片合成失败",
             arrange: "节点排列失败",
             text: "文本添加失败",
             config: "配置节点添加失败",
@@ -185,10 +249,16 @@ export function assistantStageFailedLabel(kind: CanvasAssistantStage["kind"]) {
     )[kind];
 }
 
-export function agentInspectionStageLabel(inspection: Pick<AgentToolInspection, "status" | "issues">, media?: "image" | "video") {
+export function agentInspectionStageLabel(inspection: Pick<AgentToolInspection, "status" | "verdict" | "issues" | "trimStartSec" | "trimEndSec">, media?: "image" | "video") {
     const label = media === "video" ? "视频" : "图片";
-    if (inspection.status === "passed") return `${label}验收通过`;
+    if (inspection.status === "passed") {
+        if (inspection.verdict === "trim" && inspection.trimStartSec != null && inspection.trimEndSec != null) {
+            return `${label}验收通过 · 建议裁切 ${inspection.trimStartSec.toFixed(1)}–${inspection.trimEndSec.toFixed(1)}s`;
+        }
+        return `${label}验收通过`;
+    }
     if (inspection.status === "unavailable") return `${label}验收暂不可用`;
+    if (inspection.verdict === "fix_reference") return `${label}母图/首帧需修正（${inspection.issues.length} 项）`;
     return `${label}发现 ${inspection.issues.length} 个问题`;
 }
 
@@ -270,8 +340,8 @@ export function reduceAgentEvent(message: CanvasAssistantMessage, event: AgentEv
             stages = finishAssistantStage(stages, callId, failed ? "failed" : "done", output?.answer, data.status === "rejected", output?.inspection);
             let next = advanced({ stages, confirmation: undefined, isLoading: true });
             const args = callArguments?.get(callId) || data.arguments;
-            if (!failed && name && args && (output?.images || output?.video)) {
-                const result = (output.images ? { callId, status: "success", images: output.images } : { callId, status: "success", video: output.video }) as AgentToolResult;
+            if (!failed && name && args && (output?.images || output?.video || output?.audio)) {
+                const result = (output.images ? { callId, status: "success", images: output.images } : output.video ? { callId, status: "success", video: output.video } : { callId, status: "success", audio: output.audio }) as AgentToolResult;
                 next = applyAssistantToolResult(next, runId, callId, name, args, result, nodes);
             }
             return next;

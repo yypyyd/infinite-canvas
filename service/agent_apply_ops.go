@@ -139,7 +139,7 @@ func decodeCanvasApplyOps(value string, authorization agentNodeAuthorization) (c
 			if op.Mode == "" {
 				op.Mode = "image"
 			}
-			if op.Text != "" || (op.Mode != "image" && op.Mode != "video") || utf8.RuneCountInString(op.Prompt) > 8000 || op.Count < 0 || op.Count > 4 || op.Duration < 0 || op.Duration > 20 {
+			if op.Text != "" || (op.Mode != "image" && op.Mode != "video") || utf8.RuneCountInString(op.Prompt) > 8000 || op.Count < 0 || op.Count > 4 || op.Duration < 0 || op.Duration > 30 {
 				return input, errors.New("canvas.apply_ops add_config invalid")
 			}
 			if err := validateAgentMediaOptions(AgentMediaOptions{Model: op.Model, Size: op.Size, Quality: op.Quality, Resolution: op.Resolution, GenerateAudio: op.GenerateAudio, Mode: op.Mode, Count: op.Count, Duration: op.Duration}, authorization); err != nil {
@@ -277,7 +277,7 @@ func agentApplyOpsSchema() map[string]any {
 			"quality":       map[string]any{"type": "string", "maxLength": 120},
 			"resolution":    map[string]any{"type": "string", "maxLength": 120},
 			"count":         map[string]any{"type": "integer", "minimum": 1, "maximum": 4},
-			"duration":      map[string]any{"type": "integer", "minimum": 1, "maximum": 20},
+			"duration":      map[string]any{"type": "integer", "minimum": 1, "maximum": 30},
 			"generateAudio": map[string]any{"type": "boolean"},
 		},
 		"required":             []string{"op"},

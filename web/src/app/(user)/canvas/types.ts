@@ -1,3 +1,5 @@
+import type { CanvasComposeSpec } from "@/services/api/agent";
+
 export const CANVAS_AGENT_RUN_REVERTED_EVENT = "canvas-agent-run-reverted";
 
 export type Position = {
@@ -75,6 +77,7 @@ export type CanvasNodeMetadata = {
     splitColumns?: number;
     sourceNaturalWidth?: number;
     sourceNaturalHeight?: number;
+    composeSpec?: CanvasComposeSpec;
 };
 
 export type CanvasNodeData = {
@@ -118,6 +121,19 @@ export type CanvasAssistantVideo = {
     storageKey: string;
     prompt: string;
     nodeId?: string;
+    durationMs?: number;
+    composeSpec?: CanvasComposeSpec;
+    agentRunId: string;
+    agentToolCallId: string;
+    sourceNodeIds?: string[];
+};
+
+export type CanvasAssistantAudio = {
+    url: string;
+    storageKey: string;
+    prompt: string;
+    nodeId?: string;
+    durationMs?: number;
     agentRunId: string;
     agentToolCallId: string;
     sourceNodeIds?: string[];
@@ -126,11 +142,12 @@ export type CanvasAssistantVideo = {
 export type CanvasAssistantGenerationPlaceholder = {
     runId: string;
     callId: string;
-    type: "image" | "video";
+    type: "image" | "video" | "audio";
     count: number;
     prompt: string;
     sourceNodeIds: string[];
     generationRecordId?: string;
+    composeSpec?: CanvasComposeSpec;
     /** 服务端为本次生成预先分配的节点编号，占位节点按顺序使用。 */
     nodeIds?: string[];
 };
@@ -161,7 +178,29 @@ export type CanvasAssistantPlan = {
 
 export type AgentCanvasPlacement = "center" | "right_of_selection" | "below_selection" | "viewport";
 
-export type CanvasAssistantStageKind = "note" | "reasoning" | "skill" | "plan" | "ask" | "observe" | "inspect" | "image" | "image_edit" | "video" | "arrange" | "text" | "config" | "connect" | "delete" | "update_text" | "remember" | "forget";
+export type CanvasAssistantStageKind =
+    | "note"
+    | "reasoning"
+    | "skill"
+    | "plan"
+    | "ask"
+    | "observe"
+    | "inspect"
+    | "image"
+    | "image_edit"
+    | "split_grid"
+    | "video"
+    | "extract_frame"
+    | "audio"
+    | "compose"
+    | "arrange"
+    | "text"
+    | "config"
+    | "connect"
+    | "delete"
+    | "update_text"
+    | "remember"
+    | "forget";
 
 export type CanvasAgentOverlayPrompt =
     | {
@@ -194,7 +233,7 @@ export type CanvasAssistantStage = {
     // note / reasoning 阶段承载模型的中间说明与推理摘要。
     text?: string;
     ask?: CanvasAssistantAskUser;
-    inspection?: { status: "passed" | "needs_revision" | "unavailable"; summary: string; issues: string[] };
+    inspection?: { status: "passed" | "needs_revision" | "unavailable"; verdict?: "keep" | "trim" | "fix_reference" | "regenerate"; summary: string; issues: string[]; trimStartSec?: number; trimEndSec?: number };
     inspectionMedia?: "image" | "video";
     imageCount?: number;
     videoNodeIds?: string[];
@@ -213,6 +252,7 @@ export type CanvasAssistantMessage = {
     authorizedNodeIds?: string[];
     images?: CanvasAssistantImage[];
     videos?: (CanvasAssistantVideo & { nodeId?: string })[];
+    audios?: CanvasAssistantAudio[];
     runId?: string;
     lastEventSequence?: number;
     confirmation?: CanvasAssistantConfirmation;

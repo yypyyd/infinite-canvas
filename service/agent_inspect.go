@@ -46,7 +46,7 @@ func inspectAgentImages(ctx context.Context, user model.AuthUser, run model.Agen
 		}
 		images = append(images, image)
 	}
-	return requestAgentVisualInspection(ctx, user, run, callID, input.Criteria, fmt.Sprintf("附带的 %d 张图片", len(images)), images)
+	return requestAgentVisualInspection(ctx, user, run, callID, input.Criteria, fmt.Sprintf("附带的 %d 张图片", len(images)), false, 0, images)
 }
 
 // inspectAgentVideo 按时间顺序抽取关键帧后交给视觉模型验收。
@@ -55,16 +55,20 @@ func inspectAgentVideo(ctx context.Context, user model.AuthUser, run model.Agent
 	if err != nil || nodes[input.NodeID].Type != "video" {
 		return agentUnavailableInspection("待验收视频已不在当前画布中")
 	}
-	frames, err := agentVideoKeyFrames(ctx, run.OrganizationID, nodes[input.NodeID].StorageKey)
+	frames, duration, err := agentVideoKeyFrames(ctx, run.OrganizationID, nodes[input.NodeID].StorageKey)
 	if err != nil {
 		logWorkerError("agent_tool", "video_frames_failed", err, "run_id", run.ID, "call_id", callID)
 		return agentUnavailableInspection("视频关键帧提取失败")
 	}
-	return requestAgentVisualInspection(ctx, user, run, callID, input.Criteria, fmt.Sprintf("按时间顺序提取的 %d 张视频关键帧", len(frames)), frames)
+	return requestAgentVisualInspection(ctx, user, run, callID, input.Criteria, fmt.Sprintf("按时间顺序提取的 %d 张视频关键帧（总时长约 %.1f 秒）", len(frames), duration), true, duration, frames)
 }
 
-func requestAgentVisualInspection(ctx context.Context, user model.AuthUser, run model.AgentRun, callID, criteria, source string, images []string) AgentToolInspection {
-	content := []any{map[string]any{"type": "text", "text": "你是严格的媒体质量验收员。请查看" + source + "，并只依据可见内容按以下标准验收：\n" + criteria + "\n\n只输出一个合法 JSON 对象，不要 Markdown、代码块或额外文字。通过时输出 {\"status\":\"passed\",\"summary\":\"简洁中文结论\",\"issues\":[]}；存在影响目标达成的问题时输出 {\"status\":\"needs_revision\",\"summary\":\"简洁中文结论\",\"issues\":[\"具体可见问题\"],\"revisedPrompt\":\"一段可直接重新生成的完整提示词\"}。issues 最多 6 条；revisedPrompt 必须保留原目标并明确修正全部问题，不得臆造不可见事实。"}}
+func requestAgentVisualInspection(ctx context.Context, user model.AuthUser, run model.AgentRun, callID, criteria, source string, isVideo bool, duration float64, images []string) AgentToolInspection {
+	triage := "通过时输出 {\"status\":\"passed\",\"verdict\":\"keep\",\"summary\":\"简洁中文结论\",\"issues\":[]}；存在影响目标达成的问题时输出 {\"status\":\"needs_revision\",\"verdict\":\"regenerate|fix_reference\",\"summary\":\"简洁中文结论\",\"issues\":[\"具体可见问题\"],\"revisedPrompt\":\"一段可直接重新生成的完整提示词\"}。verdict 选择：底图/参考图本身存在错漏需先修首帧母图用 fix_reference，提示词或单次抽风用 regenerate。"
+	if isVideo {
+		triage = "请按缺陷轻重分流：1) 正常播放无大碍 → status=\"passed\", verdict=\"keep\"；2) 仅片头呆立或片尾微崩、掐头去尾后主体与动作完整 → status=\"passed\", verdict=\"trim\", 并给出可用区间 trimStartSec 与 trimEndSec（秒，0 至总时长之间，不浪费算力重拍）；3) 明显是首帧/参考垫图有问题（脸/服装/构图一开始就错）→ status=\"needs_revision\", verdict=\"fix_reference\"；4) 中段严重穿模、漏核心动作、换脸或乱字无法裁切避让 → status=\"needs_revision\", verdict=\"regenerate\" 并给 revisedPrompt。注意：绝不建议把崩坏废图传回当参考。通过时输出 {\"status\":\"passed\",\"verdict\":\"keep|trim\",\"summary\":\"简洁中文结论\",\"issues\":[],\"trimStartSec\":0.4,\"trimEndSec\":4.8}（verdict 为 keep 时省略 trim 字段）；需返工时输出 {\"status\":\"needs_revision\",\"verdict\":\"fix_reference|regenerate\",\"summary\":\"简洁中文结论\",\"issues\":[\"具体可见问题\"],\"revisedPrompt\":\"可直接重新生成的完整提示词\"}。"
+	}
+	content := []any{map[string]any{"type": "text", "text": "你是严格的影视与视觉媒体质量验收员。请查看" + source + "，只依据可见内容按以下标准验收：\n" + criteria + "\n\n只输出一个合法 JSON 对象，不要 Markdown、代码块或额外文字。" + triage + "issues 最多 6 条；revisedPrompt 必须保留原目标并明确修正全部问题，不得臆造不可见事实。"}}
 	for _, image := range images {
 		content = append(content, map[string]any{"type": "image_url", "image_url": map[string]any{"url": image}})
 	}
@@ -80,7 +84,7 @@ func requestAgentVisualInspection(ctx context.Context, user model.AuthUser, run 
 		if err != nil {
 			return agentUnavailableInspection("视觉模型调用或结果解析失败")
 		}
-		inspection, ok := parseAgentMediaInspection(message.Content)
+		inspection, ok := parseAgentMediaInspection(message.Content, isVideo, duration)
 		if !ok {
 			return agentUnavailableInspection("视觉模型调用或结果解析失败")
 		}
@@ -89,14 +93,16 @@ func requestAgentVisualInspection(ctx context.Context, user model.AuthUser, run 
 }
 
 // parseAgentMediaInspection 解析视觉模型给出的验收结论，并整理成工具结果允许的形状；结论缺失或自相矛盾时返回 false。
-func parseAgentMediaInspection(answer string) (AgentToolInspection, bool) {
+func parseAgentMediaInspection(answer string, isVideo bool, duration float64) (AgentToolInspection, bool) {
 	// 模型常把 JSON 包在代码块或说明文字里，只取最外层的对象。
 	start, end := strings.Index(answer, "{"), strings.LastIndex(answer, "}")
 	var inspection AgentToolInspection
 	if start < 0 || end < start || json.Unmarshal([]byte(answer[start:end+1]), &inspection) != nil {
 		return inspection, false
 	}
-	inspection.Status, inspection.Summary = strings.TrimSpace(inspection.Status), truncateAgentRunes(strings.TrimSpace(inspection.Summary), 1000)
+	inspection.Status = strings.TrimSpace(inspection.Status)
+	inspection.Verdict = strings.ToLower(strings.TrimSpace(inspection.Verdict))
+	inspection.Summary = truncateAgentRunes(strings.TrimSpace(inspection.Summary), 1000)
 	inspection.RevisedPrompt = truncateAgentRunes(strings.TrimSpace(inspection.RevisedPrompt), 8000)
 	issues := []string{}
 	for _, issue := range inspection.Issues {
@@ -106,9 +112,29 @@ func parseAgentMediaInspection(answer string) (AgentToolInspection, bool) {
 	}
 	inspection.Issues = issues
 	switch inspection.Status {
-	case "passed", "unavailable":
-		inspection.Issues, inspection.RevisedPrompt = []string{}, ""
+	case "passed":
+		inspection.RevisedPrompt = ""
+		if isVideo && inspection.Verdict == "trim" && inspection.TrimStartSec != nil && inspection.TrimEndSec != nil {
+			s, e := *inspection.TrimStartSec, *inspection.TrimEndSec
+			if s >= 0 && e > s+0.3 && (duration <= 0 || e <= duration+0.2) {
+				if duration > 0 && e > duration {
+					e = duration
+					inspection.TrimEndSec = &e
+				}
+			} else {
+				inspection.Verdict, inspection.TrimStartSec, inspection.TrimEndSec = "keep", nil, nil
+			}
+		} else {
+			inspection.Verdict, inspection.TrimStartSec, inspection.TrimEndSec = "keep", nil, nil
+		}
+		inspection.Issues = []string{}
+	case "unavailable":
+		inspection.Verdict, inspection.Issues, inspection.RevisedPrompt, inspection.TrimStartSec, inspection.TrimEndSec = "", []string{}, "", nil, nil
 	case "needs_revision":
+		inspection.TrimStartSec, inspection.TrimEndSec = nil, nil
+		if inspection.Verdict != "fix_reference" && inspection.Verdict != "regenerate" {
+			inspection.Verdict = "regenerate"
+		}
 		if len(issues) == 0 || inspection.RevisedPrompt == "" {
 			return inspection, false
 		}
@@ -138,38 +164,11 @@ func agentInspectionImage(ctx context.Context, user model.AuthUser, storageKey s
 	return "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(data), nil
 }
 
-// agentVideoKeyFrames 用 ffmpeg 按时间顺序抽取关键帧并返回 data URL；本机没有 ffmpeg 或视频读不出来时返回错误。
-func agentVideoKeyFrames(ctx context.Context, organizationID, storageKey string) ([]string, error) {
-	item, ok, err := repository.GetUserFile(organizationID, storageKey)
-	if err != nil || !ok {
-		return nil, errors.New("inspection video is not stored")
-	}
-	source := ""
-	if effectiveStorageDriver(item.StorageDriver) == "local" {
-		setting, err := currentUserStorageSetting()
-		if err != nil {
-			return nil, err
-		}
-		if source, err = localStorageObjectPath(setting, item.ObjectKey); err != nil {
-			return nil, err
-		}
-	} else if source, ok = signedOrganizationFileURL(item, "", 30*time.Minute); !ok {
-		return nil, errors.New("inspection video URL is unavailable")
-	}
-	// 不带输出地运行 ffmpeg 只会打印媒体信息并以非零状态退出，这里只读其中的时长。
-	probeCtx, cancelProbe := context.WithTimeout(ctx, agentInspectionFrameTimeout)
-	info, _ := exec.CommandContext(probeCtx, ffmpegBinary(), "-hide_banner", "-i", source).CombinedOutput()
-	cancelProbe()
-	match := agentVideoDurationPattern.FindSubmatch(info)
-	if match == nil {
-		return nil, fmt.Errorf("video duration is unavailable: %s", truncateAgentRunes(strings.TrimSpace(string(info)), 200))
-	}
-	hours, _ := strconv.ParseFloat(string(match[1]), 64)
-	minutes, _ := strconv.ParseFloat(string(match[2]), 64)
-	seconds, _ := strconv.ParseFloat(string(match[3]), 64)
-	duration := hours*3600 + minutes*60 + seconds
-	if duration <= 0 {
-		return nil, errors.New("video duration is invalid")
+// agentVideoKeyFrames 用 ffmpeg 按时间顺序抽取关键帧并返回 data URL 与视频时长；本机没有 ffmpeg 或视频读不出来时返回错误。
+func agentVideoKeyFrames(ctx context.Context, organizationID, storageKey string) ([]string, float64, error) {
+	source, duration, err := agentVideoSourceAndDuration(ctx, organizationID, storageKey)
+	if err != nil {
+		return nil, 0, err
 	}
 	frames := make([]string, 0, agentInspectionFrameCount)
 	for index := range agentInspectionFrameCount {
@@ -179,9 +178,52 @@ func agentVideoKeyFrames(ctx context.Context, organizationID, storageKey string)
 			"-an", "-frames:v", "1", "-vf", "scale='min(768,iw)':-2", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "pipe:1").Output()
 		cancelFrame()
 		if err != nil || len(frame) == 0 {
-			return nil, fmt.Errorf("video frame %d extraction failed: %v", index+1, err)
+			return nil, 0, fmt.Errorf("video frame %d extraction failed: %v", index+1, err)
 		}
 		frames = append(frames, "data:image/jpeg;base64,"+base64.StdEncoding.EncodeToString(frame))
 	}
-	return frames, nil
+	return frames, duration, nil
+}
+
+// agentVideoSourceAndDuration 解析工作区视频的可读源（本地路径或签名 URL）与时长（秒）。
+func agentVideoSourceAndDuration(ctx context.Context, organizationID, storageKey string) (string, float64, error) {
+	source, err := agentMediaReadableSource(organizationID, storageKey)
+	if err != nil {
+		return "", 0, err
+	}
+	probeCtx, cancelProbe := context.WithTimeout(ctx, agentInspectionFrameTimeout)
+	info, _ := exec.CommandContext(probeCtx, ffmpegBinary(), "-hide_banner", "-i", source).CombinedOutput()
+	cancelProbe()
+	match := agentVideoDurationPattern.FindSubmatch(info)
+	if match == nil {
+		return "", 0, fmt.Errorf("video duration is unavailable: %s", truncateAgentRunes(strings.TrimSpace(string(info)), 200))
+	}
+	hours, _ := strconv.ParseFloat(string(match[1]), 64)
+	minutes, _ := strconv.ParseFloat(string(match[2]), 64)
+	seconds, _ := strconv.ParseFloat(string(match[3]), 64)
+	duration := hours*3600 + minutes*60 + seconds
+	if duration <= 0 {
+		return "", 0, errors.New("video duration is invalid")
+	}
+	return source, duration, nil
+}
+
+// agentMediaReadableSource 将工作区文件的 storageKey 解析为本机路径或 30 分钟有效签名 URL。
+func agentMediaReadableSource(organizationID, storageKey string) (string, error) {
+	item, ok, err := repository.GetUserFile(organizationID, storageKey)
+	if err != nil || !ok {
+		return "", errors.New("media file is not stored")
+	}
+	if effectiveStorageDriver(item.StorageDriver) == "local" {
+		setting, err := currentUserStorageSetting()
+		if err != nil {
+			return "", err
+		}
+		return localStorageObjectPath(setting, item.ObjectKey)
+	}
+	source, ok := signedOrganizationFileURL(item, "", 30*time.Minute)
+	if !ok {
+		return "", errors.New("media URL is unavailable")
+	}
+	return source, nil
 }

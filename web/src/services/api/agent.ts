@@ -98,14 +98,43 @@ export type AgentPlanStep = { step: string; status: "pending" | "in_progress" | 
 
 export type AgentAskOption = { label: string; description?: string };
 
+export type CanvasComposeClip = {
+    nodeId: string;
+    storageKey?: string;
+    kind?: "video" | "image";
+    trimStartSec?: number;
+    trimEndSec?: number;
+    durationSec?: number;
+    motion?: "none" | "zoom_in" | "zoom_out" | "pan_left" | "pan_right";
+    muteOriginal?: boolean;
+    voiceNodeId?: string;
+    voiceStorageKey?: string;
+    subtitle?: string;
+};
+
+export type CanvasComposeSpec = {
+    title?: string;
+    clips: CanvasComposeClip[];
+    aspectRatio?: "9:16" | "16:9" | "1:1" | "3:4" | "4:3";
+    resolution?: "720p" | "1080p";
+    bgmNodeId?: string;
+    bgmStorageKey?: string;
+    bgmVolume?: number;
+    transition?: "cut" | "fade";
+};
+
 export type AgentToolArguments =
     | { query?: string; nodeIds?: string[]; offset?: number }
     | { explanation?: string; steps: AgentPlanStep[] }
     | { skillId: string }
     | (AgentMediaOptions & { prompt: string; count: number; referenceNodeIds?: string[] })
     | (AgentMediaOptions & { nodeId: string; prompt: string; count: number })
+    | { nodeId: string; rows: number; columns: number; insetRatio?: number }
     | { nodeIds: string[]; criteria: string }
     | (AgentMediaOptions & { prompt: string; duration: number; imageNodeId?: string; imageNodeIds?: string[]; videoNodeIds?: string[]; audioNodeIds?: string[] })
+    | { nodeId: string; position?: "last" | "first" | "seconds"; seconds?: number }
+    | { text: string; model?: string; voice?: string; speed?: string; format?: string; instructions?: string; sourceNodeIds?: string[] }
+    | CanvasComposeSpec
     | { nodeId: string; criteria: string }
     | { nodeIds: string[]; mode: "horizontal" | "vertical" | "grid"; gap: number }
     | { text: string; placement: AgentCanvasPlacement; sourceNodeIds?: string[] }
@@ -124,9 +153,13 @@ export type AgentToolName =
     | "skill.read"
     | "image.generate"
     | "image.edit"
+    | "image.split_grid"
     | "image.inspect"
     | "video.generate"
+    | "video.extract_frame"
+    | "video.compose"
     | "video.inspect"
+    | "audio.generate"
     | "canvas.arrange"
     | "canvas.add_text"
     | "canvas.add_config"
@@ -140,13 +173,27 @@ export type AgentToolName =
 
 export type AgentToolInspection = {
     status: "passed" | "needs_revision" | "unavailable";
+    verdict?: "keep" | "trim" | "fix_reference" | "regenerate";
     summary: string;
     issues: string[];
     revisedPrompt?: string;
+    trimStartSec?: number;
+    trimEndSec?: number;
 };
 
 /** 服务端执行生成时随 tool.call 下发的规格：页面据此放占位节点、写生成记录，并在完成后把结果落到画布。 */
-export type AgentMediaPresentation = { type: "image" | "video"; nodeIds: string[]; prompt: string; sourceNodeIds: string[]; model: string; size?: string; quality?: string; resolution?: string; seconds?: number };
+export type AgentMediaPresentation = {
+    type: "image" | "video" | "audio";
+    nodeIds: string[];
+    prompt: string;
+    sourceNodeIds: string[];
+    model: string;
+    size?: string;
+    quality?: string;
+    resolution?: string;
+    seconds?: number;
+    composeSpec?: CanvasComposeSpec;
+};
 
 export type AgentEvent = {
     id: string;
@@ -187,7 +234,8 @@ export type AgentEvent = {
             memory?: { id?: string; key: string; status: "active" | "forgotten"; scope: "project" | "user" };
             skill?: { id: string; title: string };
             images?: { nodeId: string; storageKey: string }[];
-            video?: { nodeId: string; storageKey: string };
+            video?: { nodeId: string; storageKey: string; durationMs?: number; composeSpec?: CanvasComposeSpec };
+            audio?: { nodeId: string; storageKey: string; durationMs?: number };
         };
         meta?: { needsClaim?: boolean; retryOf?: string; executor?: "server"; media?: AgentMediaPresentation };
     };
@@ -229,6 +277,7 @@ export type AgentToolResult =
           inspection?: never;
           images?: never;
           video?: never;
+          audio?: never;
           nodeIds?: never;
           positions?: never;
           nodeId?: never;
@@ -246,6 +295,7 @@ export type AgentToolResult =
           plan?: never;
           inspection?: never;
           video?: never;
+          audio?: never;
           nodeIds?: never;
           positions?: never;
           nodeId?: never;
@@ -263,6 +313,7 @@ export type AgentToolResult =
           plan?: never;
           images?: never;
           video?: never;
+          audio?: never;
           nodeIds?: never;
           positions?: never;
           nodeId?: never;
@@ -276,10 +327,29 @@ export type AgentToolResult =
     | {
           callId: string;
           status: "success";
-          video: { nodeId: string; storageKey: string };
+          video: { nodeId: string; storageKey: string; durationMs?: number; composeSpec?: CanvasComposeSpec };
           plan?: never;
           inspection?: never;
           images?: never;
+          audio?: never;
+          nodeIds?: never;
+          positions?: never;
+          nodeId?: never;
+          fromNodeId?: never;
+          toNodeId?: never;
+          text?: never;
+          placement?: never;
+          memory?: never;
+          error?: never;
+      }
+    | {
+          callId: string;
+          status: "success";
+          audio: { nodeId: string; storageKey: string; durationMs?: number };
+          plan?: never;
+          inspection?: never;
+          images?: never;
+          video?: never;
           nodeIds?: never;
           positions?: never;
           nodeId?: never;
@@ -299,6 +369,7 @@ export type AgentToolResult =
           inspection?: never;
           images?: never;
           video?: never;
+          audio?: never;
           nodeId?: never;
           fromNodeId?: never;
           toNodeId?: never;
@@ -316,6 +387,7 @@ export type AgentToolResult =
           inspection?: never;
           images?: never;
           video?: never;
+          audio?: never;
           nodeIds?: never;
           positions?: never;
           fromNodeId?: never;
@@ -333,6 +405,7 @@ export type AgentToolResult =
           inspection?: never;
           images?: never;
           video?: never;
+          audio?: never;
           nodeIds?: never;
           positions?: never;
           nodeId?: never;
@@ -349,6 +422,7 @@ export type AgentToolResult =
           inspection?: never;
           images?: never;
           video?: never;
+          audio?: never;
           positions?: never;
           nodeId?: never;
           fromNodeId?: never;
@@ -367,6 +441,7 @@ export type AgentToolResult =
           inspection?: never;
           images?: never;
           video?: never;
+          audio?: never;
           nodeIds?: never;
           positions?: never;
           fromNodeId?: never;
@@ -383,6 +458,7 @@ export type AgentToolResult =
           inspection?: never;
           images?: never;
           video?: never;
+          audio?: never;
           nodeIds?: never;
           positions?: never;
           nodeId?: never;
@@ -402,6 +478,7 @@ export type AgentToolResult =
           inspection?: never;
           images?: never;
           video?: never;
+          audio?: never;
           nodeId?: never;
           fromNodeId?: never;
           toNodeId?: never;
@@ -418,6 +495,7 @@ export type AgentToolResult =
           inspection?: never;
           images?: never;
           video?: never;
+          audio?: never;
           nodeIds?: never;
           positions?: never;
           nodeId?: never;

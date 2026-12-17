@@ -2241,7 +2241,7 @@ function agentAutonomyLabel(value: AgentAutonomy) {
 }
 
 function assistantMessageHasSideEffects(message: CanvasAssistantMessage) {
-    return Boolean(message.images?.length || message.videos?.length || message.stages?.some((stage) => stage.status === "done" && REPLAY_SIDE_EFFECT_STAGES.has(stage.kind)));
+    return Boolean(message.images?.length || message.videos?.length || message.audios?.length || message.stages?.some((stage) => stage.status === "done" && REPLAY_SIDE_EFFECT_STAGES.has(stage.kind)));
 }
 
 function agentRunStatusLabel(status: AgentRunDiagnostics["status"]) {
@@ -2268,8 +2268,12 @@ function agentToolLabel(name: AgentToolName) {
         "skill.read": "读取 Skill",
         "image.generate": "生成图片",
         "image.edit": "编辑图片",
+        "image.split_grid": "切分分镜宫格",
         "image.inspect": "验收图片",
         "video.generate": "生成视频",
+        "video.extract_frame": "抽取视频参考帧",
+        "audio.generate": "生成口播配音",
+        "video.compose": "合成成片",
         "video.inspect": "验收视频",
         "canvas.arrange": "排列节点",
         "canvas.add_text": "添加文本",

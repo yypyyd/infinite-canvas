@@ -79,7 +79,8 @@ func agentActiveModelRecipes(rawCanvasContext string) string {
 	selected := stringSet(canvas.SelectedNodeIDs)
 	for _, node := range canvas.Nodes {
 		if node.Type == "config" && node.Settings != nil && node.Settings.Model != "" {
-			if len(selected) == 0 || selected[node.ID] {
+			_, isSelected := selected[node.ID]
+			if len(selected) == 0 || isSelected {
 				candidates = append(candidates, node.Settings.Model)
 			}
 		}

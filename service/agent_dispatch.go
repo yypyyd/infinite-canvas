@@ -116,6 +116,19 @@ func executeAgentServerTool(run model.AgentRun, call *agentToolCall, timestamp s
 		}
 		result.Skill = &AgentToolSkill{ID: skill.ID, Title: skill.Title, Content: content}
 		return result, nil
+	case "canvas.read":
+		input := call.Arguments.(canvasReadArguments)
+		steps, err := repository.ListCompletedAgentToolSteps(run.OrganizationID, run.UserID, run.ID)
+		if err != nil {
+			return SubmitAgentToolResultRequest{CallID: call.ID, Status: "failed", Error: "读取画布状态失败"}, nil
+		}
+		canvas, _, err := agentRunCanvas(run, steps)
+		if err != nil {
+			return SubmitAgentToolResultRequest{CallID: call.ID, Status: "failed", Error: "画布上下文解析失败"}, nil
+		}
+		observation := agentCanvasObservation(canvas, input)
+		result.Observation = &observation
+		return result, nil
 	default:
 		return SubmitAgentToolResultRequest{CallID: call.ID, Status: "failed", Error: "不支持的服务端工具"}, nil
 	}

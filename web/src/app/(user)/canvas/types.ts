@@ -19,6 +19,7 @@ export enum CanvasNodeType {
     Config = "config",
     Video = "video",
     Audio = "audio",
+    Group = "group",
 }
 
 export type CanvasNodeStatus = "idle" | "success" | "loading" | "error";
@@ -78,6 +79,9 @@ export type CanvasNodeMetadata = {
     sourceNaturalWidth?: number;
     sourceNaturalHeight?: number;
     composeSpec?: CanvasComposeSpec;
+    groupId?: string;
+    groupColor?: string;
+    posterUrl?: string;
 };
 
 export type CanvasNodeData = {

@@ -104,6 +104,10 @@ func agentTaskStorageID(callID string) string {
 	return "film-" + hex.EncodeToString(sum[:10])
 }
 
+func NewFilmTaskID() string {
+	return newID("film")
+}
+
 func resolveAgentFilmToolPresentation(run model.AgentRun, steps []model.AgentStep, name, callID string, arguments any) (agentMediaPresentation, bool) {
 	switch input := arguments.(type) {
 	case imageSplitGridArguments:
@@ -228,31 +232,23 @@ func executeAgentSplitGrid(ctx context.Context, user model.AuthUser, run model.A
 	return results, nil
 }
 
-// executeAgentExtractFrame 从画布视频节点抽取指定帧（默认尾帧）作为下一镜参考图并归档。
-func executeAgentExtractFrame(ctx context.Context, user model.AuthUser, run model.AgentRun, steps []model.AgentStep, callID string, input videoExtractFrameArguments) ([]AgentToolImage, error) {
-	_, nodes, err := agentRunCanvas(run, steps)
-	if err != nil {
-		return nil, err
-	}
-	node := nodes[input.NodeID]
-	if node.Type != "video" || node.StorageKey == "" {
-		return nil, safeMessageError{message: "未找到可抽帧的视频节点，视频需要先保存到账号工作区"}
-	}
-	source, duration, err := agentVideoSourceAndDuration(ctx, run.OrganizationID, node.StorageKey)
+// ExtractCanvasVideoFrame 抽离公共抽帧逻辑，供 Agent 工具与画布「抽尾帧续拍」按钮复用。
+func ExtractCanvasVideoFrame(ctx context.Context, user model.AuthUser, taskID, storageKey, position string, seconds *float64) (*AgentToolImage, error) {
+	source, duration, err := agentVideoSourceAndDuration(ctx, user.OrganizationID, storageKey)
 	if err != nil {
 		return nil, safeMessageError{message: "视频读取失败，无法抽取关键帧"}
 	}
 	targetSec := max(0.0, duration-0.08)
-	switch strings.ToLower(strings.TrimSpace(input.Position)) {
+	switch strings.ToLower(strings.TrimSpace(position)) {
 	case "first":
 		targetSec = min(0.05, max(0.0, duration-0.05))
 	case "seconds":
-		if input.Seconds != nil {
-			targetSec = min(max(0.0, *input.Seconds), max(0.0, duration-0.05))
+		if seconds != nil {
+			targetSec = min(max(0.0, *seconds), max(0.0, duration-0.05))
 		}
 	default:
-		if input.Seconds != nil {
-			targetSec = min(max(0.0, *input.Seconds), max(0.0, duration-0.05))
+		if seconds != nil {
+			targetSec = min(max(0.0, *seconds), max(0.0, duration-0.05))
 		}
 	}
 	frameCtx, cancel := context.WithTimeout(ctx, agentInspectionFrameTimeout)
@@ -264,7 +260,6 @@ func executeAgentExtractFrame(ctx context.Context, user model.AuthUser, run mode
 		"-an", "-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "2", "pipe:1",
 	).Output()
 	if err != nil || len(raw) == 0 {
-		// 某些编码在末尾 seek 失败时，回退稍微靠前一点再抽一次。
 		fallbackSec := max(0.0, targetSec-0.3)
 		retryCtx, retryCancel := context.WithTimeout(ctx, agentInspectionFrameTimeout)
 		defer retryCancel()
@@ -278,16 +273,34 @@ func executeAgentExtractFrame(ctx context.Context, user model.AuthUser, run mode
 			return nil, safeMessageError{message: "视频抽帧失败，请检查视频文件是否有效"}
 		}
 	}
-	// 验证解码确保归档的是完整图片。
-	if _, err := jpeg.DecodeConfig(bytes.NewReader(raw)); err != nil {
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
 		return nil, safeMessageError{message: "抽取的视频帧图像无效"}
 	}
-	file, err := ArchiveGeneratedFile(ctx, user, agentTaskStorageID(callID), "image", 0, "image/jpeg", int64(len(raw)), bytes.NewReader(raw))
+	file, err := ArchiveGeneratedFile(ctx, user, taskID, "image", 0, "image/jpeg", int64(len(raw)), bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}
-	nodeID := agentGeneratedNodeIDs("image", callID, 1)[0]
-	return []AgentToolImage{{NodeID: nodeID, StorageKey: file.StorageKey}}, nil
+	_ = cfg
+	return &AgentToolImage{StorageKey: file.StorageKey}, nil
+}
+
+// executeAgentExtractFrame 从画布视频节点抽取指定帧（默认尾帧）作为下一镜参考图并归档。
+func executeAgentExtractFrame(ctx context.Context, user model.AuthUser, run model.AgentRun, steps []model.AgentStep, callID string, input videoExtractFrameArguments) ([]AgentToolImage, error) {
+	_, nodes, err := agentRunCanvas(run, steps)
+	if err != nil {
+		return nil, err
+	}
+	node := nodes[input.NodeID]
+	if node.Type != "video" || node.StorageKey == "" {
+		return nil, safeMessageError{message: "未找到可抽帧的视频节点，视频需要先保存到账号工作区"}
+	}
+	img, err := ExtractCanvasVideoFrame(ctx, user, agentTaskStorageID(callID), node.StorageKey, input.Position, input.Seconds)
+	if err != nil {
+		return nil, err
+	}
+	img.NodeID = agentGeneratedNodeIDs("image", callID, 1)[0]
+	return []AgentToolImage{*img}, nil
 }
 
 // executeAgentAudioGenerate 走同源 /audio/speech 渠道生成口播配音并归档为画布音频节点。

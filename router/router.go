@@ -150,6 +150,7 @@ func New() *gin.Engine {
 	v1.POST("/audio/speech", gin.WrapF(handler.AIAudioSpeech))
 	v1.POST("/videos", gin.WrapF(handler.AIVideos))
 	v1.POST("/canvas/compose", gin.WrapF(handler.ComposeCanvasVideo))
+	v1.POST("/canvas/extract-frame", gin.WrapF(handler.ExtractCanvasVideoFrame))
 	v1.POST("/media/references", gin.WrapF(handler.UploadReferenceMedia))
 	v1.POST("/agent/sessions", gin.WrapF(handler.CreateAgentSession))
 	v1.GET("/agent/sessions", gin.WrapF(handler.ListAgentSessions))

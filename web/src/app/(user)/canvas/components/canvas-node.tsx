@@ -46,6 +46,7 @@ type CanvasNodeProps = {
     onResize: (nodeId: string, width: number, height: number, position?: Position) => void;
     onResizeEnd: (nodeId: string) => void;
     onContentChange: (nodeId: string, content: string) => void;
+    onTitleChange?: (nodeId: string, title: string) => void;
     onToggleBatch?: (nodeId: string) => void;
     onSetBatchPrimary?: (node: CanvasNodeData) => void;
     onRetry?: (node: CanvasNodeData) => void;
@@ -105,6 +106,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     onResize,
     onResizeEnd,
     onContentChange,
+    onTitleChange,
     onToggleBatch,
     onSetBatchPrimary,
     onRetry,
@@ -118,6 +120,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     const hasImageContent = data.type === CanvasNodeType.Image && Boolean(data.metadata?.content);
     const hasVideoContent = data.type === CanvasNodeType.Video && Boolean(data.metadata?.content);
     const hasAudioContent = data.type === CanvasNodeType.Audio && Boolean(data.metadata?.content);
+    const isGroup = data.type === CanvasNodeType.Group;
     const isBatchRoot = data.type === CanvasNodeType.Image && Boolean(data.metadata?.isBatchRoot) && batchCount > 1;
     const isBatchChild = data.type === CanvasNodeType.Image && Boolean(data.metadata?.batchRootId);
     const isActive = isConnectionTarget || isSelected || isFocusRelated;
@@ -299,6 +302,76 @@ export const CanvasNode = React.memo(function CanvasNode({
         };
     }, [data.id, handleResizeMove, handleResizeUp, onResizeEnd]);
 
+    if (isGroup) {
+        return (
+            <div
+                data-node-id={data.id}
+                className={`node-element absolute flex select-none flex-col ${isSelected ? "z-[5]" : "z-[1]"}`}
+                style={{
+                    transform: `translate(${data.position.x}px, ${data.position.y}px)`,
+                    width: data.width,
+                    height: data.height,
+                    contain: "layout style",
+                }}
+                onMouseEnter={() => {
+                    setHovered(true);
+                    onHoverStart(data.id);
+                }}
+                onMouseLeave={() => {
+                    setHovered(false);
+                    onHoverEnd(data.id);
+                }}
+                onContextMenu={(event) => onContextMenu(event, data.id)}
+            >
+                <div
+                    className="relative h-full w-full rounded-2xl border-2 border-dashed transition-shadow duration-200"
+                    style={{
+                        borderColor: isSelected || isHighlighted ? accentColor : data.metadata?.groupColor || theme.node.stroke,
+                        background: `${data.metadata?.groupColor || theme.node.fill}28`,
+                        boxShadow: isSelected ? `0 0 0 1px ${accentColor}55` : undefined,
+                    }}
+                    onMouseDown={(event) => onMouseDown(event, data.id)}
+                    onDoubleClick={(event) => {
+                        event.stopPropagation();
+                        setIsEditingContent(true);
+                    }}
+                >
+                    <div
+                        className="absolute -top-7 left-2 flex max-w-[calc(100%-16px)] items-center gap-1.5 rounded-t-lg px-2 py-0.5 text-xs font-semibold"
+                        style={{ color: isSelected ? accentColor : theme.node.text }}
+                        onMouseDown={(event) => onMouseDown(event, data.id)}
+                    >
+                        {isEditingContent ? (
+                            <input
+                                autoFocus
+                                defaultValue={data.title}
+                                className="min-w-[120px] rounded border bg-transparent px-1.5 py-0.5 text-xs font-semibold outline-none"
+                                style={{ borderColor: accentColor, color: theme.node.text, background: theme.node.panel }}
+                                onMouseDown={(event) => event.stopPropagation()}
+                                onPointerDown={(event) => event.stopPropagation()}
+                                onBlur={(event) => {
+                                    const next = event.currentTarget.value.trim();
+                                    if (next && next !== data.title) onTitleChange?.(data.id, next);
+                                    setIsEditingContent(false);
+                                }}
+                                onKeyDown={(event) => {
+                                    if (event.key === "Enter") event.currentTarget.blur();
+                                    if (event.key === "Escape") setIsEditingContent(false);
+                                }}
+                            />
+                        ) : (
+                            <span className="truncate">{data.title || "分组"}</span>
+                        )}
+                    </div>
+                    <ResizeHandle corner="top-left" onMouseDown={handleResizeMouseDown} />
+                    <ResizeHandle corner="top-right" onMouseDown={handleResizeMouseDown} />
+                    <ResizeHandle corner="bottom-left" onMouseDown={handleResizeMouseDown} />
+                    <ResizeHandle corner="bottom-right" onMouseDown={handleResizeMouseDown} />
+                </div>
+            </div>
+        );
+    }
+
     return (
         <div
             data-node-id={data.id}
@@ -449,6 +522,7 @@ const nodeContentRenderers = {
     [CanvasNodeType.Config]: EmptyImageContent,
     [CanvasNodeType.Video]: VideoNodeContent,
     [CanvasNodeType.Audio]: AudioNodeContent,
+    [CanvasNodeType.Group]: () => null,
 } satisfies Record<CanvasNodeType, (props: NodeContentRendererProps) => ReactNode>;
 
 function LoadingContent({ theme }: Pick<NodeContentRendererProps, "theme">) {
@@ -596,7 +670,7 @@ function VideoNodeContent({ node, theme }: NodeContentRendererProps) {
                 <span className="text-sm">空视频节点</span>
             </div>
         );
-    return <video src={node.metadata.content} controls className="h-full w-full rounded-lg bg-black object-contain" data-canvas-no-zoom />;
+    return <video src={node.metadata.content} poster={node.metadata.posterUrl} preload="metadata" playsInline controls className="h-full w-full rounded-lg bg-black object-contain" data-canvas-no-zoom />;
 }
 
 function AudioNodeContent({ node, theme }: NodeContentRendererProps) {
@@ -613,7 +687,7 @@ function AudioNodeContent({ node, theme }: NodeContentRendererProps) {
                 <Music2 className="size-4 shrink-0" />
                 <span className="truncate">{node.title || "音频"}</span>
             </div>
-            <audio src={node.metadata.content} controls className="w-full" data-canvas-no-zoom />
+            <audio src={node.metadata.content} preload="metadata" controls className="w-full" data-canvas-no-zoom />
         </div>
     );
 }

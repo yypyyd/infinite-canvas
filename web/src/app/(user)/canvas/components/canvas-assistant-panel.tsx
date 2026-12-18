@@ -9,7 +9,9 @@ import { flushActiveWorkspaceChanges } from "@/components/layout/workspace-provi
 import { useCopyText } from "@/hooks/use-copy-text";
 import { getAgentSettingsPreference, updateAgentSettingsPreference, USER_PREFERENCES_APPLIED_EVENT, type AgentAutonomy, type AgentSettingsPreference } from "@/lib/user-preferences";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { usePricingStore } from "@/stores/use-pricing-store";
 import { useUserStore } from "@/stores/use-user-store";
+import { CreditSymbol, requestCreditQuote } from "@/constant/credits";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { nanoid } from "nanoid";
 import { cn } from "@/lib/utils";
@@ -1402,6 +1404,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
         <motion.div
             className="absolute bottom-0 right-0 top-16 z-40 flex"
             data-canvas-no-zoom
+            data-canvas-assistant-panel
             initial={{ width: 0, opacity: 0 }}
             animate={{ width: closing || collapsed ? 0 : isMobile ? "100%" : width, opacity: closing || collapsed ? 0 : 1 }}
             transition={{ duration: resizing ? 0 : PANEL_MOTION_SECONDS, ease: [0.22, 1, 0.36, 1] }}
@@ -1803,6 +1806,40 @@ function AssistantComposer({
     onPasteImage: (file: File) => void;
 }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const effectiveConfig = useEffectiveConfig();
+    const pricingRules = useConfigStore((state) => state.publicSettings?.modelChannel.pricingRules);
+    const groupRatios = useConfigStore((state) => state.publicSettings?.modelChannel.groupRatios);
+    const specPricing = usePricingStore((state) => state.specPricing);
+    const currentGroupRatio = usePricingStore((state) => state.groupRatio);
+    const userGroup = useUserStore((state) => state.user?.group || "default");
+    const imageQuote = requestCreditQuote({
+        pricingRules,
+        specPricing,
+        currentGroupRatio,
+        groupRatios,
+        userGroup,
+        model: effectiveConfig.imageModel || effectiveConfig.model,
+        modality: "image",
+        operation: "generation",
+        unit: "image",
+        count: 1,
+        size: effectiveConfig.size,
+        resolution: effectiveConfig.quality,
+    });
+    const videoQuote = requestCreditQuote({
+        pricingRules,
+        specPricing,
+        currentGroupRatio,
+        groupRatios,
+        userGroup,
+        model: effectiveConfig.videoModel || effectiveConfig.model,
+        modality: "video",
+        operation: "generation",
+        unit: "second",
+        count: 1,
+        size: effectiveConfig.size,
+        resolution: effectiveConfig.vquality,
+    });
     const hasPromptText = hasAssistantPromptText(prompt, mentionReferences);
 
     return (
@@ -1829,8 +1866,16 @@ function AssistantComposer({
                     />
                 </div>
                 <div className="mt-2 flex items-center justify-between gap-2">
-                    <div className="canvas-composer-tools flex min-w-0 flex-1 items-center gap-1">
+                    <div className="canvas-composer-tools flex min-w-0 flex-1 items-center gap-1.5">
                         <CanvasPromptLibrary onSelect={(text) => onPromptChange(syncAssistantReferenceLabels(text, mentionReferences, new Set(references.map((item) => item.id))))} />
+                        {imageQuote.matched || videoQuote.matched ? (
+                            <span className="hidden items-center gap-1 truncate text-[11px] sm:inline-flex" style={{ color: theme.node.faint }} title="当前默认模型的参考单价，实际扣费以执行步骤为准">
+                                <CreditSymbol />
+                                {imageQuote.matched ? `${imageQuote.credits}/图` : ""}
+                                {imageQuote.matched && videoQuote.matched ? " · " : ""}
+                                {videoQuote.matched ? `${videoQuote.credits}/秒` : ""}
+                            </span>
+                        ) : null}
                     </div>
                     {isRunning ? (
                         <Button type="text" className="!h-10 !rounded-full" icon={<Square className="size-3.5" />} loading={isStopping} disabled={isStarting} onClick={onStop} aria-label="停止当前任务">

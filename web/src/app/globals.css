@@ -440,6 +440,15 @@
         }
     }
 
+    @keyframes canvas-connection-grow {
+        from {
+            stroke-dashoffset: 1;
+        }
+        to {
+            stroke-dashoffset: 0;
+        }
+    }
+
     @keyframes canvas-batch-child-out {
         from {
             opacity: 1;

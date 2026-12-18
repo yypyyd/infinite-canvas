@@ -1,7 +1,7 @@
 import type { CSSProperties, MouseEvent as ReactMouseEvent, ReactNode, RefObject } from "react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Segmented, Switch } from "antd";
-import { CircleDot, Eraser, FolderOpen, Grid2x2, Hand, Image as ImageIcon, Info, LayoutGrid, Library, Moon, MousePointer2, Music2, PackageCheck, Palette, Redo2, Settings2, Square, Sun, Trash2, Type, Undo2, Upload, Video } from "lucide-react";
+import { CircleDot, Eraser, FolderOpen, Grid2x2, Hand, Image as ImageIcon, Info, LayoutGrid, Library, Moon, MousePointer2, Music2, PackageCheck, Palette, Redo2, Search, Settings2, Square, Sun, Trash2, Type, Undo2, Upload, Video } from "lucide-react";
 
 import { canvasThemes, type CanvasBackgroundMode, type CanvasColorTheme, type CanvasTheme } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
@@ -32,6 +32,7 @@ export function CanvasToolbar({
     onOpenAssetLibrary,
     onOpenMyAssets,
     onOpenCommercePackage,
+    onOpenSearch,
 }: {
     selectedCount: number;
     canUndo: boolean;
@@ -57,8 +58,10 @@ export function CanvasToolbar({
     onOpenAssetLibrary: () => void;
     onOpenMyAssets: () => void;
     onOpenCommercePackage: () => void;
+    onOpenSearch?: () => void;
 }) {
     const wrapRef = useRef<HTMLDivElement>(null);
+    const appearancePanelRef = useRef<HTMLDivElement>(null);
     const colorTheme = useThemeStore((state) => state.theme);
     const setTheme = useThemeStore((state) => state.setTheme);
     const theme = canvasThemes[colorTheme];
@@ -71,8 +74,27 @@ export function CanvasToolbar({
     const activeStyle = { background: theme.toolbar.activeBg, color: theme.toolbar.activeText };
     const tip = hovered ? toolLabel(hovered) : "";
 
+    useEffect(() => {
+        if (!appearanceOpen) return;
+        const onPointerDown = (event: PointerEvent) => {
+            const target = event.target;
+            if (!(target instanceof Node)) return;
+            if (appearancePanelRef.current?.contains(target) || wrapRef.current?.contains(target)) return;
+            setAppearanceOpen(false);
+        };
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === "Escape") setAppearanceOpen(false);
+        };
+        window.addEventListener("pointerdown", onPointerDown, true);
+        window.addEventListener("keydown", onKeyDown);
+        return () => {
+            window.removeEventListener("pointerdown", onPointerDown, true);
+            window.removeEventListener("keydown", onKeyDown);
+        };
+    }, [appearanceOpen]);
+
     return (
-        <div className="pointer-events-none absolute bottom-3 left-2 right-2 z-50 flex justify-center sm:bottom-5 sm:left-[300px] sm:right-4">
+        <div className="pointer-events-none absolute bottom-3 left-2 right-2 z-50 flex justify-center sm:bottom-5 lg:left-[268px] lg:right-4">
             {tip ? <DockTip label={tip} x={tipX} theme={theme} /> : null}
             <div ref={wrapRef} className="thin-scrollbar pointer-events-auto flex h-13 max-w-full items-center gap-1 overflow-x-auto rounded-2xl border px-2 backdrop-blur-xl [&>*]:shrink-0" style={dockStyle}>
                 <ToolbarButton id="tool-select" label="选择工具" active={tool === "select"} hovered={hovered} activeStyle={activeStyle} hoverStyle={hoverStyle} wrapRef={wrapRef} onTipX={setTipX} onHover={setHovered} onClick={() => onToolChange("select")}>
@@ -104,6 +126,11 @@ export function CanvasToolbar({
                 <ToolbarButton id="tool-tidy" label="整理画布" hovered={hovered} hoverStyle={hoverStyle} wrapRef={wrapRef} onTipX={setTipX} onHover={setHovered} onClick={onTidy}>
                     <LayoutGrid className="size-4.5" />
                 </ToolbarButton>
+                {onOpenSearch ? (
+                    <ToolbarButton id="tool-search" label="搜索节点" hovered={hovered} hoverStyle={hoverStyle} wrapRef={wrapRef} onTipX={setTipX} onHover={setHovered} onClick={onOpenSearch}>
+                        <Search className="size-4.5" />
+                    </ToolbarButton>
+                ) : null}
                 <Divider theme={theme} />
                 <ToolbarButton id="tool-text" label="文本" hovered={hovered} hoverStyle={hoverStyle} wrapRef={wrapRef} onTipX={setTipX} onHover={setHovered} onClick={onAddText}>
                     <Type className="size-4.5" />
@@ -166,6 +193,8 @@ export function CanvasToolbar({
 
             {appearanceOpen ? (
                 <div
+                    ref={appearancePanelRef}
+                    data-canvas-no-zoom
                     className="pointer-events-auto absolute bottom-[72px] z-30 w-[248px] -translate-x-1/2 rounded-xl border p-2.5 shadow-xl backdrop-blur"
                     style={{ left: panelX || "50%", background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.item }}
                 >
@@ -314,6 +343,7 @@ function toolLabel(id: string) {
     if (id === "tool-undo") return "撤销";
     if (id === "tool-redo") return "重做";
     if (id === "tool-tidy") return "整理画布";
+    if (id === "tool-search") return "搜索节点 (Ctrl+K)";
     if (id === "tool-text") return "文本";
     if (id === "tool-image") return "图片";
     if (id === "tool-video") return "视频";

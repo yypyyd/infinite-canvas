@@ -5,6 +5,28 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## 无限画布体验、性能与成片工具全面升级
+
+- **P0 稳定性与性能修复**：
+  - 拆分内容保存（500ms 节流）与视口保存（5s 防抖）为独立定时器，纯平移/缩放仅比对 `viewport` 不再触发全量节点快照比对，也不再顶掉待执行的内容保存。
+  - 视频与音频节点增加 `preload="metadata"`（视频支持 `posterUrl`），减少大画布并发解码与带宽压力。
+  - 画布 Undo/Redo 撤销栈剥离 `chatSessions`、`activeChatId`、`backgroundMode`、`showImageInfo`，仅跟踪 `nodes` 与 `connections`。
+  - 连线动画 `@keyframes canvas-connection-grow` 移至 `globals.css` 并补齐方向箭头 marker；快捷键弹窗与实际键位对齐；「画布外观」弹层支持点击外部/`Esc` 关闭，底部 Dock 避让改为响应式；修复只读文本节点上 `data-canvas-no-zoom` 误屏蔽快捷键的问题。
+- **P1 高频交互与画布生产力**：
+  - 新增拖拽边缘/中心对齐吸附与参考线辅助（`utils/canvas-align.ts`），多选 ≥2 个节点时弹出顶部对齐/分布/局部整理/编组/删除浮动条（`canvas-selection-bar.tsx`）。
+  - 新增分组框节点（`CanvasNodeType.Group`），支持双击改标题、缩放、整体拖动（连带组内节点）、编组与解组。
+  - 新增 `Ctrl/Cmd+K`（及底部工具栏放大镜按钮）画布节点快速搜索与聚焦弹窗（`canvas-search-modal.tsx`）；小地图增强连线轮廓、选中高亮与类型图例。
+  - 补齐 `V / H` 工具切换、`Ctrl/Cmd+D` 就地复制、`F` 聚焦视图、`方向键`（`Shift` 10px）微调；右键菜单增加聚焦、抽尾帧、编组/解组。
+- **P2 成片工作流与 Agent 闭环**：
+  - 新增 `POST /api/v1/canvas/extract-frame`（复用 `service.ExtractCanvasVideoFrame`）并在视频节点悬浮栏/右键提供「抽尾帧续拍」，自动落尾帧图片并连出续拍视频配置节点。
+  - 成片节点悬浮栏「编辑合片」升级为可视化轻量合片编辑器（`canvas-compose-modal.tsx`）：支持片段排序/增删、入出点裁切、静帧运镜与停留秒数、口播音轨对齐、静音原声、字幕文案、BGM 音量及画幅/分辨率/转场调整。
+  - `canvas.read` 迁为服务端执行，降低规划读取对在线页面的依赖；画布助手输入框底栏展示当前默认模型参考单价（图片/图、视频/秒）；配置节点对已下线模型直接展示警示提示。
+- **待人工验收**：
+  - 拖动节点时吸附参考线与松手坐标精度；多选对齐/分布/编组拖动/解组及撤销重做。
+  - `Ctrl+K` 搜索跳转、小地图连线与选中高亮、只读文本节点选中后按 `Delete`/`Ctrl+Z`、`V/H/F/Ctrl+D/方向键` 快捷键。
+  - 视频节点「抽尾帧续拍」生成尾帧并连出续拍配置节点；成片节点「编辑合片」调整顺序、字幕、BGM 与入出点后重新合成播放。
+  - 助手关闭页面或运行过程中调用 `canvas.read` 是否不再卡等待页面，以及配置节点切换已下线模型警示与助手参考单价展示。
+
 ## 灵感模板接入 Muse 视频/生图库与 Muse 5–30s 时长扩展
 
 - **Muse 视频与生图灵感库（`awesome-muse-prompts`，MIT）**：新增默认远程同步分类 `awesome-muse-prompts`（拉取 `data/prompts.json` 全部 117 条中英提示词：108 条 Muse Video + 9 条 Muse Image，使用仓库内 `assets/thumbs/*.jpg` 作为封面并保存原片 `videoUrl` 与专题/画幅标签）；服务启动时自动对条数为 0 的内置远程分类执行一次首拉（`SyncEmptyRemotePromptCategories`），同步写入改用 SQLite 锁重试与分批插入，并修复 `/prompts` 深色模式下选中分类胶囊白底白字问题。

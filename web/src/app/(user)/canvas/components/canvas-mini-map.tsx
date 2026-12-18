@@ -5,9 +5,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useCanvasViewportStore } from "../stores/use-canvas-viewport-store";
-import { CanvasNodeType, type CanvasNodeData, type ViewportTransform } from "../types";
+import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type ViewportTransform } from "../types";
 
-export function Minimap({ nodes, viewportSize, onViewportChange }: { nodes: CanvasNodeData[]; viewportSize: { width: number; height: number }; onViewportChange: (viewport: ViewportTransform) => void }) {
+export function Minimap({
+    nodes,
+    connections = [],
+    selectedNodeIds,
+    viewportSize,
+    onViewportChange,
+}: {
+    nodes: CanvasNodeData[];
+    connections?: CanvasConnection[];
+    selectedNodeIds?: Set<string>;
+    viewportSize: { width: number; height: number };
+    onViewportChange: (viewport: ViewportTransform) => void;
+}) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const viewport = useCanvasViewportStore((state) => state.viewport);
     const containerRef = useRef<HTMLDivElement>(null);
@@ -95,11 +107,30 @@ export function Minimap({ nodes, viewportSize, onViewportChange }: { nodes: Canv
         };
     }, [toMinimap, viewport.k, viewport.x, viewport.y, viewportSize.height, viewportSize.width]);
 
-    // 节点缩略块只随节点和缩放比例变化，平移/缩放画布时不重新生成
+    // 节点缩略块与连线轮廓只随节点/连线/选中态变化，平移/缩放画布时不重新生成
+    const connectionLines = useMemo(() => {
+        if (!connections.length) return null;
+        const byId = new Map(nodes.map((node) => [node.id, node]));
+        return (
+            <svg className="pointer-events-none absolute inset-0" width={width} height={height}>
+                {connections.map((conn) => {
+                    const from = byId.get(conn.fromNodeId);
+                    const to = byId.get(conn.toNodeId);
+                    if (!from || !to) return null;
+                    const p1 = toMinimap(from.position.x + from.width, from.position.y + from.height / 2);
+                    const p2 = toMinimap(to.position.x, to.position.y + to.height / 2);
+                    return <line key={conn.id} x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke={theme.node.muted} strokeOpacity="0.35" strokeWidth="1" />;
+                })}
+            </svg>
+        );
+    }, [connections, nodes, theme.node.muted, toMinimap]);
+
     const nodeRects = useMemo(
         () =>
             nodes.map((node) => {
                 const pos = toMinimap(node.position.x, node.position.y);
+                const selected = selectedNodeIds?.has(node.id);
+                const isGroup = node.type === CanvasNodeType.Group;
                 const color = node.type === CanvasNodeType.Image ? "#34d399" : node.type === CanvasNodeType.Video ? "#f97316" : node.type === CanvasNodeType.Audio ? "#c084fc" : node.type === CanvasNodeType.Config ? "#60a5fa" : theme.node.muted;
                 return (
                     <div
@@ -110,13 +141,14 @@ export function Minimap({ nodes, viewportSize, onViewportChange }: { nodes: Canv
                             top: pos.y,
                             width: Math.max(node.width * scale, 2),
                             height: Math.max(node.height * scale, 2),
-                            backgroundColor: color,
-                            opacity: 0.8,
+                            backgroundColor: isGroup ? "transparent" : selected ? theme.node.activeStroke : color,
+                            border: isGroup ? `1px dashed ${color}` : selected ? `1px solid ${theme.node.activeStroke}` : undefined,
+                            opacity: isGroup ? 0.55 : selected ? 1 : 0.8,
                         }}
                     />
                 );
             }),
-        [nodes, toMinimap, scale, theme.node.muted],
+        [nodes, selectedNodeIds, toMinimap, scale, theme.node.activeStroke, theme.node.muted],
     );
 
     const updateViewportFromEvent = (event: React.PointerEvent) => {
@@ -156,8 +188,26 @@ export function Minimap({ nodes, viewportSize, onViewportChange }: { nodes: Canv
                 onPointerUp={() => setIsDragging(false)}
                 onPointerLeave={() => setIsDragging(false)}
             >
+                {connectionLines}
                 {nodeRects}
                 <div className="pointer-events-none absolute border" style={{ left: viewportRect.x, top: viewportRect.y, width: viewportRect.w, height: viewportRect.h, borderColor: theme.node.activeStroke, background: `${theme.node.activeStroke}18` }} />
+            </div>
+            <div className="pointer-events-none absolute bottom-1.5 left-2 right-2 flex items-center justify-between text-[10px]" style={{ color: theme.node.muted }}>
+                <div className="flex items-center gap-2 opacity-85">
+                    <span className="inline-flex items-center gap-1">
+                        <span className="size-1.5 rounded-full" style={{ background: "#34d399" }} />图
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                        <span className="size-1.5 rounded-full" style={{ background: "#f97316" }} />视
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                        <span className="size-1.5 rounded-full" style={{ background: "#c084fc" }} />音
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                        <span className="size-1.5 rounded-full" style={{ background: "#60a5fa" }} />配
+                    </span>
+                </div>
+                <span className="font-mono tabular-nums opacity-70">{nodes.length}</span>
             </div>
         </div>
     );

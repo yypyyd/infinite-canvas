@@ -56,6 +56,7 @@ export const ConnectionPath = memo(function ConnectionPath({
                 strokeWidth={active ? 3 : 2}
                 strokeOpacity={active ? 1 : 0.82}
                 fill="none"
+                markerEnd={active ? "url(#canvas-arrow-active)" : "url(#canvas-arrow-muted)"}
                 style={{
                     filter: active ? `drop-shadow(0 0 8px ${theme.node.activeStroke}66)` : undefined,
                     pointerEvents: "none",
@@ -64,10 +65,23 @@ export const ConnectionPath = memo(function ConnectionPath({
                     animation: growing ? "canvas-connection-grow 320ms ease-out both" : undefined,
                 }}
             />
-            {growing ? <style>{`@keyframes canvas-connection-grow { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }`}</style> : null}
         </g>
     );
 });
+
+export function ConnectionArrowDefs() {
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    return (
+        <defs>
+            <marker id="canvas-arrow-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill={theme.node.muted} fillOpacity="0.82" />
+            </marker>
+            <marker id="canvas-arrow-active" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill={theme.node.activeStroke} />
+            </marker>
+        </defs>
+    );
+}
 
 export function ActiveConnectionPath({ node, handle, mouseWorld, target }: { node?: CanvasNodeData; handle: ConnectionHandle; mouseWorld: Position; target?: CanvasNodeData }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];

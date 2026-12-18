@@ -27,7 +27,7 @@ type agentToolDefinition struct {
 var agentToolRegistry = []agentToolDefinition{
 	{Name: "canvas.plan", Alias: "canvas_plan", Server: true},
 	{Name: "skill.read", Alias: "skill_read", Server: true},
-	{Name: "canvas.read", Alias: "canvas_read"},
+	{Name: "canvas.read", Alias: "canvas_read", Server: true},
 	{Name: "image.generate", Alias: "image_generate", Retryable: true, Revertible: true, MediaCost: 1, Background: true, PresentsMedia: true},
 	{Name: "image.edit", Alias: "image_edit", Retryable: true, Revertible: true, MediaCost: 1, Background: true, PresentsMedia: true},
 	{Name: "image.split_grid", Alias: "image_split_grid", Retryable: true, Revertible: true, Background: true, PresentsMedia: true},

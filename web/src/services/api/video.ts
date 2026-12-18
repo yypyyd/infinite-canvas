@@ -29,6 +29,10 @@ export function requestCanvasCompose(spec: CanvasComposeSpec) {
     return apiPost<CanvasComposeResponse>("/api/v1/canvas/compose", spec);
 }
 
+export function requestCanvasExtractFrame(params: { storageKey: string; position?: "last" | "first" | "seconds"; seconds?: number }) {
+    return apiPost<{ storageKey: string }>("/api/v1/canvas/extract-frame", params);
+}
+
 export async function requestVideoCreativeAnalysis(config: AiConfig, sourceUrl: string, mode: VideoCreativeMode, context: { platform: string; audience?: string; sellingPoint?: string }, options?: RequestOptions): Promise<VideoCreativeResult> {
     const frames = await extractVideoKeyFrames(sourceUrl, 6, options?.signal);
     const prompt = buildVideoCreativePrompt(mode, context);

@@ -60,15 +60,23 @@ export function CanvasZoomControls({ onScaleChange, onReset, isMiniMapOpen, onTo
             </div>
             <Modal title="快捷键" open={shortcutsOpen} onCancel={() => setShortcutsOpen(false)} footer={null} centered>
                 <div className="space-y-3 border-t pt-4 text-sm" style={{ borderColor: theme.node.stroke }}>
-                    <Shortcut label="拖动画布" value="平移视图" />
+                    <Shortcut label="拖动画布 / Space + 拖动" value="平移视图" />
+                    <Shortcut label="V / H" value="选择工具 / 抓手工具" />
                     <Shortcut label="滚轮" value="缩放画布" />
                     <Shortcut label="Ctrl / Cmd + 拖动" value="框选多个节点" />
                     <Shortcut label="Shift / Ctrl / Cmd + 点击" value="追加选择节点" />
-                    <Shortcut label="Ctrl / Cmd + C / V" value="复制 / 粘贴节点" />
+                    <Shortcut label="Ctrl / Cmd + A" value="全选节点" />
+                    <Shortcut label="Ctrl / Cmd + K" value="搜索并定位节点" />
+                    <Shortcut label="Ctrl / Cmd + C / V" value="复制 / 粘贴节点或剪贴板内容" />
+                    <Shortcut label="Ctrl / Cmd + D" value="就地复制选中节点" />
+                    <Shortcut label="Ctrl / Cmd + Z" value="撤销" />
+                    <Shortcut label="Ctrl / Cmd + Shift + Z / Y" value="重做" />
+                    <Shortcut label="Ctrl / Cmd + S" value="保存画布" />
+                    <Shortcut label="方向键 / Shift + 方向键" value="微调选中节点（1px / 10px）" />
                     <Shortcut label="Ctrl / Cmd + = / -" value="放大 / 缩小" />
                     <Shortcut label="Ctrl / Cmd + 0" value="重置视图" />
-                    <Shortcut label="Shift + 1" value="适配选中或全部节点" />
-                    <Shortcut label="Delete / Backspace" value="删除选中" />
+                    <Shortcut label="F / Shift + 1" value="聚焦选中或全部节点" />
+                    <Shortcut label="Delete / Backspace" value="删除选中节点或连线" />
                 </div>
             </Modal>
         </div>

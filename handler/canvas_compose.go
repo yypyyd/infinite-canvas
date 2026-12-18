@@ -26,3 +26,27 @@ func ComposeCanvasVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	OK(w, result)
 }
+
+// ExtractCanvasVideoFrame 提供给画布视频节点的「抽尾帧续拍」按钮：按 storageKey 抽帧并归档为图片。
+func ExtractCanvasVideoFrame(w http.ResponseWriter, r *http.Request) {
+	user, ok := service.UserFromContext(r.Context())
+	if !ok {
+		Fail(w, "未登录或权限不足")
+		return
+	}
+	var req struct {
+		StorageKey string   `json:"storageKey"`
+		Position   string   `json:"position"`
+		Seconds    *float64 `json:"seconds"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil || req.StorageKey == "" {
+		Fail(w, "抽帧参数无效")
+		return
+	}
+	result, err := service.ExtractCanvasVideoFrame(r.Context(), user, service.NewFilmTaskID(), req.StorageKey, req.Position, req.Seconds)
+	if err != nil {
+		FailError(w, err)
+		return
+	}
+	OK(w, result)
+}

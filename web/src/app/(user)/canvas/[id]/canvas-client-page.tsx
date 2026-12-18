@@ -10,7 +10,7 @@ import { saveAs } from "file-saver";
 import { requestEdit, requestGeneration, requestImageQuestion } from "@/services/api/image";
 import { fetchGenerationTaskRecovery } from "@/services/api/generation-task";
 import { requestAudioGeneration, storeGeneratedAudio } from "@/services/api/audio";
-import { requestCanvasCompose, requestVideoCreativeAnalysis, requestVideoGeneration, storeGeneratedVideo, type VideoCreativeMode } from "@/services/api/video";
+import { requestCanvasCompose, requestCanvasExtractFrame, requestVideoCreativeAnalysis, requestVideoGeneration, storeGeneratedVideo, type VideoCreativeMode } from "@/services/api/video";
 import {
     GENERATION_HISTORY_CHANGED_EVENT,
     readCanvasImageGenerationResults,
@@ -45,8 +45,10 @@ import {
     type AgentToolName,
     type AgentToolResult,
     type AgentMediaOptions,
+    type CanvasComposeSpec,
 } from "@/services/api/agent";
 import { createAgentPatch, revertAgentPatches } from "../utils/canvas-agent-undo";
+import { computeAlignedPositions, computeDistributedPositions, computeDragSnap, type AlignMode, type DistributeMode, type SnapGuide } from "../utils/canvas-align";
 import {
     CANVAS_BOTTOM_TOOLBAR_HEIGHT,
     CANVAS_TOP_BAR_HEIGHT,
@@ -74,7 +76,10 @@ import { fitNodeSize, nodeSizeFromRatio } from "../utils/canvas-node-size";
 import { App, Button, Dropdown, Modal, Switch } from "antd";
 import { NODE_DEFAULT_SIZE, getNodeSpec } from "../constants";
 import { CanvasAgentOverlay } from "../components/canvas-agent-overlay";
-import { ActiveConnectionPath, ConnectionPath } from "../components/canvas-connections";
+import { ActiveConnectionPath, ConnectionArrowDefs, ConnectionPath } from "../components/canvas-connections";
+import { CanvasComposeModal } from "../components/canvas-compose-modal";
+import { CanvasSearchModal } from "../components/canvas-search-modal";
+import { CanvasSelectionBar } from "../components/canvas-selection-bar";
 import { CanvasConfigComposer } from "../components/canvas-config-composer";
 import { CanvasConfigNodePanel } from "../components/canvas-config-node-panel";
 import type { VideoCreativeRequest } from "../components/canvas-video-creative-panel";
@@ -151,10 +156,6 @@ type ConnectionDropTarget = {
 };
 
 type CanvasHistoryEntry = Pick<CanvasClipboard, "nodes" | "connections"> & {
-    chatSessions: CanvasAssistantSession[];
-    activeChatId: string | null;
-    backgroundMode: CanvasBackgroundMode;
-    showImageInfo: boolean;
     agentToolCalls?: { runId: string; callId: string }[];
 };
 
@@ -351,6 +352,8 @@ function InfiniteCanvasPage() {
     const lastSavedProjectRef = useRef<CanvasSaveSnapshot | null>(null);
     const historyCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const canvasSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const viewportSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const dragSnapOffsetRef = useRef<Position>({ x: 0, y: 0 });
     const restoreRequestRef = useRef(0);
     const applyingHistoryRef = useRef(false);
     const historyPausedRef = useRef(false);
@@ -426,6 +429,9 @@ function InfiniteCanvasPage() {
     const [autoSaveEnabled, setAutoSaveEnabled] = useState(true);
     const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
     const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+    const [searchOpen, setSearchOpen] = useState(false);
+    const [composeTargetNodeId, setComposeTargetNodeId] = useState<string | null>(null);
+    const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
     const [commercePackageOpen, setCommercePackageOpen] = useState(false);
     const [videoCreativeTarget, setVideoCreativeTarget] = useState<{ nodeId: string; mode: VideoCreativeMode } | null>(null);
@@ -620,12 +626,8 @@ function InfiniteCanvasPage() {
         (): CanvasHistoryEntry => ({
             nodes: nodesRef.current,
             connections: connectionsRef.current,
-            chatSessions,
-            activeChatId,
-            backgroundMode,
-            showImageInfo,
         }),
-        [activeChatId, backgroundMode, chatSessions, showImageInfo],
+        [],
     );
 
     const createSaveSnapshot = useCallback(
@@ -768,13 +770,13 @@ function InfiniteCanvasPage() {
                 clearTimeout(canvasSaveTimerRef.current);
                 canvasSaveTimerRef.current = null;
             }
+            if (viewportSaveTimerRef.current) {
+                clearTimeout(viewportSaveTimerRef.current);
+                viewportSaveTimerRef.current = null;
+            }
             lastHistoryRef.current = {
                 nodes: restoredNodes,
                 connections: project.connections,
-                chatSessions: nextChatSessions,
-                activeChatId: nextActiveChatId,
-                backgroundMode: project.backgroundMode,
-                showImageInfo: project.showImageInfo || false,
             };
             lastSavedProjectRef.current = {
                 nodes: hadInterruptedGeneration ? project.nodes : restoredNodes,
@@ -842,15 +844,7 @@ function InfiniteCanvasPage() {
         if (!projectLoaded || applyingHistoryRef.current || historyPausedRef.current) return;
         const next = createHistoryEntry();
         const previous = lastHistoryRef.current;
-        if (
-            previous?.nodes === next.nodes &&
-            previous.connections === next.connections &&
-            previous.chatSessions === next.chatSessions &&
-            previous.activeChatId === next.activeChatId &&
-            previous.backgroundMode === next.backgroundMode &&
-            previous.showImageInfo === next.showImageInfo
-        )
-            return;
+        if (previous?.nodes === next.nodes && previous.connections === next.connections) return;
 
         if (historyCommitTimerRef.current) clearTimeout(historyCommitTimerRef.current);
         historyCommitTimerRef.current = setTimeout(() => {
@@ -872,11 +866,42 @@ function InfiniteCanvasPage() {
                 historyCommitTimerRef.current = null;
             }
         };
-    }, [activeChatId, backgroundMode, chatSessions, connections, createHistoryEntry, nodes, projectLoaded, showImageInfo]);
+    }, [connections, createHistoryEntry, nodes, projectLoaded]);
 
     const scheduleAutoSave = useCallback(
         (viewportOnly = false) => {
             if (!projectLoaded || historyPausedRef.current) return;
+            // 纯视口变化使用独立 5s 防抖定时器，只比对 viewport 字段，不顶掉待执行的内容保存
+            if (viewportOnly) {
+                const previousViewport = lastSavedProjectRef.current?.viewport;
+                const currentViewport = viewportRef.current;
+                if (previousViewport && previousViewport.x === currentViewport.x && previousViewport.y === currentViewport.y && previousViewport.k === currentViewport.k) {
+                    return;
+                }
+                restoreRequestRef.current += 1;
+                if (!autoSaveEnabled) {
+                    if (viewportSaveTimerRef.current) {
+                        clearTimeout(viewportSaveTimerRef.current);
+                        viewportSaveTimerRef.current = null;
+                    }
+                    hasUnsavedChangesRef.current = true;
+                    setHasUnsavedChanges(true);
+                    return;
+                }
+                if (viewportSaveTimerRef.current) clearTimeout(viewportSaveTimerRef.current);
+                viewportSaveTimerRef.current = setTimeout(() => {
+                    viewportSaveTimerRef.current = null;
+                    const latest = createSaveSnapshotRef.current();
+                    updateProject(projectId, { ...latest, autoSaveEnabled });
+                    lastSavedProjectRef.current = latest;
+                    if (!canvasSaveTimerRef.current) {
+                        hasUnsavedChangesRef.current = false;
+                        setHasUnsavedChanges(false);
+                    }
+                }, 5000);
+                return;
+            }
+
             const next = createSaveSnapshot();
             const previous = lastSavedProjectRef.current;
             if (previous && isSameSaveSnapshot(previous, next)) {
@@ -899,20 +924,6 @@ function InfiniteCanvasPage() {
                 return;
             }
 
-            // 视口平移/缩放使用 5s 防抖避免刷爆后端保存；实际内容变更沿用 500ms 节流
-            if (viewportOnly) {
-                if (canvasSaveTimerRef.current) clearTimeout(canvasSaveTimerRef.current);
-                canvasSaveTimerRef.current = setTimeout(() => {
-                    canvasSaveTimerRef.current = null;
-                    const latest = createSaveSnapshotRef.current();
-                    updateProject(projectId, { ...latest, autoSaveEnabled });
-                    lastSavedProjectRef.current = latest;
-                    hasUnsavedChangesRef.current = false;
-                    setHasUnsavedChanges(false);
-                }, 5000);
-                return;
-            }
-
             // 节流而非防抖：连续拖动时最多每 500ms 保存一次，到点保存最新快照；松手后的最终状态在下一次计时内保存
             if (canvasSaveTimerRef.current) return;
             canvasSaveTimerRef.current = setTimeout(() => {
@@ -931,7 +942,7 @@ function InfiniteCanvasPage() {
         scheduleAutoSave(false);
     }, [activeChatId, backgroundMode, chatSessions, connections, nodes, scheduleAutoSave, showImageInfo]);
 
-    // 视口变化不触发主页面渲染，直接订阅 store 走 5s 防抖保存
+    // 视口变化不触发主页面渲染，直接订阅 store 走独立 5s 防抖保存
     useEffect(() => useCanvasViewportStore.subscribe(() => scheduleAutoSave(true)), [scheduleAutoSave]);
 
     useEffect(
@@ -939,6 +950,10 @@ function InfiniteCanvasPage() {
             if (canvasSaveTimerRef.current) {
                 clearTimeout(canvasSaveTimerRef.current);
                 canvasSaveTimerRef.current = null;
+            }
+            if (viewportSaveTimerRef.current) {
+                clearTimeout(viewportSaveTimerRef.current);
+                viewportSaveTimerRef.current = null;
             }
         },
         [],
@@ -1685,12 +1700,6 @@ function InfiniteCanvasPage() {
         applyingHistoryRef.current = true;
         setNodes(entry.nodes);
         setConnections(entry.connections);
-        chatSessionsRef.current = entry.chatSessions;
-        activeChatIdRef.current = entry.activeChatId;
-        setChatSessions(entry.chatSessions);
-        setActiveChatId(entry.activeChatId);
-        setBackgroundMode(entry.backgroundMode);
-        setShowImageInfo(entry.showImageInfo);
         setSelectedNodeIds(new Set());
         setSelectedConnectionId(null);
         setContextMenu(null);
@@ -1852,7 +1861,13 @@ function InfiniteCanvasPage() {
         const dragIds = new Set(nextSelected);
         currentNodes.forEach((node) => {
             if (nextSelected.has(node.id)) node.metadata?.batchChildIds?.forEach((childId) => dragIds.add(childId));
+            if (nextSelected.has(node.id) && node.type === CanvasNodeType.Group) {
+                currentNodes.forEach((child) => {
+                    if (child.metadata?.groupId === node.id) dragIds.add(child.id);
+                });
+            }
         });
+        dragSnapOffsetRef.current = { x: 0, y: 0 };
         dragRef.current = {
             isDraggingNode: true,
             hasMoved: false,
@@ -1874,21 +1889,21 @@ function InfiniteCanvasPage() {
 
         const wasClick = !dragRef.current.hasMoved && dragRef.current.initialSelectedNodes.length === 1;
         const clickedNodeId = dragRef.current.initialSelectedNodes[0]?.id;
-        const currentViewport = viewportRef.current;
-        const dx = clientX == null ? 0 : (clientX - dragRef.current.startX) / currentViewport.k;
-        const dy = clientY == null ? 0 : (clientY - dragRef.current.startY) / currentViewport.k;
         const initialPositions = dragRef.current.initialSelectedNodes;
+        const finalDx = dragSnapOffsetRef.current.x;
+        const finalDy = dragSnapOffsetRef.current.y;
 
         historyPausedRef.current = false;
         nodeDraggingRef.current = false;
         setIsNodeDragging(false);
         setNodeDragOffset(null);
+        setSnapGuides([]);
         if (dragRef.current.hasMoved && clientX != null && clientY != null) {
             setNodes((prev) =>
                 prev.map((node) => {
                     const initial = initialPositions.find((item) => item.id === node.id);
                     if (!initial) return node;
-                    return { ...node, position: { x: initial.x + dx, y: initial.y + dy } };
+                    return { ...node, position: { x: initial.x + finalDx, y: initial.y + finalDy } };
                 }),
             );
         }
@@ -1920,7 +1935,13 @@ function InfiniteCanvasPage() {
 
                 if (rafRef.current) cancelAnimationFrame(rafRef.current);
                 rafRef.current = requestAnimationFrame(() => {
-                    setNodeDragOffset({ x: dx, y: dy });
+                    const initialIdSet = new Set(initialPositions.map((item) => item.id));
+                    const moving = nodesRef.current.filter((node) => initialIdSet.has(node.id));
+                    const others = nodesRef.current.filter((node) => !initialIdSet.has(node.id) && node.type !== CanvasNodeType.Group);
+                    const snapped = computeDragSnap(moving, others, dx, dy, currentViewport.k);
+                    dragSnapOffsetRef.current = { x: snapped.dx, y: snapped.dy };
+                    setNodeDragOffset({ x: snapped.dx, y: snapped.dy });
+                    setSnapGuides(snapped.guides);
                     rafRef.current = null;
                 });
                 return;
@@ -2130,7 +2151,69 @@ function InfiniteCanvasPage() {
             // 弹窗打开时画布快捷键不生效，避免误删、误撤销或误缩放弹窗背后的画布
             if (Array.from(document.querySelectorAll(".ant-modal-wrap")).some((element) => getComputedStyle(element).display !== "none")) return;
 
-            if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement || target?.closest("[contenteditable='true'],[data-canvas-no-zoom]")) return;
+            if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement || target?.closest("[contenteditable='true'],[data-canvas-assistant-panel],video,audio")) return;
+
+            if (isModifierShortcut && !event.altKey && key === "k") {
+                event.preventDefault();
+                setSearchOpen(true);
+                return;
+            }
+
+            if (isModifierShortcut && !event.altKey && key === "d") {
+                event.preventDefault();
+                const ids = Array.from(selectedNodeIdsRef.current);
+                if (ids.length) {
+                    const idSet = new Set(ids);
+                    const copies = nodesRef.current
+                        .filter((node) => idSet.has(node.id))
+                        .map((source) => ({
+                            ...source,
+                            id: `${source.type}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                            title: `${source.title} Copy`,
+                            position: { x: source.position.x + 36, y: source.position.y + 36 },
+                        }));
+                    if (copies.length) {
+                        setNodes((prev) => [...prev, ...copies]);
+                        setSelectedNodeIds(new Set(copies.map((item) => item.id)));
+                        setSelectedConnectionId(null);
+                    }
+                }
+                return;
+            }
+
+            if (!isModifierShortcut && !event.altKey && !event.shiftKey && key === "v") {
+                setCanvasTool("select");
+                return;
+            }
+
+            if (!isModifierShortcut && !event.altKey && !event.shiftKey && key === "h") {
+                setCanvasTool("pan");
+                return;
+            }
+
+            if (!isModifierShortcut && !event.altKey && !event.shiftKey && key === "f") {
+                event.preventDefault();
+                const selected = nodesRef.current.filter((node) => selectedNodeIdsRef.current.has(node.id));
+                focusCanvasNodes(selected.length ? selected : nodesRef.current);
+                return;
+            }
+
+            if (!isModifierShortcut && !event.altKey && selectedNodeIdsRef.current.size && (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "ArrowUp" || event.key === "ArrowDown")) {
+                event.preventDefault();
+                const step = event.shiftKey ? 10 : 1;
+                const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
+                const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0;
+                const movingIds = new Set(selectedNodeIdsRef.current);
+                nodesRef.current.forEach((node) => {
+                    if (movingIds.has(node.id) && node.type === CanvasNodeType.Group) {
+                        nodesRef.current.forEach((child) => {
+                            if (child.metadata?.groupId === node.id) movingIds.add(child.id);
+                        });
+                    }
+                });
+                setNodes((prev) => prev.map((node) => (movingIds.has(node.id) ? { ...node, position: { x: node.position.x + dx, y: node.position.y + dy } } : node)));
+                return;
+            }
 
             if (isModifierShortcut && !event.altKey && key === "z") {
                 event.preventDefault();
@@ -2204,6 +2287,8 @@ function InfiniteCanvasPage() {
                 setCropNodeId(null);
                 setSplitNodeId(null);
                 setMaskEditNodeId(null);
+                setSearchOpen(false);
+                setComposeTargetNodeId(null);
                 setPendingConnectionCreate(null);
             }
         };
@@ -2257,6 +2342,142 @@ function InfiniteCanvasPage() {
         }
         setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, content } } : node)));
     }, []);
+
+    const handleNodeTitleChange = useCallback((nodeId: string, title: string) => {
+        setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, title } : node)));
+    }, []);
+
+    const groupSelectedNodes = useCallback(
+        (targetIds?: Set<string>) => {
+            const ids = targetIds ?? selectedNodeIdsRef.current;
+            const members = nodesRef.current.filter((node) => ids.has(node.id) && node.type !== CanvasNodeType.Group);
+            if (!members.length) return;
+            const bounds = boundsOfRects(members.map(nodeRect));
+            if (!bounds) return;
+            const padX = 28;
+            const padTop = 36;
+            const padBottom = 28;
+            const groupId = `group-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+            const groupNode: CanvasNodeData = {
+                id: groupId,
+                type: CanvasNodeType.Group,
+                title: `分镜分组 ${nodesRef.current.filter((node) => node.type === CanvasNodeType.Group).length + 1}`,
+                position: { x: bounds.x - padX, y: bounds.y - padTop },
+                width: bounds.width + padX * 2,
+                height: bounds.height + padTop + padBottom,
+                metadata: { status: "idle", groupColor: theme.node.activeStroke },
+            };
+            const memberIdSet = new Set(members.map((node) => node.id));
+            setNodes((prev) => [groupNode, ...prev.map((node) => (memberIdSet.has(node.id) ? { ...node, metadata: { ...node.metadata, groupId } } : node))]);
+            setSelectedNodeIds(new Set([groupId]));
+            message.success("已创建分组");
+        },
+        [message, theme.node.activeStroke],
+    );
+
+    const ungroupNodes = useCallback(
+        (groupIds?: Set<string>) => {
+            const ids = groupIds ?? new Set(Array.from(selectedNodeIdsRef.current).filter((id) => nodesRef.current.some((node) => node.id === id && node.type === CanvasNodeType.Group)));
+            if (!ids.size) return;
+            setNodes((prev) => prev.filter((node) => !ids.has(node.id)).map((node) => (node.metadata?.groupId && ids.has(node.metadata.groupId) ? { ...node, metadata: { ...node.metadata, groupId: undefined } } : node)));
+            setSelectedNodeIds(new Set());
+            message.success("已解组");
+        },
+        [message],
+    );
+
+    const alignSelectedNodes = useCallback((mode: AlignMode) => {
+        const selected = nodesRef.current.filter((node) => selectedNodeIdsRef.current.has(node.id));
+        const nextPositions = computeAlignedPositions(selected, mode);
+        if (!nextPositions.size) return;
+        setNodes((prev) => prev.map((node) => (nextPositions.has(node.id) ? { ...node, position: nextPositions.get(node.id)! } : node)));
+    }, []);
+
+    const distributeSelectedNodes = useCallback((mode: DistributeMode) => {
+        const selected = nodesRef.current.filter((node) => selectedNodeIdsRef.current.has(node.id));
+        const nextPositions = computeDistributedPositions(selected, mode);
+        if (!nextPositions.size) return;
+        setNodes((prev) => prev.map((node) => (nextPositions.has(node.id) ? { ...node, position: nextPositions.get(node.id)! } : node)));
+    }, []);
+
+    const tidySelectedNodes = useCallback(() => {
+        const selected = nodesRef.current.filter((node) => selectedNodeIdsRef.current.has(node.id) && node.type !== CanvasNodeType.Group);
+        if (selected.length < 2) return;
+        const arranged = arrangeRects(selected.map(nodeRect), "grid", 36);
+        const byId = new Map(selected.map((node, index) => [node.id, { x: arranged[index].x, y: arranged[index].y }]));
+        setNodes((prev) => prev.map((node) => (byId.has(node.id) ? { ...node, position: byId.get(node.id)! } : node)));
+    }, []);
+
+    const extractTailFrameAndContinue = useCallback(
+        async (videoNode: CanvasNodeData) => {
+            const storageKey = videoNode.metadata?.storageKey;
+            if (!storageKey) {
+                message.warning("视频尚未保存到账号工作区，无法抽取尾帧");
+                return;
+            }
+            const hide = message.loading("正在抽取尾帧并创建续拍节点…", 0);
+            try {
+                const { storageKey: frameKey } = await requestCanvasExtractFrame({ storageKey, position: "last" });
+                const dataUrl = await resolveImageUrl(frameKey);
+                const meta = await readImageMeta(dataUrl).catch(() => ({ width: videoNode.metadata?.naturalWidth || 1280, height: videoNode.metadata?.naturalHeight || 720, mimeType: "image/jpeg" }));
+                const frameSize = fitNodeSize(meta.width || 1280, meta.height || 720);
+                const frameRect = findFreeSlot({ x: videoNode.position.x + videoNode.width + 64, y: videoNode.position.y, width: frameSize.width, height: frameSize.height }, nodesRef.current.map(nodeRect), "right");
+                const frameNode: CanvasNodeData = {
+                    id: `image-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                    type: CanvasNodeType.Image,
+                    title: `${videoNode.title || "视频"} · 尾帧`,
+                    position: frameRect,
+                    width: frameSize.width,
+                    height: frameSize.height,
+                    metadata: {
+                        content: dataUrl,
+                        storageKey: frameKey,
+                        mimeType: "image/jpeg",
+                        naturalWidth: meta.width,
+                        naturalHeight: meta.height,
+                        prompt: "视频尾帧续拍参考",
+                        status: NODE_STATUS_SUCCESS,
+                        sourceNodeIds: [videoNode.id],
+                    },
+                };
+                const configSpec = NODE_DEFAULT_SIZE[CanvasNodeType.Config];
+                const configRect = findFreeSlot(
+                    { x: frameRect.x + frameSize.width + 64, y: frameRect.y, width: configSpec.width, height: configSpec.height },
+                    [...nodesRef.current.map(nodeRect), { ...frameRect, width: frameSize.width, height: frameSize.height }],
+                    "right",
+                );
+                const configNode: CanvasNodeData = {
+                    id: `config-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                    type: CanvasNodeType.Config,
+                    title: "续拍视频配置",
+                    position: configRect,
+                    width: configSpec.width,
+                    height: configSpec.height,
+                    metadata: {
+                        content: "",
+                        status: "idle",
+                        generationMode: "video",
+                        model: videoNode.metadata?.model || effectiveConfig.videoModel || effectiveConfig.model,
+                        size: videoNode.metadata?.size || effectiveConfig.size,
+                        vquality: videoNode.metadata?.vquality || effectiveConfig.vquality,
+                        seconds: videoNode.metadata?.seconds || effectiveConfig.videoSeconds,
+                        videoKeyframeIds: [frameNode.id],
+                        composerContent: `衔接上一镜尾帧 @[node:${frameNode.id}] 继续拍摄：`,
+                    },
+                };
+                setNodes((prev) => [...prev, frameNode, configNode]);
+                setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: videoNode.id, toNodeId: frameNode.id }, { id: nanoid(), fromNodeId: frameNode.id, toNodeId: configNode.id }]);
+                setSelectedNodeIds(new Set([configNode.id]));
+                setDialogNodeId(configNode.id);
+                message.success("已抽出尾帧并连接好续拍配置节点");
+            } catch (error) {
+                message.error(error instanceof Error ? error.message : "抽尾帧失败");
+            } finally {
+                hide();
+            }
+        },
+        [effectiveConfig.model, effectiveConfig.size, effectiveConfig.videoModel, effectiveConfig.videoSeconds, effectiveConfig.vquality, message],
+    );
 
     const toggleBatchExpanded = useCallback((nodeId: string) => {
         const isExpanded = Boolean(nodesRef.current.find((node) => node.id === nodeId)?.metadata?.imageBatchExpanded);
@@ -3961,8 +4182,8 @@ function InfiniteCanvasPage() {
     );
 
     const recomposeVideoNode = useCallback(
-        async (target: CanvasNodeData) => {
-            const spec = target.metadata?.composeSpec;
+        async (target: CanvasNodeData, overrideSpec?: CanvasComposeSpec) => {
+            const spec = overrideSpec ?? target.metadata?.composeSpec;
             if (!spec?.clips?.length) {
                 message.warning("该视频节点没有可重新合片的分镜配方");
                 return;
@@ -3988,6 +4209,7 @@ function InfiniteCanvasPage() {
             }
             const bgmNode = spec.bgmNodeId ? byId.get(spec.bgmNodeId) : undefined;
             const requestSpec = { ...spec, clips: resolvedClips, bgmStorageKey: bgmNode?.metadata?.storageKey || spec.bgmStorageKey };
+            setComposeTargetNodeId(null);
             setNodes((prev) => prev.map((item) => (item.id === target.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_LOADING, errorDetails: undefined } } : item)));
             const hide = message.loading("正在按最新分镜重新合成成片…", 0);
             try {
@@ -4533,6 +4755,7 @@ function InfiniteCanvasPage() {
                     onDrop={handleDrop}
                 >
                     <svg className="absolute left-0 top-0 h-[10000px] w-[10000px] overflow-visible" style={{ pointerEvents: "none", transform: "translateZ(0)", zIndex: 0 }}>
+                        <ConnectionArrowDefs />
                         {visibleConnections.map(({ connection, from, to }) => (
                             <ConnectionPath
                                 key={connection.id}
@@ -4546,6 +4769,13 @@ function InfiniteCanvasPage() {
                             />
                         ))}
                         {connectingParams ? <ActiveConnectionPath node={nodeById.get(connectingParams.nodeId)} handle={connectingParams} mouseWorld={mouseWorld} target={connectionTargetNodeId ? nodeById.get(connectionTargetNodeId) : undefined} /> : null}
+                        {snapGuides.map((guide, index) =>
+                            guide.axis === "x" ? (
+                                <line key={`gx-${index}`} x1={guide.value} y1={guide.start} x2={guide.value} y2={guide.end} stroke={theme.node.activeStroke} strokeWidth={1.5} strokeDasharray="4 4" strokeOpacity={0.85} />
+                            ) : (
+                                <line key={`gy-${index}`} x1={guide.start} y1={guide.value} x2={guide.end} y2={guide.value} stroke={theme.node.activeStroke} strokeWidth={1.5} strokeDasharray="4 4" strokeOpacity={0.85} />
+                            ),
+                        )}
                     </svg>
 
                     {visibleNodes.map((node) => (
@@ -4581,6 +4811,7 @@ function InfiniteCanvasPage() {
                             onResize={handleNodeResize}
                             onResizeEnd={handleNodeResizeEnd}
                             onContentChange={handleNodeContentChange}
+                            onTitleChange={handleNodeTitleChange}
                             onToggleBatch={toggleBatchExpanded}
                             onSetBatchPrimary={setBatchPrimary}
                             onRetry={retryNodeGeneration}
@@ -4615,6 +4846,17 @@ function InfiniteCanvasPage() {
 
                 <CanvasAgentOverlay overlay={agentOverlay} nodes={displayNodes} containerWidth={size.width} containerHeight={size.height} />
 
+                <CanvasSelectionBar
+                    count={selectedNodeIds.size}
+                    hasGroupSelected={Array.from(selectedNodeIds).some((id) => nodeById.get(id)?.type === CanvasNodeType.Group)}
+                    onAlign={alignSelectedNodes}
+                    onDistribute={distributeSelectedNodes}
+                    onTidySelected={tidySelectedNodes}
+                    onGroup={() => groupSelectedNodes()}
+                    onUngroup={() => ungroupNodes()}
+                    onDelete={() => deleteNodes(new Set(selectedNodeIds))}
+                />
+
                 <CanvasNodeHoverToolbar
                     node={isNodeDragging || isNodeResizing || nodeImageSettingsOpen ? null : toolbarNode}
                     canEditImage={supportsImageReferences(resolveSavedModel(toolbarNode?.metadata?.model) || effectiveConfig.imageModel || effectiveConfig.model, managedModels)}
@@ -4631,7 +4873,8 @@ function InfiniteCanvasPage() {
                     onSaveAsset={(node) => void saveNodeAsset(node)}
                     onVideoAnalysis={(node) => openVideoCreativePanel(node, "analysis")}
                     onViralVideo={(node) => openVideoCreativePanel(node, "viral")}
-                    onRecompose={(node) => void recomposeVideoNode(node)}
+                    onRecompose={(node) => setComposeTargetNodeId(node.id)}
+                    onExtractTailFrame={(node) => void extractTailFrameAndContinue(node)}
                     onMaskEdit={(node) => setMaskEditNodeId(node.id)}
                     onCrop={(node) => setCropNodeId(node.id)}
                     onSplit={(node) => setSplitNodeId(node.id)}
@@ -4676,6 +4919,7 @@ function InfiniteCanvasPage() {
                         setAssetPickerOpen(true);
                     }}
                     onOpenCommercePackage={() => setCommercePackageOpen(true)}
+                    onOpenSearch={() => setSearchOpen(true)}
                 />
 
                 {commercePackageOpen ? (
@@ -4699,7 +4943,7 @@ function InfiniteCanvasPage() {
                     />
                 ) : null}
 
-                {isMiniMapOpen ? <Minimap nodes={displayNodes} viewportSize={size} onViewportChange={handleViewportChange} /> : null}
+                {isMiniMapOpen ? <Minimap nodes={displayNodes} connections={connections} selectedNodeIds={selectedNodeIds} viewportSize={size} onViewportChange={handleViewportChange} /> : null}
 
                 <CanvasZoomControls onScaleChange={setZoomScale} onReset={resetViewport} isMiniMapOpen={isMiniMapOpen} onToggleMiniMap={() => setIsMiniMapOpen((value) => !value)} />
 
@@ -4707,6 +4951,9 @@ function InfiniteCanvasPage() {
                     <CanvasNodeContextMenu
                         menu={contextMenu}
                         isSelected={contextMenu.type === "node" && selectedNodeIds.has(contextMenu.nodeId)}
+                        isGroupNode={contextMenu.type === "node" && nodeById.get(contextMenu.nodeId)?.type === CanvasNodeType.Group}
+                        canGroup={contextMenu.type === "node" && nodeById.get(contextMenu.nodeId)?.type !== CanvasNodeType.Group}
+                        canExtractTailFrame={contextMenu.type === "node" && nodeById.get(contextMenu.nodeId)?.type === CanvasNodeType.Video && Boolean(nodeById.get(contextMenu.nodeId)?.metadata?.storageKey)}
                         onClose={() => setContextMenu(null)}
                         onToggleSelection={() => {
                             if (contextMenu.type !== "node") return;
@@ -4717,6 +4964,29 @@ function InfiniteCanvasPage() {
                                 return next;
                             });
                             setSelectedConnectionId(null);
+                            setContextMenu(null);
+                        }}
+                        onFocus={() => {
+                            if (contextMenu.type !== "node") return;
+                            const target = nodeById.get(contextMenu.nodeId);
+                            if (target) focusCanvasNodes([target]);
+                            setContextMenu(null);
+                        }}
+                        onGroup={() => {
+                            if (contextMenu.type !== "node") return;
+                            const nextSet = selectedNodeIds.has(contextMenu.nodeId) ? new Set(selectedNodeIds) : new Set([contextMenu.nodeId]);
+                            groupSelectedNodes(nextSet);
+                            setContextMenu(null);
+                        }}
+                        onUngroup={() => {
+                            if (contextMenu.type !== "node") return;
+                            ungroupNodes(new Set([contextMenu.nodeId]));
+                            setContextMenu(null);
+                        }}
+                        onExtractTailFrame={() => {
+                            if (contextMenu.type !== "node") return;
+                            const target = nodeById.get(contextMenu.nodeId);
+                            if (target) void extractTailFrameAndContinue(target);
                             setContextMenu(null);
                         }}
                         onDuplicate={() => {
@@ -4738,6 +5008,30 @@ function InfiniteCanvasPage() {
                 <input ref={imageInputRef} type="file" accept="image/*,video/*,audio/mpeg,audio/wav,audio/x-wav,.mp3,.wav" className="hidden" onChange={handleImageInputChange} />
 
                 <CanvasNodeInfoModal node={infoNode} open={Boolean(infoNode)} onClose={() => setInfoNodeId(null)} />
+
+                <CanvasSearchModal
+                    open={searchOpen}
+                    nodes={nodes}
+                    onClose={() => setSearchOpen(false)}
+                    onSelect={(nodeId) => {
+                        const target = nodesRef.current.find((node) => node.id === nodeId);
+                        if (!target) return;
+                        setSelectedNodeIds(new Set([nodeId]));
+                        setSelectedConnectionId(null);
+                        focusCanvasNodes([target]);
+                    }}
+                />
+
+                <CanvasComposeModal
+                    open={Boolean(composeTargetNodeId)}
+                    targetNode={composeTargetNodeId ? nodeById.get(composeTargetNodeId) || null : null}
+                    nodes={nodes}
+                    onClose={() => setComposeTargetNodeId(null)}
+                    onConfirm={(spec) => {
+                        const target = composeTargetNodeId ? nodeById.get(composeTargetNodeId) : undefined;
+                        if (target) void recomposeVideoNode(target, spec);
+                    }}
+                />
 
                 {promptEditorNode ? (
                     <CanvasPromptEditorModal

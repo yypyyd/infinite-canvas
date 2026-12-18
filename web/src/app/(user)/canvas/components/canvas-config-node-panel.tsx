@@ -1,8 +1,8 @@
 "use client";
 
 import type { CSSProperties } from "react";
-import { Image as ImageIcon, LoaderCircle, MessageSquare, Music2, Play, Settings2, Square, Video } from "lucide-react";
-import { Button, Segmented } from "antd";
+import { AlertTriangle, Image as ImageIcon, LoaderCircle, MessageSquare, Music2, Play, Settings2, Square, Video } from "lucide-react";
+import { Button, Segmented, theme as antdTheme } from "antd";
 
 import { ModelPicker } from "@/components/model-picker";
 import { canvasImageModelPatch } from "../utils/canvas-image-config";
@@ -41,6 +41,7 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
     const currentGroupRatio = usePricingStore((state) => state.groupRatio);
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const { token } = antdTheme.useToken();
     const mode = node.metadata?.generationMode || "image";
     const baseConfig = buildNodeConfig(globalConfig, node, mode);
     const config = mode === "video" ? resolveCanvasVideoConfig(baseConfig, managedModels, pricingRules) : baseConfig;
@@ -68,6 +69,8 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
     const hasAnyInput = Boolean(inputSummary.textCount || (supportsImageInput && inputSummary.imageCount) || (supportsVideoInput && inputSummary.videoCount) || (supportsAudioInput && inputSummary.audioCount));
     const hasComposerContent = Boolean((node.metadata?.composerContent ?? node.metadata?.prompt ?? "").trim());
     const canGenerate = hasComposerContent || (mode === "audio" ? inputSummary.textCount > 0 : hasAnyInput);
+    const savedModelId = resolveSavedModel(node.metadata?.model);
+    const isModelUnavailable = Boolean(savedModelId && managedModels?.length && !managedModels.some((item) => item.enabled !== false && item.id === savedModelId));
 
     return (
         <div className="flex h-full w-full cursor-move flex-col px-3 pb-3 pt-7 text-sm" style={{ color: theme.node.text }} onWheel={(event) => event.stopPropagation()}>
@@ -168,6 +171,13 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
                     />
                 ) : null}
             </div>
+
+            {isModelUnavailable ? (
+                <div className="mb-1.5 flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px]" style={{ borderColor: token.colorWarningBorder, background: token.colorWarningBg, color: token.colorWarningText }}>
+                    <AlertTriangle className="size-3.5 shrink-0" />
+                    <span className="truncate">模型「{savedModelId}」已下线，请在上方重新选择</span>
+                </div>
+            ) : null}
 
             <Button
                 type="primary"

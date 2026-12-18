@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 
@@ -260,6 +261,17 @@ func imageProfile(ratios, resolutions []string, maxRefs int) CapabilityProfile {
 	return CapabilityProfile{Operations: ops, Ratios: ratios, Resolutions: resolutions, MaxReferenceImages: maxRefs, ReferenceMode: "asset", MaxImagesPerRequest: 1}
 }
 
+func durationRange(minSec, maxSec int) []string {
+	if maxSec < minSec {
+		return nil
+	}
+	out := make([]string, 0, maxSec-minSec+1)
+	for s := minSec; s <= maxSec; s++ {
+		out = append(out, strconv.Itoa(s)+"s")
+	}
+	return out
+}
+
 func videoProfile(ratios, resolutions, durations []string, maxImages, maxVideos, maxAudios, maxMedia int, audio bool, mode string) CapabilityProfile {
 	return CapabilityProfile{Operations: []string{"generation"}, Ratios: ratios, Resolutions: resolutions, Durations: durations,
 		MaxReferenceImages: maxImages, MaxReferenceVideos: maxVideos, MaxReferenceAudios: maxAudios,
@@ -327,13 +339,13 @@ func CanonicalRoutingCatalog() []CanonicalModelDefinition {
 		}},
 		// Muse has no structured generation parameters: the VM agent fulfils a
 		// natural-language turn, so only the aspect ratio and duration are
-		// expressed in the prompt. Native video outputs ~10s or ~30s 720p with
+		// expressed in the prompt. Native video outputs ~5s–30s 720p with
 		// audio and accepts up to 4 reference images.
 		{Model: LogicalModel{ID: "muse-image", Kind: "image", Name: "Muse Image", Enabled: true}, Routes: []ModelRoute{
 			route("image.muse-image.muse", "muse-image", "muse", "muse-image", "", imageProfile(commonImageRatios, []string{"1K"}, 1)),
 		}},
 		{Model: LogicalModel{ID: "muse-video", Kind: "video", Name: "Muse Video", Enabled: true}, Routes: []ModelRoute{
-			route("video.muse-video.muse", "muse-video", "muse", "muse-video", "", videoProfile(commonImageRatios, []string{"720p"}, []string{"10s", "30s"}, 4, 0, 0, 0, true, "asset")),
+			route("video.muse-video.muse", "muse-video", "muse", "muse-video", "", videoProfile(commonImageRatios, []string{"720p"}, durationRange(5, 30), 4, 0, 0, 0, true, "asset")),
 		}},
 	}
 }

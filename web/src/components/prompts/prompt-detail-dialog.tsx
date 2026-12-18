@@ -1,19 +1,31 @@
 "use client";
 
-import { Copy, ExternalLink, FolderPlus, Wand2 } from "lucide-react";
+import { Copy, ExternalLink, Film, FolderPlus, Wand2 } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 import { Modal } from "antd";
 
-import { formatPromptDate, type Prompt } from "@/services/api/prompts";
+import { formatPromptDate, isVideoPrompt, type Prompt } from "@/services/api/prompts";
+
+function PromptMediaPreview({ prompt }: { prompt: Prompt }) {
+    const [videoFailed, setVideoFailed] = useState(false);
+
+    if (prompt.videoUrl && !videoFailed) {
+        return <video src={prompt.videoUrl} poster={prompt.coverUrl} controls playsInline preload="metadata" onError={() => setVideoFailed(true)} className="aspect-[4/5] w-full bg-black object-contain" />;
+    }
+    return <img src={prompt.coverUrl} alt={prompt.title} className="aspect-[4/5] w-full object-cover" />;
+}
 
 export function PromptDetailDialog({ prompt, onClose, onCopy, onSaveAsset }: { prompt: Prompt | null; onClose: () => void; onCopy: (prompt: string) => void; onSaveAsset?: (prompt: Prompt) => void }) {
+    const videoPrompt = prompt ? isVideoPrompt(prompt) : false;
+
     return (
         <Modal title={null} open={Boolean(prompt)} onCancel={onClose} footer={null} width={900} centered>
             {prompt ? (
                 <div className="grid gap-6 pt-1 md:grid-cols-[340px_minmax(0,1fr)]">
                     <div className="flex flex-col gap-3">
                         <div className="overflow-hidden rounded-2xl border border-border/80 bg-surface-2">
-                            <img src={prompt.coverUrl} alt={prompt.title} className="aspect-[4/5] w-full object-cover" />
+                            <PromptMediaPreview key={prompt.id} prompt={prompt} />
                         </div>
                         {prompt.preview ? <pre className="thin-scrollbar max-h-48 overflow-auto whitespace-pre-wrap rounded-xl border border-border/75 bg-surface-2/60 p-3 text-xs leading-5 text-muted-foreground">{prompt.preview}</pre> : null}
                     </div>
@@ -56,9 +68,14 @@ export function PromptDetailDialog({ prompt, onClose, onCopy, onSaveAsset }: { p
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2.5 border-t border-border/60 pt-4">
-                            <Link href={`/image?prompt=${encodeURIComponent(prompt.prompt)}`} prefetch={false} onClick={onClose} className="studio-gradient-btn inline-flex h-9 items-center gap-1.5 rounded-full px-5 !text-white transition">
-                                <Wand2 className="size-3.5 text-white" />
-                                <span className="text-xs font-semibold leading-none text-white">去 AI 生图</span>
+                            <Link
+                                href={`${videoPrompt ? "/video" : "/image"}?prompt=${encodeURIComponent(prompt.prompt)}`}
+                                prefetch={false}
+                                onClick={onClose}
+                                className="studio-gradient-btn inline-flex h-9 items-center gap-1.5 rounded-full px-5 !text-white transition"
+                            >
+                                {videoPrompt ? <Film className="size-3.5 text-white" /> : <Wand2 className="size-3.5 text-white" />}
+                                <span className="text-xs font-semibold leading-none text-white">{videoPrompt ? "去 AI 视频" : "去 AI 生图"}</span>
                             </Link>
                             <button
                                 type="button"

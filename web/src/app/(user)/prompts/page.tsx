@@ -68,7 +68,7 @@ export default function PromptsPage() {
                             <span className="tabular-nums text-muted-foreground">{totalPrompts} 条精选</span>
                         </div>
                         <h1 className="mt-2.5 text-2xl font-bold tracking-[-0.035em] text-foreground sm:text-[32px] sm:leading-none">灵感模板</h1>
-                        <p className="mt-2 max-w-xl text-[13.5px] leading-6 text-muted-foreground">高质感镜头语言与视觉风格配方库，悬停速览提示词，点击卡片查看详情或一键同款生图。</p>
+                        <p className="mt-2 max-w-xl text-[13.5px] leading-6 text-muted-foreground">高质感镜头语言与视觉风格配方库，悬停速览提示词，点击卡片查看详情、预览视频或一键同款生图与视频。</p>
                     </div>
 
                     <div className="flex w-full items-center gap-2 sm:w-auto">

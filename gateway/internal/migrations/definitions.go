@@ -2291,4 +2291,12 @@ SET capabilities = (
 ), updated_at = NOW()
 WHERE id = 'video.muse-video.muse';
 `,
+	"000056_muse_video_durations_5_30.sql": `-- Extend Muse video route duration choices to 5s..30s.
+UPDATE model_routes
+SET capabilities = (
+    SELECT jsonb_agg(jsonb_set(profile, '{durations}', '["5s","6s","7s","8s","9s","10s","11s","12s","13s","14s","15s","16s","17s","18s","19s","20s","21s","22s","23s","24s","25s","26s","27s","28s","29s","30s"]'::jsonb) ORDER BY ordinal)
+    FROM jsonb_array_elements(capabilities) WITH ORDINALITY AS items(profile, ordinal)
+), updated_at = NOW()
+WHERE id = 'video.muse-video.muse';
+`,
 }

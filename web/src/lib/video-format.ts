@@ -16,7 +16,7 @@ export type VideoPricingRule = Pick<PricingRule, "model" | "modality" | "operati
 export function resolveVideoSettings(config: { size: string; vquality: string; videoSeconds: string }, definition?: VideoModelDefinition) {
     const ratios = definition?.aspectRatios?.length ? definition.aspectRatios : defaultVideoRatios;
     const resolutions = definition?.resolutionTiers?.length ? definition.resolutionTiers : defaultVideoResolutions;
-    const durations = definition?.durations?.length ? definition.durations : defaultVideoDurations;
+    const durations = [...(definition?.durations?.length ? definition.durations : defaultVideoDurations)].sort((a, b) => a - b);
     const normalizedRatio = normalizeVideoRatio(config.size);
     const normalizedResolution = normalizeVideoResolution(config.vquality);
     const duration = Number(config.videoSeconds);

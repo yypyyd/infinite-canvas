@@ -4,6 +4,7 @@ export type Prompt = {
     id: string;
     title: string;
     coverUrl: string;
+    videoUrl?: string;
     prompt: string;
     tags: string[];
     category: string;
@@ -12,6 +13,10 @@ export type Prompt = {
     createdAt: string;
     updatedAt: string;
 };
+
+export function isVideoPrompt(prompt: Pick<Prompt, "videoUrl" | "tags">) {
+    return Boolean(prompt.videoUrl) || prompt.tags.some((tag) => tag === "视频" || tag === "video");
+}
 
 export const ALL_PROMPTS_OPTION = "全部";
 

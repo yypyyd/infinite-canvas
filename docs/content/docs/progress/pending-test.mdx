@@ -5,6 +5,15 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## 灵感模板接入 Muse 视频/生图库与 Muse 5–30s 时长扩展
+
+- **Muse 视频与生图灵感库（`awesome-muse-prompts`，MIT）**：新增默认远程同步分类 `awesome-muse-prompts`（拉取 `data/prompts.json` 全部 117 条中英提示词：108 条 Muse Video + 9 条 Muse Image，使用仓库内 `assets/thumbs/*.jpg` 作为封面并保存原片 `videoUrl` 与专题/画幅标签）。
+- **灵感模板视频预览与「去 AI 视频」直达**：`prompts` 表与接口新增 `videoUrl` 字段；卡片顶部对视频模板展示播放角标，详情弹窗支持直接播放预览视频（外链加载失败自动回退显示封面图），底部主操作对视频模板切换为「去 AI 视频」（携带 `?prompt=...` 跳转 `/video`），管理后台编辑与详情弹窗同步支持 `videoUrl`。
+- **Muse Video 5–30s 任意整数秒支持**：网关路由目录、迁移 `000056_muse_video_durations_5_30.sql` 与 `/v1/models` 时长数值排序扩展 `muse-video` 支持 `5s–30s` 全范围整数秒，同步更新画布 Agent 模型配方；前端 `VideoSettingsPanel` 在可选时长超过 6 个时自动切换为「滑块精细选秒 + 常用快捷档位（5s / 10s / 15s / 20s / 30s）」紧凑布局。
+- **待人工验收**：
+  - 在管理后台「提示词管理 → 同步」或等待定时任务拉取 `awesome-muse-prompts`，核对 `/prompts`、`/video`、`/image` 与画布灵感弹窗内的封面、专题/标签筛选、详情视频播放及「去 AI 视频」带入提示词。
+  - 在 `/video` 与画布视频配置弹窗切换 `muse-video`，验证 5–30s 滑块拖拽（不触发画布平移）与快捷档位选择，以及实际提交不同秒数（如 5s / 15s / 30s）的出片表现。
+
 ## 画布 Agent「一句话成片」全链路升级
 
 - **双层导演 Skill 与分模型配方自动注入**：重写 `service/agent_skills/` 通用规范（引入跨镜连戏锁 `LOCK`、图生视频静态外观豁免与废图禁回传规则），新增「一句话成片」「分镜九宫格出片」「商品爆款短视频」三份导演 Skill 并强化原有编导/画布工作流 Skill；新增 `models/` 分模型实测配方卡（`kling-4.0`、`seedance-2.0`、`muse-video`、`gpt-image`），后端根据当前画布默认模型及选中配置节点自动注入对应语法规则。
@@ -79,7 +88,7 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 - Muse 连接准备和 WebSocket 握手遇到上游 5xx 时，最多在 3 秒、6 秒后各重试一次。已提交的内置视频任务按原渠道 ID 查询和归档，账号临时冷却只影响新任务的可用性。
 - 通过生产环境后台测试流程复现先返回文字、约 59 秒后才出现视频的事件顺序。另一次首次握手 HTTP 502，等待 3 秒后接通。实测横屏和竖屏文生视频及单参考图图生视频，下载的 MP4 均完整解码，视频为 H.264、音轨为 AAC、时长 10 秒。仍需从用户页面确认刷新或离开后的个人生成记录、归档及失败退款。
 
-- 新增内置号池平台 `muse`，公开模型 `muse-image`（1K，比例 1:1 / 16:9 / 9:16 / 4:3 / 3:4，最多 1 张参考图）与 `muse-video`（720p，支持 10s / 30s，原生带合成音频，比例 1:1 / 16:9 / 9:16 / 4:3 / 3:4，最多 4 张参考图，迁移 `000053` 与 `000055` 自动绑定并同步 30s 时长）。生成不走独立 API：账号的云端 VM 里的 agent 执行一次自然语言对话轮次，比例、时长与参考素材要求附加在提示词中，因此上游不保证精确尺寸。
+- 新增内置号池平台 `muse`，公开模型 `muse-image`（1K，比例 1:1 / 16:9 / 9:16 / 4:3 / 3:4，最多 1 张参考图）与 `muse-video`（720p，支持 5s–30s 任意整数秒，原生带合成音频，比例 1:1 / 16:9 / 9:16 / 4:3 / 3:4，最多 4 张参考图，迁移 `000053`、`000055` 与 `000056` 自动绑定并扩展时长范围）。生成不走独立 API：账号的云端 VM 里的 agent 执行一次自然语言对话轮次，比例、时长与参考素材要求附加在提示词中，因此上游不保证精确尺寸。
 - 接入方式为纯 HTTP：浏览器 Cookie（必须含 `hatch_sess`）→ `POST /api/auth/check` 验活 → `GET /api/session` 取 VM → `POST /api/hatch/token` 取网关令牌 → `wss://hatch.metaaivm.com/v1/noise` 上完成 `Noise_XX_25519_AESGCM_SHA256` 握手 → protobuf 分帧的 HTTP-over-Noise 多路复用 → `POST /chat/stream` 发轮次、`POST /chat/subscribe` 订阅事件（支持图片 `data.images` 及视频 `data.videos` / `resources`）、`POST /fs/write` 写参考图、释放聊天隧道后在独立隧道通过 `GET /fs/raw/...` 取回产物（视频 `/content` 带对象存储缓存与 Range 206 支持）。未引入任何浏览器依赖。
 - 修复 `BodyChunk` 末帧空载荷（`end_body=true` 且无 `data`）在 `tunnel.dispatch` 漏判导致 `/fs/raw` 拉图挂起、多轮历史事件反压阻塞 `readLoop`、查询串未剥离以及 `ErrTaskSubmissionUnknown` 触发号池跨号重发和事件长期挂起的问题；补充 25s WebSocket Ping 保活与 `muse-image` 编辑能力兜底。
 - 线上图片与视频全链路已验收（`5173a76` → `6d689b7`，生产容器 API 与两个 Worker 健康，直连 `muse.ai` 与 `hatch.metaaivm.com` 正常）：已导入账号并启用 `muse-image`（1k 生成/编辑 0 算力）与 `muse-video`（720p 0 算力），`/api/settings`、`/api/model-status` 与 `/api/v1/models` 均正常暴露；通过临时 API Key（验收后已删除）实测：
@@ -90,7 +99,7 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
   - **48 小时工作区保活与轮换写回**：后台维护协程定期对到期/待检 Muse 账号执行 `GET /api/session`（续签 48h `hatch_vml` 并按需唤醒 VM）与异常退避；生成开隧道、素材读取与 `status != assigned` 响应均按原始 `Set-Cookie` 顺序吸收轮换后的 `hatch_sess`/`hatch_vml` 并按账号加锁持久化，生成/取图遇到 401 时先触发一次 One-Tap 自愈再重试。
   - **管理台导入与状态展示**：导入兼容原始 Cookie、浏览器导出 Cookie 数组（保留 `expirationDate` 并按 `muse.ai`/`.muse.ai` 域名过滤第三方广告 Cookie、回填邮箱标签）、`muse2api` 风格 `{ cookies, cookies_exp }` JSON，以及拖拽/上传包含多个 JSON 文件的 `.zip` 压缩包（支持 UTF-8 BOM、单文件容错跳过、已选文件回显与逐条导入进度）；后台安全透出「Muse 账号未激活或无工作区准入权限（`hatchAdmissionInvalidated`）」「凭据无效或已过期」「上游校验暂时不可用」等具体原因，不再一律笼统提示 `administrator operation failed`。号池列表展示 `min(hatch_vml, hatch_sess)` 剩余有效期与免密续期就绪状态，点击同步按钮可手动触发一次会话续期（若账号曾因 `hatch_sess` 过期失效但免密凭据仍有效可自动复活）。
 - 仍待验证：网页端 `/image`、`/video` 与 `/canvas` 页面交互、后台「供应源 → 号池平台」界面直接粘贴原始 Cookie / JSON 导入、真实账号带 `__Host-hatch_one_tap` 的后台定期续期与 401 静默自愈、无免密凭据会话过期（401）将账号置为 `disabled`，以及 `ErrTaskSubmissionUnknown` 不重发且及时收口失败的实际故障演练。
-- 已知限制：muse 无额度接口，额度显示为未知；无任务 ID，中断的轮次不可恢复；30s 档位及画布 Agent 30s 直出仍需真号实单验证。
+- 已知限制：muse 无额度接口，额度显示为未知；无任务 ID，中断的轮次不可恢复；5–30s 多档位及画布 Agent 30s 直出仍需真号实单验证。
 
 ## 全站前端沉浸式 AI 工坊布局与紫靛蓝双主题重构
 

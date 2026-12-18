@@ -222,6 +222,9 @@ export default function AdminPromptsPage() {
                     <Form.Item name="coverUrl" label="封面 URL">
                         <Input />
                     </Form.Item>
+                    <Form.Item name="videoUrl" label="预览视频 URL">
+                        <Input />
+                    </Form.Item>
                     <Form.Item name="tagText" label="标签，用逗号分隔">
                         <Input />
                     </Form.Item>
@@ -248,6 +251,9 @@ export default function AdminPromptsPage() {
                                 </Space>
                             </Flex>
                         </Flex>
+                        {detailPrompt.videoUrl ? (
+                            <video key={detailPrompt.id} src={detailPrompt.videoUrl} poster={detailPrompt.coverUrl} controls playsInline preload="metadata" style={{ width: "100%", maxHeight: 280, borderRadius: 8, background: "#000" }} />
+                        ) : null}
                         {detailPrompt.preview ? (
                             <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
                                 {detailPrompt.preview}

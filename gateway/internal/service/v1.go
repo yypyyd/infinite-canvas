@@ -685,7 +685,13 @@ func v1LogicalModelEntry(item model.LogicalModel, routes []model.ModelRoute, cre
 	}
 	sort.Strings(ratios)
 	sort.Strings(resolutions)
-	sort.Strings(durations)
+	sort.Slice(durations, func(i, j int) bool {
+		di, dj := parseDurationSeconds(durations[i]), parseDurationSeconds(durations[j])
+		if di != dj {
+			return di < dj
+		}
+		return durations[i] < durations[j]
+	})
 	sort.Strings(operations)
 	entry["supported_ratios"], entry["ratios"], entry["aspectRatios"] = ratios, ratios, ratios
 	entry["supported_resolutions"], entry["resolutions"], entry["resolutionTiers"] = resolutions, resolutions, resolutions

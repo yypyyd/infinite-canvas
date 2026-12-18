@@ -1,6 +1,7 @@
 "use client";
 
 import { type ReactNode, useEffect } from "react";
+import { Slider } from "antd";
 
 import { ImageSettingsTheme } from "@/components/image-settings-panel";
 import { type CanvasTheme } from "@/lib/canvas-theme";
@@ -66,14 +67,46 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
                         })}
                     </div>
                 </SettingGroup>
-                <SettingGroup title="时长" color={theme.node.muted}>
-                    <div className="grid grid-cols-3 gap-2">
-                        {durations.map((value) => (
-                            <OptionPill key={value} selected={seconds === value} theme={theme} onClick={() => onConfigChange("videoSeconds", String(value))}>
-                                {value}s
-                            </OptionPill>
-                        ))}
-                    </div>
+                <SettingGroup
+                    title="时长"
+                    color={theme.node.muted}
+                    extra={
+                        durations.length > 6 ? (
+                            <span className="font-mono text-xs font-semibold" style={{ color: theme.node.text }}>
+                                {seconds}s
+                            </span>
+                        ) : undefined
+                    }
+                >
+                    {durations.length > 6 ? (
+                        <div className="flex flex-col gap-2">
+                            <div className="px-1" onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()}>
+                                <Slider
+                                    min={durations[0]}
+                                    max={durations[durations.length - 1]}
+                                    step={1}
+                                    value={seconds}
+                                    tooltip={{ formatter: (value) => `${value}s` }}
+                                    onChange={(value) => onConfigChange("videoSeconds", String(nearestDuration(durations, value)))}
+                                />
+                            </div>
+                            <div className="flex gap-1.5">
+                                {quickDurations(durations).map((value) => (
+                                    <OptionPill key={value} selected={seconds === value} theme={theme} className="flex-1" onClick={() => onConfigChange("videoSeconds", String(value))}>
+                                        {value}s
+                                    </OptionPill>
+                                ))}
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="grid grid-cols-3 gap-2">
+                            {durations.map((value) => (
+                                <OptionPill key={value} selected={seconds === value} theme={theme} onClick={() => onConfigChange("videoSeconds", String(value))}>
+                                    {value}s
+                                </OptionPill>
+                            ))}
+                        </div>
+                    )}
                 </SettingGroup>
             </div>
         </ImageSettingsTheme>
@@ -97,12 +130,12 @@ export function normalizeVideoResolutionValue(value: string) {
     return normalizeVideoResolution(value).replace(/p$/i, "");
 }
 
-function OptionPill({ selected, disabled = false, theme, onClick, children }: { selected: boolean; disabled?: boolean; theme: CanvasTheme; onClick: () => void; children: ReactNode }) {
+function OptionPill({ selected, disabled = false, theme, className = "", onClick, children }: { selected: boolean; disabled?: boolean; theme: CanvasTheme; className?: string; onClick: () => void; children: ReactNode }) {
     return (
         <button
             type="button"
             disabled={disabled}
-            className="h-9 cursor-pointer rounded-full border px-2 transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
+            className={`h-9 cursor-pointer rounded-full border px-2 transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35 ${className}`}
             style={{
                 background: selected ? theme.toolbar.activeBg : "transparent",
                 borderColor: selected ? theme.node.activeStroke : theme.node.stroke,
@@ -116,15 +149,32 @@ function OptionPill({ selected, disabled = false, theme, onClick, children }: { 
     );
 }
 
-function SettingGroup({ title, color, children }: { title: string; color: string; children: ReactNode }) {
+function SettingGroup({ title, color, extra, children }: { title: string; color: string; extra?: ReactNode; children: ReactNode }) {
     return (
-        <div className="space-y-2.5">
-            <div className="text-xs font-medium" style={{ color }}>
-                {title}
+        <div className="flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-medium" style={{ color }}>
+                    {title}
+                </div>
+                {extra}
             </div>
             {children}
         </div>
     );
+}
+
+function nearestDuration(durations: number[], target: number) {
+    let best = durations[0];
+    for (const candidate of durations) {
+        if (Math.abs(candidate - target) < Math.abs(best - target)) best = candidate;
+    }
+    return best;
+}
+
+function quickDurations(durations: number[]) {
+    const first = durations[0];
+    const last = durations[durations.length - 1];
+    return Array.from(new Set([first, 10, 15, 20, last].filter((value) => durations.includes(value))));
 }
 
 function SizePreview({ ratio, color }: { ratio: string; color: string }) {

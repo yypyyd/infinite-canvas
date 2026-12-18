@@ -1,10 +1,10 @@
 "use client";
 
-import { Copy } from "lucide-react";
+import { Copy, Play } from "lucide-react";
 import type { ReactNode } from "react";
 import { Tooltip } from "antd";
 
-import type { Prompt } from "@/services/api/prompts";
+import { isVideoPrompt, type Prompt } from "@/services/api/prompts";
 
 export function PromptCard({
     item,
@@ -24,6 +24,7 @@ export function PromptCard({
     extraAction?: ReactNode;
 }) {
     const primaryTag = item.tags[0] || item.category;
+    const videoPrompt = isVideoPrompt(item);
 
     return (
         <article
@@ -34,7 +35,14 @@ export function PromptCard({
 
             {/* 顶部微标签与悬停快捷操作 */}
             <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 bg-gradient-to-b from-black/45 via-black/10 to-transparent p-3">
-                {primaryTag ? <span className="max-w-[65%] truncate rounded-full border border-white/15 bg-black/45 px-2.5 py-1 text-[10.5px] font-medium text-white/90 backdrop-blur-md">{primaryTag}</span> : <span />}
+                {primaryTag ? (
+                    <span className="inline-flex max-w-[65%] items-center gap-1 truncate rounded-full border border-white/15 bg-black/45 px-2.5 py-1 text-[10.5px] font-medium text-white/90 backdrop-blur-md">
+                        {videoPrompt ? <Play className="size-2.5 shrink-0 fill-current" /> : null}
+                        <span className="truncate">{primaryTag}</span>
+                    </span>
+                ) : (
+                    <span />
+                )}
 
                 <div className="pointer-events-auto flex items-center gap-1.5 opacity-0 transition duration-200 group-hover:opacity-100" onClick={(event) => event.stopPropagation()}>
                     {actionType !== "primary" ? (

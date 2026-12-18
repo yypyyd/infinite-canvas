@@ -27,6 +27,7 @@ const (
 	joesaiCommercialPromptsRepo       = "a245800347-max/awesome-gpt-image-2-commercial-prompts"
 	joesaiCommercialPromptsRawBase    = "https://raw.githubusercontent.com/" + joesaiCommercialPromptsRepo + "/main"
 	joesaiCommercialPromptsLegacyRepo = "JoeSai/awesome-gpt-image-2-commercial-prompts"
+	awesomeMusePromptsRawBase         = "https://raw.githubusercontent.com/museaigen/awesome-muse-prompts/main"
 )
 
 var jeremyProductPhotographyFiles = []string{"prompts/product-photography.md", "prompts/food-and-drink.md", "prompts/poster-design.md"}
@@ -68,6 +69,31 @@ type joesaiCommercialPrompt struct {
 	ExampleImage string `json:"example_image"`
 }
 
+type awesomeMusePromptsData struct {
+	Topics []struct {
+		Slug    string `json:"slug"`
+		TitleEn string `json:"titleEn"`
+		TitleZh string `json:"titleZh"`
+	} `json:"topics"`
+	Prompts []struct {
+		Slug       string   `json:"slug"`
+		TopicSlug  string   `json:"topicSlug"`
+		Kind       string   `json:"kind"`
+		ModelName  string   `json:"modelName"`
+		TagsZh     []string `json:"tagsZh"`
+		TagsEn     []string `json:"tagsEn"`
+		Ratio      string   `json:"ratio"`
+		TitleEn    string   `json:"titleEn"`
+		TitleZh    string   `json:"titleZh"`
+		PromptEn   string   `json:"promptEn"`
+		PromptZh   string   `json:"promptZh"`
+		CoverURL   string   `json:"coverUrl"`
+		LocalThumb string   `json:"localThumb"`
+		ResultURL  string   `json:"resultUrl"`
+		UpdatedAt  string   `json:"updatedAt"`
+	} `json:"prompts"`
+}
+
 func SyncPromptCategory(category string) ([]model.PromptCategory, error) {
 	for _, item := range repository.PromptCategories() {
 		if item.Category != category {
@@ -91,6 +117,8 @@ func buildPromptCategory(category string) ([]model.Prompt, error) {
 		return buildJeremyProductPhotographyPrompts()
 	case "joesai-commercial-prompts":
 		return buildJoeSaiCommercialPrompts()
+	case "awesome-muse-prompts":
+		return buildAwesomeMusePrompts()
 	case "gpt-image-2-prompts":
 		return buildFreestyleGptImage2Prompts()
 	case "awesome-gpt-image":
@@ -201,6 +229,103 @@ func buildJoeSaiCommercialPrompts() ([]model.Prompt, error) {
 	}
 	if len(items) == 0 {
 		return nil, errors.New("商业商品图提示词库未找到提示词")
+	}
+	return items, nil
+}
+
+func buildAwesomeMusePrompts() ([]model.Prompt, error) {
+	raw, err := fetchText(awesomeMusePromptsRawBase, "data/prompts.json")
+	if err != nil {
+		return nil, err
+	}
+	var data awesomeMusePromptsData
+	if err := json.Unmarshal([]byte(raw), &data); err != nil {
+		return nil, err
+	}
+	topicTitles := make(map[string]string, len(data.Topics))
+	for _, topic := range data.Topics {
+		title := strings.TrimSpace(topic.TitleZh)
+		if title == "" {
+			title = strings.TrimSpace(topic.TitleEn)
+		}
+		if slug := strings.TrimSpace(topic.Slug); slug != "" && title != "" {
+			topicTitles[slug] = title
+		}
+	}
+	now := time.Now().Format(time.RFC3339)
+	items := make([]model.Prompt, 0, len(data.Prompts))
+	for _, item := range data.Prompts {
+		title := strings.TrimSpace(item.TitleZh)
+		if title == "" {
+			title = strings.TrimSpace(item.TitleEn)
+		}
+		prompt := strings.TrimSpace(item.PromptZh)
+		if prompt == "" {
+			prompt = strings.TrimSpace(item.PromptEn)
+		}
+		if title == "" || prompt == "" {
+			continue
+		}
+		slug := strings.TrimSpace(item.Slug)
+		if slug == "" {
+			slug = leftPad(len(items) + 1)
+		}
+		cover := absoluteImage(awesomeMusePromptsRawBase, strings.TrimSpace(item.LocalThumb))
+		if cover == "" {
+			cover = strings.TrimSpace(item.CoverURL)
+		}
+		isVideo := strings.EqualFold(strings.TrimSpace(item.Kind), "video")
+		videoURL := ""
+		if isVideo {
+			videoURL = strings.TrimSpace(item.ResultURL)
+		}
+		topicTitle := topicTitles[strings.TrimSpace(item.TopicSlug)]
+		rawTags := []string{"图片"}
+		if isVideo {
+			rawTags[0] = "视频"
+		}
+		if topicTitle != "" {
+			rawTags = append(rawTags, topicTitle)
+		}
+		if len(item.TagsZh) > 0 {
+			rawTags = append(rawTags, item.TagsZh...)
+		} else {
+			rawTags = append(rawTags, item.TagsEn...)
+		}
+		if ratio := strings.TrimSpace(item.Ratio); ratio != "" {
+			rawTags = append(rawTags, ratio)
+		}
+		tags, seen := make([]string, 0, len(rawTags)), map[string]bool{}
+		for _, tag := range rawTags {
+			if tag = strings.TrimSpace(tag); tag != "" && !seen[tag] {
+				seen[tag] = true
+				tags = append(tags, tag)
+			}
+		}
+		metaParts := []string{}
+		for _, part := range []string{strings.TrimSpace(item.ModelName), strings.TrimSpace(item.Ratio), topicTitle} {
+			if part != "" {
+				metaParts = append(metaParts, part)
+			}
+		}
+		updatedAt := strings.TrimSpace(item.UpdatedAt)
+		if updatedAt == "" {
+			updatedAt = now
+		}
+		items = append(items, model.Prompt{
+			ID:        "awesome-muse-prompts-" + slug,
+			Title:     title,
+			CoverURL:  cover,
+			VideoURL:  videoURL,
+			Prompt:    prompt,
+			Tags:      tags,
+			Preview:   strings.Join(metaParts, " · "),
+			CreatedAt: updatedAt,
+			UpdatedAt: updatedAt,
+		})
+	}
+	if len(items) == 0 {
+		return nil, errors.New("Muse 灵感库未找到提示词")
 	}
 	return items, nil
 }

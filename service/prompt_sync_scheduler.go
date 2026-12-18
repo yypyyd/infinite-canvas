@@ -22,6 +22,7 @@ func StartPromptSyncScheduler() {
 		promptSyncCron = cron.New()
 		promptSyncCron.Start()
 		logWorkerInfo("prompt_sync", "scheduler_started")
+		go SyncEmptyRemotePromptCategories()
 	})
 	RefreshPromptSyncScheduler()
 }
@@ -49,6 +50,29 @@ func RefreshPromptSyncScheduler() {
 		return
 	}
 	logWorkerInfo("prompt_sync", "schedule_updated", "cron", setting.Cron)
+}
+
+func SyncEmptyRemotePromptCategories() {
+	for _, category := range repository.PromptCategories() {
+		if !category.Remote {
+			continue
+		}
+		count, err := repository.CountPromptsByCategory(category.Category)
+		if err != nil {
+			logWorkerError("prompt_sync", "category_count_failed", err, "category", category.Category)
+			continue
+		}
+		if count > 0 {
+			continue
+		}
+		startedAt := time.Now()
+		logWorkerInfo("prompt_sync", "category_bootstrap_started", "category", category.Category)
+		if _, err := SyncPromptCategory(category.Category); err != nil {
+			logWorkerError("prompt_sync", "category_bootstrap_failed", err, "category", category.Category, "duration_ms", time.Since(startedAt).Milliseconds())
+			continue
+		}
+		logWorkerInfo("prompt_sync", "category_bootstrap_completed", "category", category.Category, "duration_ms", time.Since(startedAt).Milliseconds())
+	}
 }
 
 func SyncRemotePromptCategories() {

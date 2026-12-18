@@ -104,17 +104,17 @@ export default function PromptsPage() {
                                             key={category}
                                             type="button"
                                             onClick={() => setSelectedCategory(category)}
-                                            className={cn("inline-flex h-8 shrink-0 cursor-pointer items-center rounded-full px-3.5 transition", active ? "bg-foreground text-background" : "text-muted-foreground hover:bg-surface-2 hover:text-foreground")}
+                                            className={cn("group inline-flex h-8 shrink-0 cursor-pointer items-center rounded-full px-3.5 transition", active ? "bg-foreground" : "hover:bg-surface-2")}
                                         >
-                                            <span className="text-xs font-semibold leading-none">{category}</span>
+                                            <span className={cn("text-xs font-semibold leading-none transition", active ? "text-background" : "text-muted-foreground group-hover:text-foreground")}>{category}</span>
                                         </button>
                                     );
                                 })}
                             </div>
                             {hasActiveFilters ? (
-                                <button type="button" onClick={clearFilters} className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-muted-foreground transition hover:bg-surface-2 hover:text-foreground">
-                                    <RotateCcw className="size-3" />
-                                    <span className="text-[11px] font-medium leading-none">重置</span>
+                                <button type="button" onClick={clearFilters} className="group inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 transition hover:bg-surface-2">
+                                    <RotateCcw className="size-3 text-muted-foreground transition group-hover:text-foreground" />
+                                    <span className="text-[11px] font-medium leading-none text-muted-foreground transition group-hover:text-foreground">重置</span>
                                 </button>
                             ) : null}
                         </div>
@@ -129,11 +129,13 @@ export default function PromptsPage() {
                                             type="button"
                                             onClick={() => toggleTag(tag)}
                                             className={cn(
-                                                "inline-flex h-6.5 shrink-0 cursor-pointer items-center rounded-full border px-2.5 transition",
-                                                active ? "border-primary/50 bg-accent-soft text-primary" : "border-border/70 bg-transparent text-muted-foreground hover:border-border-strong hover:text-foreground",
+                                                "group inline-flex h-6.5 shrink-0 cursor-pointer items-center rounded-full border px-2.5 transition",
+                                                active ? "border-primary/50 bg-accent-soft" : "border-border/70 bg-transparent hover:border-border-strong",
                                             )}
                                         >
-                                            <span className="text-[11.5px] font-medium leading-none">{tag === ALL_PROMPTS_OPTION ? "全部标签" : `# ${tag}`}</span>
+                                            <span className={cn("text-[11.5px] font-medium leading-none transition", active ? "text-primary" : "text-muted-foreground group-hover:text-foreground")}>
+                                                {tag === ALL_PROMPTS_OPTION ? "全部标签" : `# ${tag}`}
+                                            </span>
                                         </button>
                                     );
                                 })}

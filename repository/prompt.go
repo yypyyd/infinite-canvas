@@ -107,13 +107,23 @@ func DeletePrompts(ids []string) error {
 	return db.Delete(&model.Prompt{}, "id IN ?", ids).Error
 }
 
+// CountPromptsByCategory 统计指定分类下的提示词数量。
+func CountPromptsByCategory(category string) (int64, error) {
+	db, err := DB()
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	return total, db.Model(&model.Prompt{}).Where("category = ?", category).Count(&total).Error
+}
+
 // ReplacePromptCategory 用远程同步结果替换整个提示词分类。
 func ReplacePromptCategory(category model.PromptCategory, items []model.Prompt) error {
 	db, err := DB()
 	if err != nil {
 		return err
 	}
-	return db.Transaction(func(tx *gorm.DB) error {
+	return transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
 		if err := tx.Where("category = ?", category.Category).Delete(&model.Prompt{}).Error; err != nil {
 			return err
 		}
@@ -124,7 +134,7 @@ func ReplacePromptCategory(category model.PromptCategory, items []model.Prompt) 
 			items[i].Category = category.Category
 			items[i].GithubURL = ""
 		}
-		return tx.Create(&items).Error
+		return tx.CreateInBatches(&items, 50).Error
 	})
 }
 

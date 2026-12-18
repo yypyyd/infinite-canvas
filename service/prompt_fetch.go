@@ -143,7 +143,7 @@ func buildPromptCategory(category string) ([]model.Prompt, error) {
 
 func fetchText(baseURL, file string) (string, error) {
 	request, _ := http.NewRequest(http.MethodGet, baseURL+"/"+file, nil)
-	client := http.Client{Timeout: 30 * time.Second}
+	client := http.Client{Timeout: 60 * time.Second}
 	response, err := client.Do(request)
 	if err != nil {
 		return "", err

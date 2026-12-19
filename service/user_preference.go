@@ -167,7 +167,7 @@ func validAgentSettingsPreferences(raw json.RawMessage) bool {
 			return false
 		}
 	}
-	for key, bounds := range map[string][2]int{"maxToolCalls": {1, 80}, "maxMediaCalls": {1, 30}, "maxDurationSec": {60, 3600}, "maxCredits": {1, 50000}} {
+	for key, bounds := range map[string][2]int{"maxToolCalls": {1, 120}, "maxMediaCalls": {1, 60}, "maxDurationSec": {60, 7200}, "maxCredits": {1, 100000}} {
 		if rawValue, exists := value[key]; exists {
 			var number int
 			if json.Unmarshal(rawValue, &number) != nil || number < bounds[0] || number > bounds[1] {

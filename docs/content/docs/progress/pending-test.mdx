@@ -5,6 +5,14 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## 修复多镜成片中途反复中断（误杀返工拦截、验收尺度与预算放宽）
+
+- **解除跨镜全局返工误杀（`service/agent.go`）**：修复旧 `agentMediaRevisionLimitReached` 全局仅允许全片返工 1 次（非自主模式 0 次）并在任意后续镜头（如第 2 镜、第 4 镜）静默丢弃并行视频调用或直接以「图片/视频视觉验收仍有问题，当前自主策略不再继续生成」强行终止整轮对话的问题；改为仅统计同模态**连续** `needs_revision` 次数（任何 `passed` 验收、`video.extract_frame`、`video.compose` 或跨模态推进都会自动清零），达到连续 4 次时优先通过工具纠正反馈引导模型改走裁切/推进下一镜，不再无故硬掐整轮。
+- **校准视觉验收务实尺度（`service/agent_inspect.go`）**：区分真正影响成片可用的硬伤（错人/错服、畸形穿模、跑题、乱字水印）与 AI 常见细微偏差（笔触柔和、细小道具不醒目），对片头呆立或片尾瑕疵优先返回 `passed + verdict: "trim"` 裁切区间，避免反复无效返工。
+- **放宽长片默认运行预算（`service/agent_extensions.go`、`service/user_preference.go`、`web/src/app/(user)/canvas/components/canvas-assistant-panel.tsx`）**：默认预算提升至 `60` 次工具 / `24` 次媒体 / `40` 分钟 / `1000` 算力（上限 `120` / `60` / `120` 分钟 / `100000`），覆盖 40–60 秒多镜短片完整出片。
+- **待人工验收**：
+  - 在画布中用「标准」或「自主」模式完整运行一条 40–60 秒多镜「一句话成片」，确认单个镜头偶发返工或进入后续镜头时不再中途被「视觉验收仍有问题，当前自主策略不再继续生成」提前掐断，能顺畅推进到最终合成 MP4 交付。
+
 ## 文本模型自定义思考强度、上下文窗口、最大输出与采样温度
 
 - **服务端用户偏好与分档上下文放大（`service/user_preference.go`、`service/agent_model.go`、`service/agent_dispatch.go`、`service/agent.go`、`handler/ai.go`）**：

@@ -13,10 +13,10 @@ import (
 )
 
 const (
-	agentDefaultMaxToolCalls   = 40
-	agentDefaultMaxMediaCalls  = 12
-	agentDefaultMaxDurationSec = 1800
-	agentDefaultMaxCredits     = 300
+	agentDefaultMaxToolCalls   = 60
+	agentDefaultMaxMediaCalls  = 24
+	agentDefaultMaxDurationSec = 2400
+	agentDefaultMaxCredits     = 1000
 )
 
 func agentGenerationRunID(requestID string) string {
@@ -78,7 +78,7 @@ func normalizeAgentRunBudget(value AgentRunBudget) (AgentRunBudget, error) {
 	if value.MaxCredits == 0 {
 		value.MaxCredits = agentDefaultMaxCredits
 	}
-	if value.MaxToolCalls < 1 || value.MaxToolCalls > 80 || value.MaxMediaCalls < 1 || value.MaxMediaCalls > 30 || value.MaxDurationSec < 60 || value.MaxDurationSec > 3600 || value.MaxCredits < 1 || value.MaxCredits > 50000 {
+	if value.MaxToolCalls < 1 || value.MaxToolCalls > 120 || value.MaxMediaCalls < 1 || value.MaxMediaCalls > 60 || value.MaxDurationSec < 60 || value.MaxDurationSec > 7200 || value.MaxCredits < 1 || value.MaxCredits > 100000 {
 		return AgentRunBudget{}, safeMessageError{message: "Agent 运行预算无效"}
 	}
 	return value, nil

@@ -1421,9 +1421,28 @@ func agentCompletionFromMessage(run model.AgentRun, toolSteps []model.AgentStep,
 			{Role: "tool", ToolCallID: callID, Content: string(output)},
 		}, decodeErr
 	}
-	if agentMediaRevisionLimitReached(run, toolSteps, toolName) {
+	if agentMediaRevisionLimitReached(toolSteps, toolName) {
+		callID := strings.TrimSpace(call.ID)
+		if callID == "" {
+			callID = agentTranscriptCallID(newID("agent-tool-call"))
+		}
+		var content any
+		if completion.Content != "" {
+			content = completion.Content
+		}
+		rawArguments := call.Function.Arguments
+		if !json.Valid([]byte(rawArguments)) {
+			rawArguments = "{}"
+		}
+		output, _ := json.Marshal(map[string]string{
+			"status": "failed",
+			"error":  "已连续多次视觉验收未通过，请不要继续反复重拍同一镜头；请采用画布上现有最佳素材推进后续镜头、通过 video_compose 裁切（trimStartSec/trimEndSec）避开瑕疵段，或直接向用户说明当前进展与可选方案。",
+		})
 		completion.Content = agentMediaRevisionLimitMessage(toolName)
-		return completion, nil, nil
+		return completion, []agentChatMessage{
+			{Role: "assistant", Content: content, ReasoningContent: reasoningContentPtr(completion.Reasoning), ToolCalls: []agentChatToolCall{{ID: callID, Type: "function", Function: agentChatToolFunction{Name: call.Function.Name, Arguments: rawArguments}}}},
+			{Role: "tool", ToolCallID: callID, Content: string(output)},
+		}, nil
 	}
 	if completedAgentToolCall(toolSteps, toolName, raw) && !agentRepeatableTool(toolName) {
 		completion.Content = "检测到重复操作，已停止重复执行并保留现有结果；请检查尚未完成的要求。"
@@ -1677,7 +1696,7 @@ func agentVideoInspectionCriteria(goal, stepPrompt string) string {
 	return truncateAgentRunes(strings.Join(parts, "\n"), 1950)
 }
 
-func agentMediaRevisionLimitReached(run model.AgentRun, steps []model.AgentStep, proposedTool string) bool {
+func agentMediaRevisionLimitReached(steps []model.AgentStep, proposedTool string) bool {
 	inspectTool := ""
 	switch proposedTool {
 	case "image.generate", "image.edit":
@@ -1687,33 +1706,41 @@ func agentMediaRevisionLimitReached(run model.AgentRun, steps []model.AgentStep,
 	default:
 		return false
 	}
-	pendingRevision, adjustmentUsed := false, false
+	const maxConsecutiveRevisions = 4
+	consecutiveRevisions := 0
 	for _, step := range steps {
 		if step.Status != model.AgentStepStatusCompleted {
 			continue
 		}
-		if step.ToolName == inspectTool {
+		switch step.ToolName {
+		case inspectTool:
 			inspection, err := agentStepInspection(step)
-			if err == nil {
-				pendingRevision = inspection.Status == "needs_revision"
+			if err != nil {
+				continue
 			}
-		} else if step.ToolName == proposedTool || (inspectTool == "image.inspect" && (step.ToolName == "image.generate" || step.ToolName == "image.edit")) {
-			if pendingRevision {
-				adjustmentUsed, pendingRevision = true, false
+			if inspection.Status == "needs_revision" {
+				consecutiveRevisions++
+			} else if inspection.Status == "passed" {
+				consecutiveRevisions = 0
+			}
+		case "video.extract_frame", "video.compose":
+			// 抽尾帧续拍或合片说明流程已经推进到下一阶段，重置连续返工计数。
+			consecutiveRevisions = 0
+		default:
+			if (inspectTool == "video.inspect" && (step.ToolName == "image.generate" || step.ToolName == "image.edit" || step.ToolName == "image.inspect")) ||
+				(inspectTool == "image.inspect" && (step.ToolName == "video.generate" || step.ToolName == "video.inspect")) {
+				consecutiveRevisions = 0
 			}
 		}
 	}
-	if !pendingRevision {
-		return false
-	}
-	return agentRunAutonomy(run) != agentAutonomyAutonomous || adjustmentUsed
+	return consecutiveRevisions >= maxConsecutiveRevisions
 }
 
 func agentMediaRevisionLimitMessage(tool string) string {
 	if tool == "video.generate" {
-		return "视频视觉验收仍有问题，当前自主策略不再继续生成。"
+		return "已连续多次视频验收未通过，已暂停继续重生成以节省算力；画布上已保留现有片段，你可以直接指示继续推进下一镜或合成成片。"
 	}
-	return "图片视觉验收仍有问题，当前自主策略不再继续生成。"
+	return "已连续多次图片验收未通过，已暂停继续重生成以节省算力；画布上已保留现有图片，你可以直接指示采用其中一张继续推进。"
 }
 
 func agentStepInspection(step model.AgentStep) (AgentToolInspection, error) {
@@ -1754,7 +1781,7 @@ func agentAutonomyPrompt(autonomy string) string {
 	case agentAutonomyCautious:
 		return "本轮自主等级为谨慎：Skill 声明的检查点全部执行；其余决定优先从上下文推断，只有会显著改变结果且无法可靠推断的信息才使用 agent_ask_user。"
 	case agentAutonomyAutonomous:
-		return "本轮自主等级为自主：不为创作决定提问，未指定的风格、构图、数量和时长按推荐方案执行，并在交付时用一句话说明假设；只有完全没有可执行的主体或目标时才询问。整项用户任务完成后结束。媒体验收需要修订时按建议调整一次，保留用户指定数量、时长和参考媒体。非破坏性工具失败时可以修改参数重试一次，禁止原参数重放；重试仍失败则说明阻塞。删除、覆盖文本、记忆写入和遗忘仍不得绕过确认。"
+		return "本轮自主等级为自主：不为创作决定提问，未指定的风格、构图、数量和时长按推荐方案执行，并在交付时用一句话说明假设；只有完全没有可执行的主体或目标时才询问。整项用户任务完成后结束。单个镜头验收不通过时针对性改词最多重试一次，再不理想优先用裁切避让或现有最佳素材推进后续镜头直至合成交付，不要卡死停顿。非破坏性工具失败时可以修改参数重试一次，禁止原参数重放；重试仍失败则说明阻塞。删除、覆盖文本、记忆写入和遗忘仍不得绕过确认。"
 	default:
 		return "本轮自主等级为标准：未指定的风格、构图、数量和时长采用合理默认值（默认单张图片、6 秒视频），不为这些细节单独提问；只执行 Skill 标明适用于标准模式的检查点。除此之外，只有没有可执行主体或目标、约束冲突、或必须目标无法唯一确定时才询问。整项用户任务完成后结束。"
 	}
@@ -3381,7 +3408,7 @@ func agentParallelToolCall(run model.AgentRun, toolSteps []model.AgentStep, acce
 		}
 		pending = append(pending, model.AgentStep{Type: model.AgentStepTypeTool, Status: model.AgentStepStatusRunning, ToolName: item.Name, Input: item.Raw})
 	}
-	if agentRunBudgetReason(run, pending, name) != "" || agentMediaRevisionLimitReached(run, pending, name) {
+	if agentRunBudgetReason(run, pending, name) != "" {
 		return nil, false
 	}
 	if completedAgentToolCall(toolSteps, name, raw) && !agentRepeatableTool(name) {

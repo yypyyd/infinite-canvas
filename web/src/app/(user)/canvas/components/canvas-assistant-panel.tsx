@@ -88,7 +88,7 @@ const PANEL_MOTION_MS = 500;
 const PANEL_MOTION_SECONDS = PANEL_MOTION_MS / 1000;
 const AGENT_RECONNECT_MAX_ATTEMPTS = 16;
 const AGENT_RECONNECT_MAX_DELAY_MS = 8_000;
-const DEFAULT_AGENT_BUDGET = { maxToolCalls: 40, maxMediaCalls: 12, maxDurationSec: 1800, maxCredits: 300 };
+const DEFAULT_AGENT_BUDGET = { maxToolCalls: 60, maxMediaCalls: 24, maxDurationSec: 2400, maxCredits: 1000 };
 const agentBudgetFromSettings = (settings?: AgentSettingsPreference | null) => ({
     maxToolCalls: settings?.maxToolCalls || DEFAULT_AGENT_BUDGET.maxToolCalls,
     maxMediaCalls: settings?.maxMediaCalls || DEFAULT_AGENT_BUDGET.maxMediaCalls,
@@ -1622,10 +1622,10 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                             })}
                         </div>
                         <div className="grid grid-cols-2 gap-2 rounded-lg border p-3" style={{ borderColor: theme.node.stroke, background: theme.node.fill }}>
-                            <AgentBudgetField label="工具次数" value={agentBudget.maxToolCalls} min={1} max={80} onChange={(value) => setAgentBudget((current) => ({ ...current, maxToolCalls: value }))} />
-                            <AgentBudgetField label="媒体次数" value={agentBudget.maxMediaCalls} min={1} max={30} onChange={(value) => setAgentBudget((current) => ({ ...current, maxMediaCalls: value }))} />
-                            <AgentBudgetField label="最长分钟" value={Math.round(agentBudget.maxDurationSec / 60)} min={1} max={60} onChange={(value) => setAgentBudget((current) => ({ ...current, maxDurationSec: value * 60 }))} />
-                            <AgentBudgetField label="算力上限" value={agentBudget.maxCredits} min={1} max={50000} onChange={(value) => setAgentBudget((current) => ({ ...current, maxCredits: value }))} />
+                            <AgentBudgetField label="工具次数" value={agentBudget.maxToolCalls} min={1} max={120} onChange={(value) => setAgentBudget((current) => ({ ...current, maxToolCalls: value }))} />
+                            <AgentBudgetField label="媒体次数" value={agentBudget.maxMediaCalls} min={1} max={60} onChange={(value) => setAgentBudget((current) => ({ ...current, maxMediaCalls: value }))} />
+                            <AgentBudgetField label="最长分钟" value={Math.round(agentBudget.maxDurationSec / 60)} min={1} max={120} onChange={(value) => setAgentBudget((current) => ({ ...current, maxDurationSec: value * 60 }))} />
+                            <AgentBudgetField label="算力上限" value={agentBudget.maxCredits} min={1} max={100000} onChange={(value) => setAgentBudget((current) => ({ ...current, maxCredits: value }))} />
                         </div>
                         <p className="text-xs leading-5 opacity-60">每次付费请求由服务端检查剩余算力，超出上限不会发起或扣费。已开始的媒体任务继续按实际结果结算。</p>
                         <CanvasAgentMemories projectId={projectId} />

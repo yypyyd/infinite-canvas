@@ -661,6 +661,8 @@ func clampPublicModelsToPrimaryProvider(items []model.ModelDefinition, channels 
 		if d.modality == "video" {
 			items[i].AspectRatios = normalizeStringList(d.ratios, normalizePricingToken)
 			items[i].Durations = normalizeDurations(d.durations)
+		} else if d.modality == "image" && len(d.ratios) > 0 {
+			items[i].AspectRatios = normalizeStringList(d.ratios, normalizePricingToken)
 		}
 		if len(d.ops) > 0 {
 			items[i].Operations = normalizeModelOperations(d.ops, items[i].ID, items[i].Modality)

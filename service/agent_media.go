@@ -265,6 +265,9 @@ func resolveAgentImageSpec(run model.AgentRun, steps []model.AgentStep, callID, 
 	if err != nil {
 		return agentMediaSpec{}, err
 	}
+	if known && len(definition.AspectRatios) > 0 {
+		config.Size = agentSnapImageSize(config.Size, definition.AspectRatios)
+	}
 	size, err := agentImageRequestSize(config.Size)
 	if err != nil {
 		return agentMediaSpec{}, err
@@ -555,6 +558,64 @@ func agentImageRequestQuality(quality string) string {
 		return value
 	}
 	return ""
+}
+
+// agentSnapImageSize 把模型不支持的图像比例对齐到最接近的受支持比例，避免模型能力未覆盖 21:9 / 2:3 等比例时触发网关预检失败。
+func agentSnapImageSize(size string, supported []string) string {
+	trimmed := strings.TrimSpace(size)
+	if trimmed == "" || strings.EqualFold(trimmed, "auto") || len(supported) == 0 {
+		return trimmed
+	}
+	lower := strings.ToLower(trimmed)
+	if slices.Contains(supported, lower) {
+		return lower
+	}
+	reqRatio, isPixel, ok := agentParseAspectRatio(trimmed)
+	if !ok {
+		return trimmed
+	}
+	best := ""
+	bestDiff := math.MaxFloat64
+	for _, item := range supported {
+		candRatio, _, valid := agentParseAspectRatio(item)
+		if !valid {
+			continue
+		}
+		diff := math.Abs(math.Log(reqRatio / candRatio))
+		if diff < bestDiff {
+			bestDiff = diff
+			best = item
+		}
+	}
+	if best == "" {
+		return trimmed
+	}
+	if isPixel && bestDiff < 0.04 {
+		return trimmed
+	}
+	return best
+}
+
+func agentParseAspectRatio(value string) (ratio float64, isPixel bool, ok bool) {
+	trimmed := strings.TrimSpace(value)
+	if match := agentImageDimensionPattern.FindStringSubmatch(trimmed); match != nil {
+		w, errW := strconv.ParseFloat(match[1], 64)
+		h, errH := strconv.ParseFloat(match[2], 64)
+		if errW == nil && errH == nil && w > 0 && h > 0 && finite(w) && finite(h) {
+			return w / h, true, true
+		}
+		return 0, false, false
+	}
+	left, right, found := strings.Cut(trimmed, ":")
+	if !found {
+		return 0, false, false
+	}
+	w, errW := strconv.ParseFloat(strings.TrimSpace(left), 64)
+	h, errH := strconv.ParseFloat(strings.TrimSpace(right), 64)
+	if errW != nil || errH != nil || w <= 0 || h <= 0 || !finite(w) || !finite(h) {
+		return 0, false, false
+	}
+	return w / h, false, true
 }
 
 // agentImageRequestSize 把 auto、比例或像素尺寸换算成请求里的像素尺寸；auto 不随请求发送。

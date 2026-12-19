@@ -184,6 +184,7 @@ type AgentStep struct {
 	PresentAt    string `json:"-"`
 	Input        string `json:"-" gorm:"type:text"`
 	Output       string `json:"-" gorm:"type:text"`
+	Reasoning    string `json:"-" gorm:"type:text"`
 	Error        string `json:"error,omitempty" gorm:"type:text"`
 	StartedAt    string `json:"startedAt"`
 	CompletedAt  string `json:"completedAt,omitempty"`

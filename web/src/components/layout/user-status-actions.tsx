@@ -3,7 +3,7 @@
 import type { CSSProperties, RefObject } from "react";
 import { useEffect, useState } from "react";
 import { App, Avatar, Dropdown, Form, Input, Modal, Tooltip } from "antd";
-import { ChevronsUpDown, CircleUserRound, Code2, Gift, HandCoins, History, Keyboard, ListChecks, LogIn, LogOut, ReceiptText, Settings2, Shield, ShoppingCart } from "lucide-react";
+import { ChevronsUpDown, CircleUserRound, Code2, Cpu, Gift, HandCoins, History, Keyboard, ListChecks, LogIn, LogOut, ReceiptText, Settings2, Shield, ShoppingCart } from "lucide-react";
 import type { ItemType } from "antd/es/menu/interface";
 import Link from "next/link";
 
@@ -136,6 +136,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
         { key: "history", icon: <History className="size-4" />, label: <Link href="/account?tab=history">生成记录</Link> },
         { key: "credits", icon: <ReceiptText className="size-4" />, label: <Link href="/account?tab=credits">算力明细</Link> },
         { key: "referrals", icon: <HandCoins className="size-4" />, label: <Link href="/account?tab=referrals">邀请返佣</Link> },
+        { key: "text-models", icon: <Cpu className="size-4" />, label: <Link href="/account?tab=text-models">自有文本模型</Link> },
         { key: "api", icon: <Code2 className="size-4" />, label: <Link href="/account?tab=api">API 接入</Link> },
         ...(user?.role === "admin" ? [{ key: "admin", icon: <Shield className="size-4" />, label: <Link href="/admin">管理后台</Link> }] : []),
         ...(user

@@ -191,7 +191,7 @@ func ListActiveAgentMemories(organizationID, userID, projectID string, limit int
 	return memories, err
 }
 
-func CompleteAgentRun(organizationID, userID, runID, messageID, deltaEventID, completedEventID, content, deltaPayload, timestamp string) error {
+func CompleteAgentRun(organizationID, userID, runID, messageID, deltaEventID, completedEventID, content, reasoning, deltaPayload, timestamp string) error {
 	db, err := DB()
 	if err != nil {
 		return err
@@ -212,7 +212,7 @@ func CompleteAgentRun(organizationID, userID, runID, messageID, deltaEventID, co
 		if err := tx.Create(&message).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&model.AgentStep{}).Where("organization_id = ? AND user_id = ? AND run_id = ? AND status = ?", organizationID, userID, runID, model.AgentStepStatusRunning).Updates(map[string]any{"status": model.AgentStepStatusCompleted, "output": content, "error": "", "completed_at": timestamp, "updated_at": timestamp}).Error; err != nil {
+		if err := tx.Model(&model.AgentStep{}).Where("organization_id = ? AND user_id = ? AND run_id = ? AND status = ?", organizationID, userID, runID, model.AgentStepStatusRunning).Updates(map[string]any{"status": model.AgentStepStatusCompleted, "output": content, "reasoning": reasoning, "error": "", "completed_at": timestamp, "updated_at": timestamp}).Error; err != nil {
 			return err
 		}
 		if err := appendAgentEvent(tx, run, model.AgentEvent{ID: deltaEventID, Type: model.AgentEventMessageDelta, Payload: deltaPayload, CreatedAt: timestamp}); err != nil {
@@ -233,7 +233,7 @@ func CompleteAgentRun(organizationID, userID, runID, messageID, deltaEventID, co
 }
 
 // WaitAgentRunForTools 一次登记本轮并行下发的全部工具步骤，运行进入等待工具结果状态。
-func WaitAgentRunForTools(organizationID, userID, runID, completionOutput string, toolSteps []model.AgentStep, timestamp string, events ...model.AgentEvent) error {
+func WaitAgentRunForTools(organizationID, userID, runID, completionOutput, completionReasoning string, toolSteps []model.AgentStep, timestamp string, events ...model.AgentEvent) error {
 	if len(toolSteps) == 0 {
 		return gorm.ErrRecordNotFound
 	}
@@ -246,7 +246,7 @@ func WaitAgentRunForTools(organizationID, userID, runID, completionOutput string
 		if err != nil {
 			return err
 		}
-		result := tx.Model(&model.AgentStep{}).Where("organization_id = ? AND user_id = ? AND run_id = ? AND type = ? AND status = ?", organizationID, userID, runID, model.AgentStepTypeCompletion, model.AgentStepStatusRunning).Updates(map[string]any{"status": model.AgentStepStatusCompleted, "output": completionOutput, "error": "", "completed_at": timestamp, "updated_at": timestamp})
+		result := tx.Model(&model.AgentStep{}).Where("organization_id = ? AND user_id = ? AND run_id = ? AND type = ? AND status = ?", organizationID, userID, runID, model.AgentStepTypeCompletion, model.AgentStepStatusRunning).Updates(map[string]any{"status": model.AgentStepStatusCompleted, "output": completionOutput, "reasoning": completionReasoning, "error": "", "completed_at": timestamp, "updated_at": timestamp})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -275,7 +275,7 @@ func WaitAgentRunForTools(organizationID, userID, runID, completionOutput string
 }
 
 // ContinueAgentRunWithServerTools 登记本轮全部由服务端直接完成的工具步骤，并创建下一次规划，运行保持 running。
-func ContinueAgentRunWithServerTools(organizationID, userID, runID, completionOutput string, toolSteps []model.AgentStep, nextCompletion model.AgentStep, timestamp string, events ...model.AgentEvent) error {
+func ContinueAgentRunWithServerTools(organizationID, userID, runID, completionOutput, completionReasoning string, toolSteps []model.AgentStep, nextCompletion model.AgentStep, timestamp string, events ...model.AgentEvent) error {
 	db, err := DB()
 	if err != nil {
 		return err
@@ -285,7 +285,7 @@ func ContinueAgentRunWithServerTools(organizationID, userID, runID, completionOu
 		if err != nil {
 			return err
 		}
-		result := tx.Model(&model.AgentStep{}).Where("organization_id = ? AND user_id = ? AND run_id = ? AND type = ? AND status = ?", organizationID, userID, runID, model.AgentStepTypeCompletion, model.AgentStepStatusRunning).Updates(map[string]any{"status": model.AgentStepStatusCompleted, "output": completionOutput, "error": "", "completed_at": timestamp, "updated_at": timestamp})
+		result := tx.Model(&model.AgentStep{}).Where("organization_id = ? AND user_id = ? AND run_id = ? AND type = ? AND status = ?", organizationID, userID, runID, model.AgentStepTypeCompletion, model.AgentStepStatusRunning).Updates(map[string]any{"status": model.AgentStepStatusCompleted, "output": completionOutput, "reasoning": completionReasoning, "error": "", "completed_at": timestamp, "updated_at": timestamp})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -309,7 +309,7 @@ func ContinueAgentRunWithServerTools(organizationID, userID, runID, completionOu
 	})
 }
 
-func WaitAgentRunForConfirmation(organizationID, userID, runID, completionOutput string, toolStep model.AgentStep, timestamp string, events ...model.AgentEvent) error {
+func WaitAgentRunForConfirmation(organizationID, userID, runID, completionOutput, completionReasoning string, toolStep model.AgentStep, timestamp string, events ...model.AgentEvent) error {
 	db, err := DB()
 	if err != nil {
 		return err
@@ -319,7 +319,7 @@ func WaitAgentRunForConfirmation(organizationID, userID, runID, completionOutput
 		if err != nil {
 			return err
 		}
-		result := tx.Model(&model.AgentStep{}).Where("organization_id = ? AND user_id = ? AND run_id = ? AND type = ? AND status = ?", organizationID, userID, runID, model.AgentStepTypeCompletion, model.AgentStepStatusRunning).Updates(map[string]any{"status": model.AgentStepStatusCompleted, "output": completionOutput, "error": "", "completed_at": timestamp, "updated_at": timestamp})
+		result := tx.Model(&model.AgentStep{}).Where("organization_id = ? AND user_id = ? AND run_id = ? AND type = ? AND status = ?", organizationID, userID, runID, model.AgentStepTypeCompletion, model.AgentStepStatusRunning).Updates(map[string]any{"status": model.AgentStepStatusCompleted, "output": completionOutput, "reasoning": completionReasoning, "error": "", "completed_at": timestamp, "updated_at": timestamp})
 		if result.Error != nil {
 			return result.Error
 		}

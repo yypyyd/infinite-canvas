@@ -26,7 +26,7 @@ func dispatchAgentToolCalls(run model.AgentRun, userGroup string, completion age
 	if agentToolRequiresConfirmation(completion.ToolCall.Name) {
 		payload, _ := json.Marshal(map[string]any{"callId": completion.ToolCall.ID, "name": completion.ToolCall.Name, "arguments": completion.ToolCall.Arguments})
 		events = append(events, model.AgentEvent{ID: newID("agent-event"), Type: model.AgentEventToolConfirmationRequired, Payload: string(payload), CreatedAt: timestamp})
-		if err := repository.WaitAgentRunForConfirmation(run.OrganizationID, run.UserID, run.ID, completion.Content, newStep(completion.ToolCall), timestamp, events...); err != nil {
+		if err := repository.WaitAgentRunForConfirmation(run.OrganizationID, run.UserID, run.ID, completion.Content, completion.Reasoning, newStep(completion.ToolCall), timestamp, events...); err != nil {
 			failAgentRunUnlessCancelled(run, err)
 		}
 		return
@@ -69,14 +69,14 @@ func dispatchAgentToolCalls(run model.AgentRun, userGroup string, completion age
 		// 下一次规划的步骤必须排在本批工具之后，回放对话时才能保持调用顺序。
 		nextAt := time.Now().UTC().Add(time.Millisecond).Format(timestampLayout)
 		next := model.AgentStep{ID: newID("agent-step"), OrganizationID: run.OrganizationID, UserID: run.UserID, RunID: run.ID, Type: model.AgentStepTypeCompletion, Status: model.AgentStepStatusRunning, Input: "{}", StartedAt: nextAt, CreatedAt: nextAt, UpdatedAt: nextAt}
-		if err := repository.ContinueAgentRunWithServerTools(run.OrganizationID, run.UserID, run.ID, completion.Content, steps, next, timestamp, events...); err != nil {
+		if err := repository.ContinueAgentRunWithServerTools(run.OrganizationID, run.UserID, run.ID, completion.Content, completion.Reasoning, steps, next, timestamp, events...); err != nil {
 			failAgentRunUnlessCancelled(run, err)
 			return
 		}
 		startAgentRun(run, userGroup)
 		return
 	}
-	if err := repository.WaitAgentRunForTools(run.OrganizationID, run.UserID, run.ID, completion.Content, steps, timestamp, events...); err != nil {
+	if err := repository.WaitAgentRunForTools(run.OrganizationID, run.UserID, run.ID, completion.Content, completion.Reasoning, steps, timestamp, events...); err != nil {
 		failAgentRunUnlessCancelled(run, err)
 		return
 	}
@@ -240,6 +240,12 @@ func agentRunTranscript(steps []model.AgentStep, compact, textOnly bool) []agent
 					content = truncateAgentRunes(content, agentHistoryMaxRunes)
 				}
 				pending.Content = content
+			}
+			if reasoning := strings.TrimSpace(step.Reasoning); reasoning != "" {
+				if compact {
+					reasoning = truncateAgentRunes(reasoning, agentHistoryMaxRunes)
+				}
+				pending.ReasoningContent = reasoning
 			}
 			continue
 		}

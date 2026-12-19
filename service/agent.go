@@ -379,10 +379,11 @@ type agentCompletion struct {
 }
 
 type agentChatMessage struct {
-	Role       string              `json:"role"`
-	Content    any                 `json:"content,omitempty"`
-	ToolCallID string              `json:"tool_call_id,omitempty"`
-	ToolCalls  []agentChatToolCall `json:"tool_calls,omitempty"`
+	Role             string              `json:"role"`
+	Content          any                 `json:"content,omitempty"`
+	ReasoningContent string              `json:"reasoning_content,omitempty"`
+	ToolCallID       string              `json:"tool_call_id,omitempty"`
+	ToolCalls        []agentChatToolCall `json:"tool_calls,omitempty"`
 }
 
 type agentChatToolCall struct {
@@ -1142,7 +1143,7 @@ func executeAgentRun(ctx context.Context, cancel context.CancelFunc, run model.A
 	}
 	payload, _ := json.Marshal(agentMessagePayload(completion.Content, completion.Reasoning))
 	_ = repository.FinalizeAgentPlan(run.OrganizationID, run.UserID, run.ID, "运行已结束", now())
-	if err := repository.CompleteAgentRun(run.OrganizationID, run.UserID, run.ID, newID("agent-message"), newID("agent-event"), newID("agent-event"), completion.Content, string(payload), now()); err != nil {
+	if err := repository.CompleteAgentRun(run.OrganizationID, run.UserID, run.ID, newID("agent-message"), newID("agent-event"), newID("agent-event"), completion.Content, completion.Reasoning, string(payload), now()); err != nil {
 		failedPayload, _ := json.Marshal(map[string]string{"error": "助手结果保存失败"})
 		_ = repository.FailAgentRun(run.OrganizationID, run.UserID, run.ID, newID("agent-event"), "助手结果保存失败", string(failedPayload), now())
 	}
@@ -1327,7 +1328,7 @@ func agentCompletionFromMessage(run model.AgentRun, toolSteps []model.AgentStep,
 		var correction []agentChatMessage
 		if agentClaimedMediaWithoutTools(completion.Content) && !agentRunGeneratedMedia(toolSteps) {
 			correction = []agentChatMessage{
-				{Role: "assistant", Content: completion.Content},
+				{Role: "assistant", Content: completion.Content, ReasoningContent: completion.Reasoning},
 				{Role: "system", Content: "上一条回复提到已经生成了内容，但本轮没有调用过生成工具，画布上没有新增的图片或视频。如果用户要求生成，请调用相应工具；如果只是在描述画布上已有的内容，请重新回答，并说清楚那是之前就有的内容。"},
 			}
 		}
@@ -1368,7 +1369,7 @@ func agentCompletionFromMessage(run model.AgentRun, toolSteps []model.AgentStep,
 		}
 		output, _ := json.Marshal(map[string]string{"status": "failed", "error": "参数无效：" + decodeErr.Error() + "。请按工具定义修正参数后重新调用，不要原样重试。"})
 		return completion, []agentChatMessage{
-			{Role: "assistant", Content: content, ToolCalls: []agentChatToolCall{{ID: callID, Type: "function", Function: agentChatToolFunction{Name: call.Function.Name, Arguments: rawArguments}}}},
+			{Role: "assistant", Content: content, ReasoningContent: completion.Reasoning, ToolCalls: []agentChatToolCall{{ID: callID, Type: "function", Function: agentChatToolFunction{Name: call.Function.Name, Arguments: rawArguments}}}},
 			{Role: "tool", ToolCallID: callID, Content: string(output)},
 		}, decodeErr
 	}

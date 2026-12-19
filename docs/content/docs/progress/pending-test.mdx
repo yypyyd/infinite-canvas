@@ -8,8 +8,8 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 ## 用户自有文本模型接入 (BYOK)
 
 - **服务端加密存储与 SSRF 防护**：新增 `user_text_providers` 表及 `GET/POST/DELETE /api/user/text-providers`、`POST /api/user/text-providers/test` 接口；API Key 使用 AES-256-GCM（以 `user_id` 为 AAD，密钥支持 `USER_PROVIDER_ENCRYPTION_KEY` 或由 `JWT_SECRET` 域分离派生）加密保存且永不回显明文；自定义 `Base URL` 在校验与拨号阶段均强制公网 IP 校验（拦截内网、回环、云元数据 `169.254.169.254` / `100.100.100.200`、IPv4 映射 IPv6 及不安全跨站重定向），上游错误与日志均自动脱敏用户密钥。
-- **文本节点与画布 Agent 双路径 0 算力路由**：自有文本模型使用 `byok:<providerId>:<model>` 标识，接入 `POST /api/v1/chat/completions`（覆盖画布文本节点、视觉验收与所有文本调用）及画布 Agent 规划循环（支持流式与非流式回退、自动按公网路径前缀拼接 `/chat/completions`，兼容 `/v1`、`/api/v3`、`/api/paas/v4` 等地址），严格校验归属当前用户且仅限文本能力，记录 0 算力生成任务不扣除平台算力。
-- **个人中心管理界面与全局选择器集成**：个人中心新增「自有文本模型」Tab（`account?tab=text-models`），支持主流服务商预设一键填入、测试连接与自动拉取上游 `/models` 列表、启停切换、设为默认文本模型、编辑留空保留原 Key 及删除；登录态内存注入 `useConfigStore`（不写入浏览器本地存储），`ModelPicker`、全局模型配置弹窗、画布配置节点与提示词面板均展示「自有」标识，避免误报「模型已下线」并标明 0 算力。
+- **文本节点与画布 Agent 双路径 0 算力路由**：自有文本模型使用 `byok:<providerId>:<model>` 标识，接入 `POST /api/v1/chat/completions`（覆盖画布文本节点、视觉验收与所有文本调用）及画布 Agent 规划循环（支持流式与非流式回退、自动按公网路径前缀拼接 `/chat/completions`，兼容 `/v1`、`/api/v3`、`/api/paas/v4` 等地址，并在 `agent_steps` 持久化思考模型的 `reasoning_content` 且在工具调用多轮回放时原样回传，兼容 DeepSeek/GLM/Qwen/Kimi 等 thinking 模式），严格校验归属当前用户且仅限文本能力，记录 0 算力生成任务不扣除平台算力。
+- **个人中心管理界面与全局选择器集成**：个人中心新增「自有文本模型」Tab（`account?tab=text-models`），并在头像下拉菜单与全局配置弹窗提供直达入口，支持主流服务商预设一键填入、测试连接与自动拉取上游 `/models` 列表、启停切换、设为默认文本模型、编辑留空保留原 Key 及删除；登录态内存注入 `useConfigStore`（不写入浏览器本地存储），`ModelPicker`、全局模型配置弹窗、画布配置节点与提示词面板均展示「自有」标识，避免误报「模型已下线」并标明 0 算力。
 - **待人工验收**：
   - 在个人中心「自有文本模型」接入真实第三方 OpenAI 兼容接口（如 DeepSeek / OpenAI / OpenRouter / 火山方舟 / 智谱），验证「测试连接 / 拉取模型」、保存后刷新不回显明文 Key、编辑留空保留原 Key、启停开关与删除。
   - 将自有模型设为默认文本模型，验证在画布文本节点、配置节点（文本模式）及画布 Agent 中调用成功且算力明细不扣平台算力；停用或删除接口后验证画布配置节点给出正确提示。

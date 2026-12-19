@@ -5,6 +5,7 @@ import { create } from "zustand";
 
 import { apiGet } from "@/services/api/request";
 import type { AdminPublicSettings } from "@/services/api/admin";
+import { fetchUserTextProviders, formatUserTextModelId, isUserTextModelId, type UserTextProvider } from "@/services/api/user-text-providers";
 
 export type AiConfig = {
     model: string;
@@ -91,30 +92,58 @@ type ConfigStore = {
     config: AiConfig;
     publicSettings: AdminPublicSettings | null;
     isPublicSettingsLoading: boolean;
+    userTextProviders: UserTextProvider[];
+    userTextProvidersLoaded: boolean;
     isConfigOpen: boolean;
     shouldPromptContinue: boolean;
     updateConfig: <K extends keyof AiConfig>(key: K, value: AiConfig[K]) => void;
     applyAiPreferences: (preferences: unknown) => void;
     loadPublicSettings: () => Promise<void>;
+    loadUserTextProviders: (token?: string) => Promise<void>;
+    setUserTextProviders: (providers: UserTextProvider[]) => void;
+    clearUserTextProviders: () => void;
     isAiConfigReady: (config: AiConfig, model: string) => boolean;
     openConfigDialog: (shouldPromptContinue?: boolean) => void;
     setConfigDialogOpen: (isOpen: boolean) => void;
     clearPromptContinue: () => void;
 };
 
-function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSettings["modelChannel"] | null) {
-    if (!modelChannel) return config;
+function userTextModelsFromProviders(providers: UserTextProvider[]) {
+    const result: string[] = [];
+    for (const provider of providers) {
+        if (!provider.enabled) continue;
+        for (const modelName of provider.models || []) {
+            const trimmed = modelName.trim();
+            if (trimmed) result.push(formatUserTextModelId(provider.id, trimmed));
+        }
+    }
+    return Array.from(new Set(result));
+}
+
+function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSettings["modelChannel"] | null, userTextProviders: UserTextProvider[], userTextProvidersLoaded: boolean) {
+    const userTextModels = userTextModelsFromProviders(userTextProviders);
+    if (!modelChannel) {
+        if (!userTextModels.length) return config;
+        return {
+            ...config,
+            models: Array.from(new Set([...config.models, ...userTextModels])),
+            textModels: Array.from(new Set([...config.textModels, ...userTextModels])),
+        };
+    }
     const managedModels = enabledManagedModels(modelChannel);
-    const models = managedModels.length ? managedModels.map((item) => item.id) : modelChannel.availableModels;
-    const textModels = modelsByManagedCapability(managedModels, "text") || filterModelsByCapability(models, "text");
-    const imageModels = modelsByManagedCapability(managedModels, "image") || filterModelsByCapability(models, "image");
-    const videoModels = modelsByManagedCapability(managedModels, "video") || filterModelsByCapability(models, "video");
-    const audioModels = modelsByManagedCapability(managedModels, "audio") || filterModelsByCapability(models, "audio");
+    const platformModels = managedModels.length ? managedModels.map((item) => item.id) : modelChannel.availableModels;
+    const platformTextModels = modelsByManagedCapability(managedModels, "text") || filterModelsByCapability(platformModels, "text");
+    const models = Array.from(new Set([...platformModels, ...userTextModels]));
+    const textModels = Array.from(new Set([...platformTextModels, ...userTextModels]));
+    const imageModels = modelsByManagedCapability(managedModels, "image") || filterModelsByCapability(platformModels, "image");
+    const videoModels = modelsByManagedCapability(managedModels, "video") || filterModelsByCapability(platformModels, "video");
+    const audioModels = modelsByManagedCapability(managedModels, "audio") || filterModelsByCapability(platformModels, "audio");
     const fallbackTextModel = validDefault(modelChannel.defaultTextModel, textModels) || preferredModel(textModels, isTextModelName);
     const fallbackModel = validDefault(modelChannel.defaultModel, textModels) || fallbackTextModel;
     const fallbackImageModel = validDefault(modelChannel.defaultImageModel, imageModels) || preferredModel(imageModels, isImageModelName);
     const fallbackVideoModel = validDefault(modelChannel.defaultVideoModel, videoModels) || preferredModel(videoModels, isVideoModelName);
     const fallbackAudioModel = preferredModel(audioModels, isAudioModelName);
+    const keepPendingUserModel = (selected: string) => !userTextProvidersLoaded && isUserTextModelId(selected);
     return {
         ...config,
         models,
@@ -122,10 +151,10 @@ function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSetti
         videoModels,
         textModels,
         audioModels,
-        model: textModels.includes(config.model) ? config.model : fallbackModel,
+        model: textModels.includes(config.model) || keepPendingUserModel(config.model) ? config.model : fallbackModel,
         imageModel: imageModels.includes(config.imageModel) ? config.imageModel : fallbackImageModel,
         videoModel: videoModels.includes(config.videoModel) ? config.videoModel : fallbackVideoModel,
-        textModel: textModels.includes(config.textModel) ? config.textModel : fallbackTextModel || fallbackModel,
+        textModel: textModels.includes(config.textModel) || keepPendingUserModel(config.textModel) ? config.textModel : fallbackTextModel || fallbackModel,
         audioModel: audioModels.includes(config.audioModel) ? config.audioModel : fallbackAudioModel,
         systemPrompt: modelChannel.systemPrompt,
     };
@@ -178,6 +207,7 @@ function isAudioModelName(model: string) {
 }
 
 function isTextModelName(model: string) {
+    if (isUserTextModelId(model)) return true;
     return !isImageModelName(model) && !isVideoModelName(model) && !isAudioModelName(model);
 }
 
@@ -210,6 +240,8 @@ export const useConfigStore = create<ConfigStore>()((set, get) => ({
     config: defaultConfig,
     publicSettings: null,
     isPublicSettingsLoading: false,
+    userTextProviders: [],
+    userTextProvidersLoaded: false,
     isConfigOpen: false,
     shouldPromptContinue: false,
     updateConfig: (key, value) =>
@@ -229,6 +261,16 @@ export const useConfigStore = create<ConfigStore>()((set, get) => ({
             set({ isPublicSettingsLoading: false });
         }
     },
+    loadUserTextProviders: async (token) => {
+        try {
+            const providers = await fetchUserTextProviders(token);
+            set({ userTextProviders: Array.isArray(providers) ? providers : [], userTextProvidersLoaded: true });
+        } catch {
+            set({ userTextProvidersLoaded: true });
+        }
+    },
+    setUserTextProviders: (userTextProviders) => set({ userTextProviders, userTextProvidersLoaded: true }),
+    clearUserTextProviders: () => set({ userTextProviders: [], userTextProvidersLoaded: false }),
     isAiConfigReady: (config, model) => isAiConfigReady(config, model),
     openConfigDialog: (shouldPromptContinue = false) => set({ isConfigOpen: true, shouldPromptContinue }),
     setConfigDialogOpen: (isConfigOpen) => set({ isConfigOpen }),
@@ -238,7 +280,9 @@ export const useConfigStore = create<ConfigStore>()((set, get) => ({
 export function useEffectiveConfig() {
     const config = useConfigStore((state) => state.config);
     const modelChannel = useConfigStore((state) => state.publicSettings?.modelChannel || null);
-    return useMemo(() => resolveEffectiveConfig(config, modelChannel), [config, modelChannel]);
+    const userTextProviders = useConfigStore((state) => state.userTextProviders);
+    const userTextProvidersLoaded = useConfigStore((state) => state.userTextProvidersLoaded);
+    return useMemo(() => resolveEffectiveConfig(config, modelChannel, userTextProviders, userTextProvidersLoaded), [config, modelChannel, userTextProviders, userTextProvidersLoaded]);
 }
 
 export function aiPreferencesFromConfig(config: AiConfig): AiPreferences {

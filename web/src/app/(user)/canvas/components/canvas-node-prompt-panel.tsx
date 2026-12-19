@@ -5,6 +5,7 @@ import { ArrowUp, Expand, LoaderCircle, Square } from "lucide-react";
 import { Button } from "antd";
 
 import { ModelPicker } from "@/components/model-picker";
+import { isUserTextModelId } from "@/services/api/user-text-providers";
 import { canvasImageModelPatch } from "../utils/canvas-image-config";
 import { defaultConfig, resolveSavedModel, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import { CreditSymbol, requestCreditQuote } from "@/constant/credits";
@@ -78,6 +79,7 @@ export function CanvasNodePromptPanel({
     const hasImageContent = node.type === CanvasNodeType.Image && Boolean(node.metadata?.content);
     const isEditingExistingContent = hasTextContent || hasImageContent;
     const [prompt, setPrompt] = useState(() => resolvePromptDraft(node, isEditingExistingContent));
+    const isCurrentBYOK = mode === "text" && isUserTextModelId(config.model);
     const creditQuote = requestCreditQuote({
         pricingRules,
         specPricing,
@@ -197,7 +199,9 @@ export function CanvasNodePromptPanel({
                             </>
                         ) : (
                             <>
-                                {creditQuote.matched ? (
+                                {isCurrentBYOK ? (
+                                    <span className="text-xs font-medium">自有</span>
+                                ) : creditQuote.matched ? (
                                     <span className="inline-flex items-center gap-1 text-xs font-medium tabular-nums">
                                         <CreditSymbol />
                                         {creditQuote.credits.toLocaleString()}

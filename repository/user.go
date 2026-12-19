@@ -336,6 +336,9 @@ func DeleteUser(id string) error {
 		if err := tx.Where("user_id = ?", id).Delete(&model.UserAPIKey{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("user_id = ?", id).Delete(&model.UserTextProvider{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("user_id = ?", id).Delete(&model.UserPricingDiscount{}).Error; err != nil {
 			return err
 		}

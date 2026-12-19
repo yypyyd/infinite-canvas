@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/disintegration/imaging"
+	"github.com/yypyyd/infinite-canvas/internal/errtext"
 	"github.com/yypyyd/infinite-canvas/model"
 	"github.com/yypyyd/infinite-canvas/repository"
 )
@@ -460,11 +461,17 @@ func SubmitAgentMessage(user model.AuthUser, sessionID string, request SubmitAge
 	if request.Model == "" || len(request.Model) > 191 {
 		return AgentRunSubmission{}, safeMessageError{message: "模型不能为空或过长"}
 	}
-	resolvedModel, err := resolveAgentModel(request.Model)
-	if err != nil {
-		return AgentRunSubmission{}, err
+	if IsUserTextModelID(request.Model) {
+		if _, _, err := ResolveUserTextModelChannel(user.ID, request.Model); err != nil {
+			return AgentRunSubmission{}, err
+		}
+	} else {
+		resolvedModel, err := resolveAgentModel(request.Model)
+		if err != nil {
+			return AgentRunSubmission{}, err
+		}
+		request.Model = resolvedModel
 	}
-	request.Model = resolvedModel
 	canvasContext, err := normalizeAgentCanvasContext(request.CanvasContext)
 	if err != nil {
 		return AgentRunSubmission{}, err
@@ -1210,17 +1217,26 @@ func requestAgentCompletion(ctx context.Context, run model.AgentRun, userGroup, 
 		return agentCompletion{Content: content}, nil
 	}
 	pricingRequest := PricingRequest{Model: run.Model, Modality: "text", Operation: "completion", Unit: "request", Quantity: 1}
-	selection, err := SelectModelChannel(pricingRequest)
-	if err != nil {
-		return completion, err
-	}
-	pricingResolver, err := NewPricingResolver(run.UserID, userGroup)
-	if err != nil {
-		return completion, err
-	}
-	pricingResult, err := pricingResolver.Resolve(pricingRequest)
-	if err != nil {
-		return completion, err
+	selection, isUserBYOK, err := ResolveUserTextModelChannel(run.UserID, run.Model)
+	var pricingResult PricingResult
+	if isUserBYOK {
+		if err != nil {
+			return completion, err
+		}
+		pricingResult = UserTextModelPricingResult(run.Model)
+	} else {
+		selection, err = SelectModelChannel(pricingRequest)
+		if err != nil {
+			return completion, err
+		}
+		pricingResolver, resolverErr := NewPricingResolver(run.UserID, userGroup)
+		if resolverErr != nil {
+			return completion, resolverErr
+		}
+		pricingResult, err = pricingResolver.Resolve(pricingRequest)
+		if err != nil {
+			return completion, err
+		}
 	}
 	task, err := BeginGenerationTask(GenerationTaskInput{
 		UserID: run.UserID, OrganizationID: run.OrganizationID, RequestID: requestID,
@@ -3295,6 +3311,9 @@ func requestAgentUpstreamMessage(ctx context.Context, channel model.ModelChannel
 	plainRetried := false
 	quickRetries, lateRetries := 0, 0
 	client := &http.Client{}
+	if IsUserTextChannel(channel) {
+		client = NewUserTextProviderHTTPClient(0)
+	}
 	modelName, _ := bodyValue["model"].(string)
 	for attempt := 1; attempt <= 6; attempt++ {
 		bodyValue["stream"] = streaming
@@ -3306,6 +3325,9 @@ func requestAgentUpstreamMessage(ctx context.Context, channel model.ModelChannel
 			return agentUpstreamMessage{}, err
 		}
 		message, statusCode, responseBody, elapsed, err := doAgentUpstreamAttempt(ctx, client, channel, requestID, body, streaming, publisher)
+		if err != nil && IsUserTextChannel(channel) {
+			err = errors.New(ScrubSecretText(err.Error(), channel.APIKey))
+		}
 		logAgentUpstreamAttempt(requestID, channel.Name, modelName, attempt, streaming, len(body), statusCode, elapsed, err)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -3347,7 +3369,10 @@ func requestAgentUpstreamMessage(ctx context.Context, channel model.ModelChannel
 			streaming = false
 			continue
 		}
-		return agentUpstreamMessage{}, fmt.Errorf("agent upstream returned status %d: %s", statusCode, truncateAgentUpstreamError(responseBody))
+		if IsUserTextChannel(channel) {
+			return agentUpstreamMessage{}, safeMessageError{message: "自定义文本模型调用失败：" + errtext.HTTP(statusCode, responseBody, channel.APIKey)}
+		}
+		return agentUpstreamMessage{}, fmt.Errorf("agent upstream returned status %d: %s", statusCode, ScrubSecretText(truncateAgentUpstreamError(responseBody), channel.APIKey))
 	}
 	return agentUpstreamMessage{}, errors.New("agent upstream request failed")
 }
@@ -3357,7 +3382,11 @@ func doAgentUpstreamAttempt(ctx context.Context, client *http.Client, channel mo
 	started := time.Now()
 	attemptCtx, cancel := context.WithTimeout(ctx, agentUpstreamAttemptTimeout)
 	defer cancel()
-	request, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, BuildModelChannelURL(channel, "/chat/completions"), bytes.NewReader(body))
+	endpoint := BuildModelChannelURL(channel, "/chat/completions")
+	if IsUserTextChannel(channel) {
+		endpoint = BuildUserTextProviderURL(channel.BaseURL, "/chat/completions")
+	}
+	request, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return agentUpstreamMessage{}, 0, nil, 0, err
 	}

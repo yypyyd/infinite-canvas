@@ -1,6 +1,7 @@
 "use client";
 
 import { App, Button, Form, Input, Modal, Select } from "antd";
+import { useRouter } from "next/navigation";
 
 import { ModelPicker } from "@/components/model-picker";
 import { audioFormatOptions, audioVoiceOptions, normalizeAudioSpeedValue } from "@/lib/audio-generation";
@@ -21,6 +22,7 @@ const modelGroups: ModelGroup[] = [
 ];
 
 export function AppConfigModal() {
+    const router = useRouter();
     const { message } = App.useApp();
     const config = useConfigStore((state) => state.config);
     const updateConfig = useConfigStore((state) => state.updateConfig);
@@ -60,7 +62,29 @@ export function AppConfigModal() {
                 <Form layout="vertical" requiredMark={false}>
                     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                         {modelGroups.map((group) => (
-                            <Form.Item key={group.modelKey} label={group.defaultLabel} className="mb-4">
+                            <Form.Item
+                                key={group.modelKey}
+                                label={
+                                    group.capability === "text" ? (
+                                        <span className="inline-flex w-full items-center justify-between gap-2">
+                                            <span>{group.defaultLabel}</span>
+                                            <button
+                                                type="button"
+                                                className="cursor-pointer border-0 bg-transparent p-0 text-primary hover:underline"
+                                                onClick={() => {
+                                                    setConfigDialogOpen(false);
+                                                    router.push("/account?tab=text-models");
+                                                }}
+                                            >
+                                                <span className="text-xs leading-4">接入自有模型</span>
+                                            </button>
+                                        </span>
+                                    ) : (
+                                        group.defaultLabel
+                                    )
+                                }
+                                className="mb-4"
+                            >
                                 <ModelPicker config={modelConfig} value={modelConfig[group.modelKey]} onChange={(model) => updateConfig(group.modelKey, model)} capability={group.capability} fullWidth />
                             </Form.Item>
                         ))}

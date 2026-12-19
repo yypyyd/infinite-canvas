@@ -16,6 +16,7 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { nanoid } from "nanoid";
 import { cn } from "@/lib/utils";
 import { requestEdit, requestGeneration } from "@/services/api/image";
+import { formatUserTextModelLabel } from "@/services/api/user-text-providers";
 import { saveCanvasImageGenerationRecord } from "@/services/generation-history";
 import { workspaceOwnerId } from "@/services/workspace-changes";
 import {
@@ -180,6 +181,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
     const effectiveConfigRef = useRef(effectiveConfig);
     effectiveConfigRef.current = effectiveConfig;
     const managedModels = useConfigStore((state) => state.publicSettings?.modelChannel.models);
+    const userTextProviders = useConfigStore((state) => state.userTextProviders);
     const historyOwnerId = useUserStore((state) => (state.user ? workspaceOwnerId(state.user.id, state.user.organizationId) : "guest"));
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
@@ -1662,7 +1664,7 @@ export const CanvasAssistantPanel = memo(function CanvasAssistantPanel({
                             <div className="grid grid-cols-2 gap-x-5 gap-y-2 rounded-lg border p-3 text-xs" style={{ borderColor: theme.node.stroke, background: theme.node.fill }}>
                                 <RunDetail label="状态" value={agentRunStatusLabel(runDiagnostics.status)} />
                                 <RunDetail label="总耗时" value={formatAgentDuration(runDiagnostics.durationMs)} />
-                                <RunDetail label="模型" value={runDiagnostics.model} />
+                                <RunDetail label="模型" value={formatUserTextModelLabel(runDiagnostics.model, userTextProviders)} />
                                 <RunDetail label="步骤" value={`${runDiagnostics.steps.length} 个`} />
                                 <RunDetail label="工具预算" value={`${runDiagnostics.usage.toolCalls}/${runDiagnostics.budget.maxToolCalls}`} />
                                 <RunDetail label="媒体预算" value={`${runDiagnostics.usage.mediaCalls}/${runDiagnostics.budget.maxMediaCalls}`} />

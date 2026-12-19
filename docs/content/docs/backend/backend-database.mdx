@@ -22,6 +22,7 @@ description: 当前后端主要数据表与字段说明
 - `users`
 - `user_pricing_discounts`
 - `user_api_keys`
+- `user_text_providers`
 - `organizations`
 - `organization_members`
 - `organization_invitations`
@@ -89,6 +90,25 @@ description: 当前后端主要数据表与字段说明
 | `updated_at` | string | 最近更新时间 |
 
 原始 Key 使用 32 字节密码学安全随机数生成，仅在创建成功响应中返回一次；服务端不保存明文，撤销后摘要不能再次鉴权。删除用户时会同步删除其 Key 记录。
+
+### user_text_providers
+
+用户自行接入（BYOK）的 OpenAI 兼容文本模型接口配置表，按 `user_id` 隔离，每个用户最多保留 10 个接口配置，单个接口最多 50 个模型 ID。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | string | 主键（`utp_` 前缀短 ID） |
+| `user_id` | string | 所属用户 ID（索引） |
+| `name` | string | 接口名称，最多 50 个字符 |
+| `base_url` | string | 经过公网 SSRF 校验并归一化的 OpenAI 兼容接口地址 |
+| `api_key_encrypted` | text | 使用 AES-256-GCM 加密后的 API Key（绑定 `user_id` 作为 AAD，不通过接口返回） |
+| `api_key_hint` | string | 脱敏展示提示（如 `sk-****1234`） |
+| `models` | text (JSON) | 用户配置的模型 ID 列表 |
+| `enabled` | bool | 是否启用 |
+| `created_at` | string | 创建时间 |
+| `updated_at` | string | 最近更新时间 |
+
+密钥加密密钥优先取环境变量 `USER_PROVIDER_ENCRYPTION_KEY`，未配置时由服务端持久化 `JWT_SECRET` 经域分离 SHA-256 派生；仅支持文本对话 `/api/v1/chat/completions` 与画布 Agent（`byok:<providerId>:<model>`），消耗 0 平台算力且全程经过公网 IP 校验客户端转发。删除用户时会同步删除其配置记录。
 
 ### agent_sessions / agent_messages / agent_runs / agent_steps / agent_events / agent_run_snapshots / agent_plan_steps
 

@@ -13,6 +13,7 @@ import {
     Code2,
     Coins,
     Copy,
+    Cpu,
     ExternalLink,
     Film,
     HandCoins,
@@ -61,8 +62,9 @@ import { workspaceOwnerId } from "@/services/workspace-changes";
 import { useUserStore } from "@/stores/use-user-store";
 import { useWorkspaceStatusStore } from "@/stores/use-workspace-status-store";
 import { PaymentCheckoutModal } from "./payment-checkout-modal";
+import { TextProviderSection } from "./text-provider-section";
 
-type AccountTab = "profile" | "balance" | "tasks" | "history" | "credits" | "referrals" | "api";
+type AccountTab = "profile" | "balance" | "tasks" | "history" | "credits" | "referrals" | "text-models" | "api";
 type ProfileFormValues = { displayName: string; avatarUrl: string };
 type PasswordFormValues = { currentPassword: string; newPassword: string; confirmPassword: string };
 type APIKeyFormValues = { name: string };
@@ -125,6 +127,15 @@ const accountTabs = [
         ),
     },
     {
+        key: "text-models",
+        label: (
+            <span className="inline-flex items-center gap-2">
+                <Cpu className="size-4" />
+                自有文本模型
+            </span>
+        ),
+    },
+    {
         key: "api",
         label: (
             <span className="inline-flex items-center gap-2">
@@ -166,7 +177,8 @@ function AccountContent() {
     const refreshUser = useUserStore((state) => state.refreshUser);
     const handledPaymentResult = useRef("");
     const requestedTab = searchParams.get("tab");
-    const activeTab: AccountTab = requestedTab === "balance" || requestedTab === "tasks" || requestedTab === "history" || requestedTab === "credits" || requestedTab === "referrals" || requestedTab === "api" ? requestedTab : "profile";
+    const activeTab: AccountTab =
+        requestedTab === "balance" || requestedTab === "tasks" || requestedTab === "history" || requestedTab === "credits" || requestedTab === "referrals" || requestedTab === "text-models" || requestedTab === "api" ? requestedTab : "profile";
     const accountHref = activeTab === "profile" ? "/account" : `/account?tab=${activeTab}`;
     const historyOwnerId = workspaceOwnerId(user?.id || "", user?.organizationId || "");
     const historyCountQuery = useQuery({
@@ -264,6 +276,8 @@ function AccountContent() {
                         <CreditsSection />
                     ) : activeTab === "referrals" ? (
                         <ReferralSection />
+                    ) : activeTab === "text-models" ? (
+                        <TextProviderSection />
                     ) : (
                         <APIKeySection key={user.organizationId} />
                     )}

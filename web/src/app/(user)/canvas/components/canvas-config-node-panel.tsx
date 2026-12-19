@@ -5,6 +5,7 @@ import { AlertTriangle, Image as ImageIcon, LoaderCircle, MessageSquare, Music2,
 import { Button, Segmented, theme as antdTheme } from "antd";
 
 import { ModelPicker } from "@/components/model-picker";
+import { isUserTextModelId, parseUserTextModelId } from "@/services/api/user-text-providers";
 import { canvasImageModelPatch } from "../utils/canvas-image-config";
 import { defaultConfig, resolveSavedModel, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import { CreditSymbol, requestCreditQuote } from "@/constant/credits";
@@ -36,6 +37,7 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
     const pricingRules = useConfigStore((state) => state.publicSettings?.modelChannel.pricingRules);
     const groupRatios = useConfigStore((state) => state.publicSettings?.modelChannel.groupRatios);
     const managedModels = useConfigStore((state) => state.publicSettings?.modelChannel.models);
+    const userTextProvidersLoaded = useConfigStore((state) => state.userTextProvidersLoaded);
     const userGroup = useUserStore((state) => state.user?.group || "default");
     const specPricing = usePricingStore((state) => state.specPricing);
     const currentGroupRatio = usePricingStore((state) => state.groupRatio);
@@ -70,7 +72,11 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
     const hasComposerContent = Boolean((node.metadata?.composerContent ?? node.metadata?.prompt ?? "").trim());
     const canGenerate = hasComposerContent || (mode === "audio" ? inputSummary.textCount > 0 : hasAnyInput);
     const savedModelId = resolveSavedModel(node.metadata?.model);
-    const isModelUnavailable = Boolean(savedModelId && managedModels?.length && !managedModels.some((item) => item.enabled !== false && item.id === savedModelId));
+    const isSavedBYOK = isUserTextModelId(savedModelId);
+    const isCurrentBYOK = mode === "text" && isUserTextModelId(config.model);
+    const isModelUnavailable = Boolean(
+        savedModelId && (isSavedBYOK ? userTextProvidersLoaded && !globalConfig.textModels.includes(savedModelId) : managedModels?.length && !managedModels.some((item) => item.enabled !== false && item.id === savedModelId)),
+    );
 
     return (
         <div className="flex h-full w-full cursor-move flex-col px-3 pb-3 pt-7 text-sm" style={{ color: theme.node.text }} onWheel={(event) => event.stopPropagation()}>
@@ -175,7 +181,7 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
             {isModelUnavailable ? (
                 <div className="mb-1.5 flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px]" style={{ borderColor: token.colorWarningBorder, background: token.colorWarningBg, color: token.colorWarningText }}>
                     <AlertTriangle className="size-3.5 shrink-0" />
-                    <span className="truncate">模型「{savedModelId}」已下线，请在上方重新选择</span>
+                    <span className="truncate">{isSavedBYOK ? `自有模型「${parseUserTextModelId(savedModelId)?.upstreamModel || savedModelId}」已停用或删除，请在上方重新选择` : `模型「${savedModelId}」已下线，请在上方重新选择`}</span>
                 </div>
             ) : null}
 
@@ -196,7 +202,9 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
                         </>
                     ) : (
                         <>
-                            {creditQuote.matched ? (
+                            {isCurrentBYOK ? (
+                                <span className="inline-flex items-center rounded bg-white/15 px-1.5 py-0.5 text-[11px] leading-none">自有 · 0 算力</span>
+                            ) : creditQuote.matched ? (
                                 <span className="inline-flex items-center gap-1">
                                     <CreditSymbol />
                                     {creditQuote.credits.toLocaleString()}

@@ -259,41 +259,59 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 		return
 	}
 	pricingRequest := service.NormalizePricingRequest(pricingRequestForAIPath(path, requestMeta))
-	selection, err := selectChannelForAIRequest(r, pricingRequest)
-	if err != nil {
-		log.Printf("AI proxy select channel failed: model=%s operation=%s resolution=%s err=%v", requestMeta.ModelName, pricingRequest.Operation, pricingRequest.ResolutionTier, err)
-		FailError(w, err)
-		return
-	}
-	if (path == "/images/generations" || path == "/images/edits") && requestMeta.Count > 1 && service.IsBuiltinPoolChannel(selection.Channel) {
-		// The pool renders one image per request. Use another channel for the
-		// same model when there is one; otherwise refuse before charging.
-		alternative, altErr := service.SelectModelChannelExcluding(pricingRequest, []string{selection.Channel.Name})
-		if altErr != nil {
-			Fail(w, poolSingleImageMessage)
+	var selection service.ModelChannelSelection
+	var pricingResult service.PricingResult
+	isUserBYOK := false
+	if service.IsUserTextModelID(requestMeta.ModelName) {
+		if path != "/chat/completions" {
+			Fail(w, "自定义文本模型仅支持文本对话与画布 Agent")
 			return
 		}
-		selection = alternative
-	}
-	if err := service.ValidateManagedMediaRequest(selection, pricingRequest); err != nil {
-		Fail(w, err.Error())
-		return
-	}
-	if err := service.ValidateVideoReferenceInputs(selection, requestMeta.ReferenceMode, requestMeta.Keyframes); err != nil {
-		Fail(w, err.Error())
-		return
-	}
-	pricingResolver, err := service.NewPricingResolver(user.ID, user.Group)
-	if err != nil {
-		log.Printf("AI proxy load pricing failed: model=%s path=%s err=%v", requestMeta.ModelName, path, err)
-		FailError(w, err)
-		return
-	}
-	pricingResult, err := pricingResolver.Resolve(pricingRequest)
-	if err != nil {
-		log.Printf("AI proxy calculate credits failed: model=%s path=%s err=%v", requestMeta.ModelName, path, err)
-		FailError(w, err)
-		return
+		var byokErr error
+		selection, isUserBYOK, byokErr = service.ResolveUserTextModelChannel(user.ID, requestMeta.ModelName)
+		if byokErr != nil {
+			FailError(w, byokErr)
+			return
+		}
+		pricingResult = service.UserTextModelPricingResult(requestMeta.ModelName)
+	} else {
+		var selectErr error
+		selection, selectErr = selectChannelForAIRequest(r, pricingRequest)
+		if selectErr != nil {
+			log.Printf("AI proxy select channel failed: model=%s operation=%s resolution=%s err=%v", requestMeta.ModelName, pricingRequest.Operation, pricingRequest.ResolutionTier, selectErr)
+			FailError(w, selectErr)
+			return
+		}
+		if (path == "/images/generations" || path == "/images/edits") && requestMeta.Count > 1 && service.IsBuiltinPoolChannel(selection.Channel) {
+			// The pool renders one image per request. Use another channel for the
+			// same model when there is one; otherwise refuse before charging.
+			alternative, altErr := service.SelectModelChannelExcluding(pricingRequest, []string{selection.Channel.Name})
+			if altErr != nil {
+				Fail(w, poolSingleImageMessage)
+				return
+			}
+			selection = alternative
+		}
+		if err := service.ValidateManagedMediaRequest(selection, pricingRequest); err != nil {
+			Fail(w, err.Error())
+			return
+		}
+		if err := service.ValidateVideoReferenceInputs(selection, requestMeta.ReferenceMode, requestMeta.Keyframes); err != nil {
+			Fail(w, err.Error())
+			return
+		}
+		pricingResolver, err := service.NewPricingResolver(user.ID, user.Group)
+		if err != nil {
+			log.Printf("AI proxy load pricing failed: model=%s path=%s err=%v", requestMeta.ModelName, path, err)
+			FailError(w, err)
+			return
+		}
+		pricingResult, err = pricingResolver.Resolve(pricingRequest)
+		if err != nil {
+			log.Printf("AI proxy calculate credits failed: model=%s path=%s err=%v", requestMeta.ModelName, path, err)
+			FailError(w, err)
+			return
+		}
 	}
 	cleanup := func() {}
 	var request *http.Request
@@ -348,10 +366,17 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 	}
 	excludedChannels := []string{}
 	for {
-		response, responseBody, requestErr := doAIRequest(request)
+		var response *http.Response
+		var responseBody []byte
+		var requestErr error
+		if isUserBYOK {
+			response, responseBody, requestErr = doAIRequestWithClient(service.UserTextProviderHTTPClient(), request, 32<<20)
+		} else {
+			response, responseBody, requestErr = doAIRequest(request)
+		}
 		timeoutRecovery := imageTaskRecoveryUnavailable
-		asyncAccepted := requestErr == nil && isAsyncImageTaskAccepted(path, response)
-		shouldRecover := asyncAccepted || requestErr == nil && response != nil && isAIImageGatewayTimeout(response.StatusCode) && !isAIContentPolicyRejection(responseBody)
+		asyncAccepted := !isUserBYOK && requestErr == nil && isAsyncImageTaskAccepted(path, response)
+		shouldRecover := !isUserBYOK && (asyncAccepted || requestErr == nil && response != nil && isAIImageGatewayTimeout(response.StatusCode) && !isAIContentPolicyRejection(responseBody))
 		if shouldRecover {
 			recoveredBody, failure, recovery := recoverImageTask(w, request, asyncAccepted)
 			timeoutRecovery = recovery
@@ -423,7 +448,7 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 				return
 			}
 		}
-		if shouldFailoverAIImageRequest(path, response, responseBody, requestErr, timeoutRecovery == imageTaskRecoveryUnsupported) {
+		if !isUserBYOK && shouldFailoverAIImageRequest(path, response, responseBody, requestErr, timeoutRecovery == imageTaskRecoveryUnsupported) {
 			excludedChannels = append(excludedChannels, selection.Channel.Name)
 			nextSelection, selectErr := service.SelectModelChannelExcluding(pricingRequest, excludedChannels)
 			if selectErr == nil {
@@ -620,13 +645,19 @@ func buildAIUpstreamRequest(r *http.Request, path string, body []byte, contentTy
 	if err != nil {
 		return nil, err
 	}
-	body, contentType = adaptAIRequestBody(selection.Channel.BaseURL, selection.Model.UpstreamModel, path, body, contentType)
-	request, err := http.NewRequest(http.MethodPost, service.BuildModelChannelURL(selection.Channel, path), bytes.NewReader(body))
+	isUserBYOK := service.IsUserTextChannel(selection.Channel)
+	var request *http.Request
+	if isUserBYOK {
+		request, err = http.NewRequestWithContext(r.Context(), http.MethodPost, service.BuildUserTextProviderURL(selection.Channel.BaseURL, path), bytes.NewReader(body))
+	} else {
+		body, contentType = adaptAIRequestBody(selection.Channel.BaseURL, selection.Model.UpstreamModel, path, body, contentType)
+		request, err = http.NewRequest(http.MethodPost, service.BuildModelChannelURL(selection.Channel, path), bytes.NewReader(body))
+	}
 	if err != nil {
 		return nil, err
 	}
 	request.Header.Set("Authorization", "Bearer "+selection.Channel.APIKey)
-	if supportsAsyncImageTasks(selection.Channel.BaseURL, path) {
+	if !isUserBYOK && supportsAsyncImageTasks(selection.Channel.BaseURL, path) {
 		request.Header.Set("Prefer", "respond-async")
 	}
 	if requestID := strings.TrimSpace(r.Header.Get("X-Request-ID")); requestID != "" {
@@ -638,8 +669,10 @@ func buildAIUpstreamRequest(r *http.Request, path string, body []byte, contentTy
 	if idempotencyKey != "" {
 		request.Header.Set("Idempotency-Key", idempotencyKey)
 	}
-	if preferred := service.PreferredProviderForChannel(selection.Channel); preferred != "" {
-		request.Header.Set("X-Preferred-Provider", preferred)
+	if !isUserBYOK {
+		if preferred := service.PreferredProviderForChannel(selection.Channel); preferred != "" {
+			request.Header.Set("X-Preferred-Provider", preferred)
+		}
 	}
 	return request, nil
 }
@@ -1135,7 +1168,8 @@ func writeAIKeepAlive(w http.ResponseWriter) {
 
 func writeAIResponse(w http.ResponseWriter, request *http.Request, response *http.Response, body []byte, err error, onFailure func(string)) {
 	if err != nil {
-		log.Printf("AI proxy request failed: url=%s err=%v", request.URL.String(), err)
+		secret := strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer ")
+		log.Printf("AI proxy request failed: url=%s err=%s", request.URL.String(), service.ScrubSecretText(err.Error(), secret))
 		message := "连接中断，请稍后重试"
 		if onFailure != nil {
 			onFailure(message)
@@ -1199,6 +1233,10 @@ func isAIImageGatewayTimeout(statusCode int) bool {
 }
 
 func doAIRequest(request *http.Request) (*http.Response, []byte, error) {
+	return doAIRequestWithClient(http.DefaultClient, request, 0)
+}
+
+func doAIRequestWithClient(client *http.Client, request *http.Request, maxResponseBytes int64) (*http.Response, []byte, error) {
 	if request.GetBody != nil {
 		body, err := request.GetBody()
 		if err != nil {
@@ -1206,11 +1244,15 @@ func doAIRequest(request *http.Request) (*http.Response, []byte, error) {
 		}
 		request.Body = body
 	}
-	response, err := http.DefaultClient.Do(request)
+	response, err := client.Do(request)
 	if err != nil {
 		return nil, nil, err
 	}
-	body, err := io.ReadAll(response.Body)
+	var reader io.Reader = response.Body
+	if maxResponseBytes > 0 {
+		reader = io.LimitReader(response.Body, maxResponseBytes)
+	}
+	body, err := io.ReadAll(reader)
 	_ = response.Body.Close()
 	if err != nil {
 		return nil, nil, err

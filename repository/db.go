@@ -173,6 +173,7 @@ func DB() (*gorm.DB, error) {
 			&model.UserProjectVersion{},
 			&model.UserWorkspaceState{},
 			&model.UserPreference{},
+			&model.UserTextProvider{},
 			&model.Prompt{},
 			&model.Asset{},
 			&model.Setting{},

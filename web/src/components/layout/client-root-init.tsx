@@ -16,10 +16,13 @@ const WorkspaceProvider = dynamic(() => import("@/components/layout/workspace-pr
 export function ClientRootInit({ children }: { children: ReactNode }) {
     const pathname = usePathname();
     const hydrateUser = useUserStore((state) => state.hydrateUser);
+    const token = useUserStore((state) => state.token);
     const userId = useUserStore((state) => state.user?.id || "");
     const isAdmin = useUserStore((state) => state.user?.role === "admin");
     const organizationId = useUserStore((state) => state.user?.organizationId || "");
     const loadPublicSettings = useConfigStore((state) => state.loadPublicSettings);
+    const loadUserTextProviders = useConfigStore((state) => state.loadUserTextProviders);
+    const clearUserTextProviders = useConfigStore((state) => state.clearUserTextProviders);
     const loadPricing = usePricingStore((state) => state.loadPricing);
     const clearPricing = usePricingStore((state) => state.clearPricing);
     const isLoginPage = pathname === "/login" || pathname === "/admin/login";
@@ -52,6 +55,14 @@ export function ClientRootInit({ children }: { children: ReactNode }) {
         }
         return () => controller.abort();
     }, [isAdmin, isLoginPage, userId]);
+
+    useEffect(() => {
+        if (!userId) {
+            clearUserTextProviders();
+            return;
+        }
+        void loadUserTextProviders(token);
+    }, [clearUserTextProviders, loadUserTextProviders, token, userId]);
 
     useEffect(() => {
         if (!userId) {

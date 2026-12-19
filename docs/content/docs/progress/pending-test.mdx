@@ -5,6 +5,16 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## SEO、`llms.txt` 与公开页面 SSR 首屏数据
+
+- **新增 `/llms.txt` 与 `/llms-full.txt`**：新增服务端公开数据工具 `web/src/lib/seo-data.ts` 与路由 `web/src/app/llms.txt/route.ts`、`web/src/app/llms-full.txt/route.ts`，动态输出开放模型列表、能力规格、公开参考定价、OpenAI SDK 兼容端点与精选灵感模板样例（带 2s 超时兜底与 5 分钟缓存头，不暴露任何私有渠道或凭据）。
+- **增强 `/sitemap.xml` 与 `/robots.txt`**：`sitemap.ts` 补齐 `lastModified`、`changeFrequency`、`priority`；`robots.ts` 显式放行 `/`、`/llms.txt`、`/llms-full.txt`。
+- **`/prompts` 与 `/api-docs` 改造为 SSR 预取首屏真实数据**：页面拆为 Server Component（预取前 20 条灵感模板与公开模型列表）+ Client Component（复用React Query / store 实时刷新），爬虫抓取 HTML 可直接获得真实模型清单与模板卡片正文，且加载/无数据时不再输出 `0 条精选` / `0 个开放模型`。
+- **待人工验收**：
+  - 访问线上 `/llms.txt`、`/llms-full.txt`、`/robots.txt`、`/sitemap.xml` 确认返回 HTTP 200 且内容完整准确。
+  - 查看 `curl` / 页面源代码确认 `/prompts` 与 `/api-docs` 首屏 HTML 含真实模板与模型内容，且无 `0 条精选` / `0 个开放模型` 空壳。
+  - 在 Google Search Console / Bing Webmaster Tools / 百度搜索资源平台验证域名并提交 `https://huantu.xyz/sitemap.xml`。
+
 ## 无限画布体验、性能与成片工具全面升级
 
 - **P0 稳定性与性能修复**：

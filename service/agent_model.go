@@ -141,7 +141,8 @@ const (
 	agentHistoryMaxRunes  = 2000
 	// agentReasoningMaxRunes 限制推送和保存的推理摘要长度。
 	agentReasoningMaxRunes = 4000
-	agentMaxOutputTokens   = 4096
+	// agentMaxOutputTokens 须同时容纳思考模型的 reasoning_content 与长分镜工具调用参数；若上游不支持 16384 会在 400 时自动降级。
+	agentMaxOutputTokens = 16384
 )
 
 // agentUpstreamRetryDelay 返回第 retry 次重试前的等待：0.5s、1s、2s……

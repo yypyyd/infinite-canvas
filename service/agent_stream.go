@@ -44,6 +44,7 @@ type agentUpstreamMessage struct {
 	ReasoningContent agentLooseString        `json:"reasoning_content"`
 	Reasoning        agentLooseString        `json:"reasoning"`
 	ToolCalls        []agentUpstreamToolCall `json:"tool_calls"`
+	FinishReason     string                  `json:"-"`
 }
 
 // reasoningText 兼容 reasoning_content（DeepSeek、Qwen 等）与 reasoning（OpenRouter）两种字段。
@@ -58,7 +59,8 @@ func (message agentUpstreamMessage) reasoningText() string {
 func parseAgentCompletionJSON(body []byte) (agentUpstreamMessage, error) {
 	var result struct {
 		Choices []struct {
-			Message agentUpstreamMessage `json:"message"`
+			Message      agentUpstreamMessage `json:"message"`
+			FinishReason string               `json:"finish_reason"`
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(body, &result); err != nil {
@@ -67,7 +69,9 @@ func parseAgentCompletionJSON(body []byte) (agentUpstreamMessage, error) {
 	if len(result.Choices) == 0 {
 		return agentUpstreamMessage{}, errors.New("agent upstream returned no choices")
 	}
-	return result.Choices[0].Message, nil
+	msg := result.Choices[0].Message
+	msg.FinishReason = strings.TrimSpace(result.Choices[0].FinishReason)
+	return msg, nil
 }
 
 // parseAgentCompletionStream 解析 OpenAI 兼容的 SSE 流：正文每次增量回调累计文本；
@@ -80,6 +84,7 @@ func parseAgentCompletionStream(reader io.Reader, onContent func(string), onReas
 	ready := map[int]bool{}
 	lastIndex := -1
 	sawChunk := false
+	finishReason := ""
 	markReady := func(before int) {
 		indexes := make([]int, 0, len(calls))
 		for index := range calls {
@@ -123,7 +128,8 @@ func parseAgentCompletionStream(reader io.Reader, onContent func(string), onReas
 						Function agentUpstreamToolFunction `json:"function"`
 					} `json:"tool_calls"`
 				} `json:"delta"`
-				Message *agentUpstreamMessage `json:"message"`
+				Message      *agentUpstreamMessage `json:"message"`
+				FinishReason string                `json:"finish_reason"`
 			} `json:"choices"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
@@ -136,6 +142,9 @@ func parseAgentCompletionStream(reader io.Reader, onContent func(string), onReas
 			continue
 		}
 		choice := chunk.Choices[0]
+		if reason := strings.TrimSpace(choice.FinishReason); reason != "" {
+			finishReason = reason
+		}
 		if choice.Message != nil && !sawChunk && content.Len() == 0 && len(calls) == 0 {
 			// 少数兼容服务在流里一次性返回完整 message。
 			content.WriteString(choice.Message.Content)
@@ -207,7 +216,7 @@ func parseAgentCompletionStream(reader io.Reader, onContent func(string), onReas
 		indexes = append(indexes, index)
 	}
 	sort.Ints(indexes)
-	message := agentUpstreamMessage{Content: content.String(), ReasoningContent: agentLooseString(reasoning.String()), ToolCalls: make([]agentUpstreamToolCall, 0, len(indexes))}
+	message := agentUpstreamMessage{Content: content.String(), ReasoningContent: agentLooseString(reasoning.String()), ToolCalls: make([]agentUpstreamToolCall, 0, len(indexes)), FinishReason: finishReason}
 	for _, index := range indexes {
 		call := *calls[index]
 		if call.Type == "" {

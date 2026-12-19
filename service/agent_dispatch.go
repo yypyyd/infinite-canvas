@@ -165,10 +165,10 @@ func agentConversationMessages(run model.AgentRun, messages []model.AgentMessage
 	if err != nil {
 		return nil, err
 	}
-	runByMessage := make(map[string]string, len(runs))
+	runByMessage := make(map[string]model.AgentRun, len(runs))
 	runIDs := make([]string, 0, len(runs))
 	for _, item := range runs {
-		runByMessage[item.MessageID] = item.ID
+		runByMessage[item.MessageID] = item
 		runIDs = append(runIDs, item.ID)
 	}
 	steps, err := repository.ListAgentStepsByRuns(run.OrganizationID, run.UserID, runIDs)
@@ -187,18 +187,35 @@ func agentConversationMessages(run model.AgentRun, messages []model.AgentMessage
 			content = truncateAgentRunes(content, agentHistoryMaxRunes)
 		}
 		result = append(result, agentChatMessage{Role: "user", Content: content})
-		runID, ok := runByMessage[message.ID]
+		itemRun, ok := runByMessage[message.ID]
 		if !ok {
 			continue
 		}
+		// 历史失败轮次若只执行过只读/计划步骤（无实际画布或媒体产出），直接折叠，避免把过期的 skill_read 存根带进下一轮诱发反复重读。
+		if !current && itemRun.Status == model.AgentRunStatusFailed && !agentStepsHaveCanvasEffects(stepsByRun[itemRun.ID]) {
+			result = append(result, agentChatMessage{Role: "assistant", Content: "（这一轮请求中断，未产生画布修改）"})
+			continue
+		}
 		// 当前轮完整回放；最近几轮保留截断后的工具调用与结果；更早的轮次只留最终回复，控制请求体大小。
-		transcript := agentRunTranscript(stepsByRun[runID], !current, len(userMessages)-1-index > agentHistoryToolTurns)
+		transcript := agentRunTranscript(stepsByRun[itemRun.ID], !current, len(userMessages)-1-index > agentHistoryToolTurns)
 		if len(transcript) == 0 && !current {
 			transcript = []agentChatMessage{{Role: "assistant", Content: "（这一轮没有完成，未产生回复）"}}
 		}
 		result = append(result, transcript...)
 	}
 	return result, nil
+}
+
+func agentStepsHaveCanvasEffects(steps []model.AgentStep) bool {
+	for _, step := range steps {
+		if step.Type != model.AgentStepTypeTool || step.Status != model.AgentStepStatusCompleted {
+			continue
+		}
+		if !agentServerTool(step.ToolName) {
+			return true
+		}
+	}
+	return false
 }
 
 // agentRunTranscript 把一轮的规划与工具步骤还原成 assistant(tool_calls) + tool 消息；

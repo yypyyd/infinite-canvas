@@ -1198,6 +1198,7 @@ func failAgentRunUnlessCancelled(run model.AgentRun, err error) {
 	} else if strings.Contains(strings.ToLower(err.Error()), "connection reset") || strings.Contains(strings.ToLower(err.Error()), "unexpected eof") {
 		message = "助手服务连接中断，请重试"
 	}
+	workerLogger.Warn("agent_run_failed", "run_id", run.ID, "model", run.Model, "error", truncateAgentRunes(err.Error(), 300))
 	payload, _ := json.Marshal(map[string]string{"error": message})
 	timestamp := now()
 	_ = repository.FailAgentRun(run.OrganizationID, run.UserID, run.ID, newID("agent-event"), message, string(payload), timestamp)
@@ -1357,7 +1358,12 @@ func agentCompletionFromMessage(run model.AgentRun, toolSteps []model.AgentStep,
 	completion := agentCompletion{Content: strings.TrimSpace(message.Content), Reasoning: message.reasoningText()}
 	if len(message.ToolCalls) == 0 {
 		if completion.Content == "" {
-			return completion, nil, errors.New("agent upstream returned empty content")
+			if strings.EqualFold(message.FinishReason, "length") && completion.Reasoning != "" {
+				return completion, []agentChatMessage{
+					{Role: "user", Content: "上一轮思考过程过长触发了输出长度上限，未能输出工具调用或正文。请大幅精简思考过程，不要在思考里逐字展开完整长剧本，立即调用当前步骤所需的工具（或直接给出简洁回复）。"},
+				}, safeMessageError{message: "模型思考过长触发输出上限，请拆分需求或切换文本模型重试"}
+			}
+			return completion, nil, safeMessageError{message: "模型未返回有效内容（可能为上游流中断或空响应），请重试"}
 		}
 		var correction []agentChatMessage
 		if agentClaimedMediaWithoutTools(completion.Content) && !agentRunGeneratedMedia(toolSteps) {
@@ -3385,6 +3391,9 @@ func requestAgentUpstreamMessage(ctx context.Context, channel model.ModelChannel
 	streaming := agentChannelStreams(channel)
 	plainRetried := false
 	reasoningRetried := false
+	emptyRetries := 0
+	maxTokensFallbacks := []int{8192, 4096}
+	maxTokensFallbackIdx := 0
 	quickRetries, lateRetries := 0, 0
 	if ensureAssistantReasoningContent(*requestMessages, false) {
 		bodyValue["messages"] = *requestMessages
@@ -3394,7 +3403,7 @@ func requestAgentUpstreamMessage(ctx context.Context, channel model.ModelChannel
 		client = NewUserTextProviderHTTPClient(0)
 	}
 	modelName, _ := bodyValue["model"].(string)
-	for attempt := 1; attempt <= 6; attempt++ {
+	for attempt := 1; attempt <= 8; attempt++ {
 		bodyValue["stream"] = streaming
 		if !streaming {
 			delete(bodyValue, "stream_options")
@@ -3430,6 +3439,24 @@ func requestAgentUpstreamMessage(ctx context.Context, channel model.ModelChannel
 			continue
 		}
 		if statusCode >= 200 && statusCode < 300 {
+			isEmpty := strings.TrimSpace(message.Content) == "" && len(message.ToolCalls) == 0
+			if isEmpty && !strings.EqualFold(message.FinishReason, "length") {
+				if streaming && !plainRetried {
+					// 流式返回空内容（常见于上游代理提前掐断 SSE 或丢弃 tool_calls 分片），切非流式重试一次。
+					plainRetried = true
+					streaming = false
+					continue
+				}
+				if emptyRetries < 1 {
+					emptyRetries++
+					select {
+					case <-ctx.Done():
+						return agentUpstreamMessage{}, ctx.Err()
+					case <-time.After(800 * time.Millisecond):
+					}
+					continue
+				}
+			}
 			if !plainRetried && agentStreamNeedsPlainRetry(bodyValue, message) {
 				// 部分代理把工具调用写成文本或界面标记，改用非流式重试一次（本就非流式的渠道也重新请求一次）。
 				plainRetried = true
@@ -3437,6 +3464,14 @@ func requestAgentUpstreamMessage(ctx context.Context, channel model.ModelChannel
 				continue
 			}
 			return message, nil
+		}
+		if statusCode == http.StatusBadRequest && maxTokensFallbackIdx < len(maxTokensFallbacks) {
+			lowerResp := strings.ToLower(string(responseBody))
+			if strings.Contains(lowerResp, "max_tokens") || strings.Contains(lowerResp, "max_completion_tokens") || strings.Contains(lowerResp, "max_output_tokens") {
+				bodyValue["max_tokens"] = maxTokensFallbacks[maxTokensFallbackIdx]
+				maxTokensFallbackIdx++
+				continue
+			}
 		}
 		if statusCode == http.StatusBadRequest && hasPreviewImages {
 			*requestMessages = stripAgentPlanningPreviews(*requestMessages)

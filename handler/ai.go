@@ -47,6 +47,43 @@ func AIImagesEdits(w http.ResponseWriter, r *http.Request) {
 	proxyAIRequest(w, r, "/images/edits")
 }
 
+func relaxChatCompletionParams(body, responseBody []byte) ([]byte, bool) {
+	var payload map[string]any
+	if json.Unmarshal(body, &payload) != nil || payload == nil {
+		return nil, false
+	}
+	lowerResp := strings.ToLower(string(responseBody))
+	changed := false
+	if effort, ok := payload["reasoning_effort"].(string); ok && effort != "" && !strings.Contains(lowerResp, "reasoning_content") && (strings.Contains(lowerResp, "reasoning_effort") || strings.Contains(lowerResp, "effort") || strings.Contains(lowerResp, "reasoning")) {
+		if effort == "xhigh" {
+			payload["reasoning_effort"] = "high"
+		} else {
+			delete(payload, "reasoning_effort")
+		}
+		changed = true
+	} else if _, ok := payload["temperature"]; ok && strings.Contains(lowerResp, "temperature") {
+		delete(payload, "temperature")
+		changed = true
+	} else if rawMax, ok := payload["max_tokens"].(float64); ok && (strings.Contains(lowerResp, "max_tokens") || strings.Contains(lowerResp, "max_completion_tokens") || strings.Contains(lowerResp, "max_output_tokens")) {
+		currentMax := int(rawMax)
+		for _, tier := range []int{65536, 32768, 16384, 8192, 4096} {
+			if tier < currentMax {
+				payload["max_tokens"] = tier
+				changed = true
+				break
+			}
+		}
+	}
+	if !changed {
+		return nil, false
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return nil, false
+	}
+	return encoded, true
+}
+
 func AIChatCompletions(w http.ResponseWriter, r *http.Request) {
 	proxyAIRequest(w, r, "/chat/completions")
 }
@@ -371,6 +408,7 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 		defer service.TrackPoolImageWaiter(task.RequestID)()
 	}
 	excludedChannels := []string{}
+	chatParamRetries := 0
 	for {
 		var response *http.Response
 		var responseBody []byte
@@ -482,6 +520,18 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 						request = nextRequest
 						continue
 					}
+				}
+			}
+		}
+
+		if path == "/chat/completions" && chatParamRetries < 4 && requestErr == nil && response != nil && response.StatusCode == http.StatusBadRequest {
+			if relaxedBody, changed := relaxChatCompletionParams(body, responseBody); changed {
+				if nextRequest, buildErr := buildAIUpstreamRequest(r, path, relaxedBody, contentType, selection, task.RequestID); buildErr == nil {
+					_ = response.Body.Close()
+					body = relaxedBody
+					request = nextRequest
+					chatParamRetries++
+					continue
 				}
 			}
 		}

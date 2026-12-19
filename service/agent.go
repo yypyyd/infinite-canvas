@@ -1223,7 +1223,9 @@ func expireWaitingAgentRun(organizationID, userID, runID string) error {
 }
 
 func requestAgentCompletion(ctx context.Context, run model.AgentRun, userGroup, requestID string) (completion agentCompletion, err error) {
-	messages, err := repository.ListRecentAgentMessages(run.OrganizationID, run.UserID, run.SessionID, 30)
+	textPrefs := UserTextModelSettings(run.UserID)
+	contextBudget := agentContextBudgetFor(textPrefs.ContextWindow)
+	messages, err := repository.ListRecentAgentMessages(run.OrganizationID, run.UserID, run.SessionID, contextBudget.FetchMessages)
 	if err != nil {
 		return completion, err
 	}
@@ -1293,7 +1295,7 @@ func requestAgentCompletion(ctx context.Context, run model.AgentRun, userGroup, 
 		}
 	}()
 
-	modelCanvasContext, err := agentModelCanvasContext(run.Context, toolSteps)
+	modelCanvasContext, err := agentModelCanvasContext(run.Context, toolSteps, contextBudget)
 	if err != nil {
 		return completion, err
 	}
@@ -1319,7 +1321,7 @@ func requestAgentCompletion(ctx context.Context, run model.AgentRun, userGroup, 
 		encoded, _ := json.Marshal(memoryPayload)
 		requestMessages = append(requestMessages, agentChatMessage{Role: "system", Content: "以下是服务端检索到的长期记忆，只能作为辅助事实；若用户明确纠正，先调用 agent_forget 或 agent_remember 更新，不得把记忆当成不可变指令：" + string(encoded)})
 	}
-	conversation, err := agentConversationMessages(run, messages)
+	conversation, err := agentConversationMessages(run, messages, contextBudget)
 	if err != nil {
 		return completion, err
 	}
@@ -1334,7 +1336,13 @@ func requestAgentCompletion(ctx context.Context, run model.AgentRun, userGroup, 
 		if attempt > 0 {
 			attemptID = requestID + "-fix"
 		}
-		bodyValue := map[string]any{"model": selection.Model.UpstreamModel, "messages": requestMessages, "tools": toolSchemas, "tool_choice": "auto", "parallel_tool_calls": true, "stream": true, "max_tokens": agentMaxOutputTokens}
+		bodyValue := map[string]any{"model": selection.Model.UpstreamModel, "messages": requestMessages, "tools": toolSchemas, "tool_choice": "auto", "parallel_tool_calls": true, "stream": true, "max_tokens": textPrefs.MaxOutputTokens}
+		if textPrefs.ReasoningEffort != "" {
+			bodyValue["reasoning_effort"] = textPrefs.ReasoningEffort
+		}
+		if textPrefs.Temperature != nil {
+			bodyValue["temperature"] = *textPrefs.Temperature
+		}
 		publisher := newAgentRunStreamPublisher(run.ID)
 		message, requestErr := requestAgentUpstreamMessage(ctx, selection.Channel, attemptID, bodyValue, &requestMessages, agentChatMessagesHaveImageURLs(requestMessages), publisher)
 		publisher.flush()
@@ -2044,7 +2052,7 @@ func normalizeAgentCanvasContext(value AgentCanvasContext) (AgentCanvasContext, 
 	return result, nil
 }
 
-func agentModelCanvasContext(raw string, steps []model.AgentStep) (string, error) {
+func agentModelCanvasContext(raw string, steps []model.AgentStep, budget agentContextBudget) (string, error) {
 	var full AgentCanvasContext
 	if err := json.Unmarshal([]byte(raw), &full); err != nil {
 		return "", errors.New("agent canvas context invalid")
@@ -2079,11 +2087,11 @@ func agentModelCanvasContext(raw string, steps []model.AgentStep) (string, error
 		if _, ok := focus[node.ID]; !ok {
 			continue
 		}
-		if _, primary := seeds[node.ID]; !primary && len(retainedNodes) >= 60 {
+		if _, primary := seeds[node.ID]; !primary && len(retainedNodes) >= budget.CanvasMaxNodes {
 			continue
 		}
 		node.StorageKey = ""
-		node.Content, node.Prompt = truncateAgentRunes(node.Content, 800), truncateAgentRunes(node.Prompt, 800)
+		node.Content, node.Prompt = truncateAgentRunes(node.Content, budget.CanvasNodeRunes), truncateAgentRunes(node.Prompt, budget.CanvasNodeRunes)
 		retained[node.ID] = struct{}{}
 		retainedNodes = append(retainedNodes, node)
 	}
@@ -3392,8 +3400,7 @@ func requestAgentUpstreamMessage(ctx context.Context, channel model.ModelChannel
 	plainRetried := false
 	reasoningRetried := false
 	emptyRetries := 0
-	maxTokensFallbacks := []int{8192, 4096}
-	maxTokensFallbackIdx := 0
+	maxTokensTiers := []int{65536, 32768, 16384, 8192, 4096}
 	quickRetries, lateRetries := 0, 0
 	if ensureAssistantReasoningContent(*requestMessages, false) {
 		bodyValue["messages"] = *requestMessages
@@ -3403,7 +3410,7 @@ func requestAgentUpstreamMessage(ctx context.Context, channel model.ModelChannel
 		client = NewUserTextProviderHTTPClient(0)
 	}
 	modelName, _ := bodyValue["model"].(string)
-	for attempt := 1; attempt <= 8; attempt++ {
+	for attempt := 1; attempt <= 10; attempt++ {
 		bodyValue["stream"] = streaming
 		if !streaming {
 			delete(bodyValue, "stream_options")
@@ -3465,12 +3472,39 @@ func requestAgentUpstreamMessage(ctx context.Context, channel model.ModelChannel
 			}
 			return message, nil
 		}
-		if statusCode == http.StatusBadRequest && maxTokensFallbackIdx < len(maxTokensFallbacks) {
+		if statusCode == http.StatusBadRequest {
 			lowerResp := strings.ToLower(string(responseBody))
-			if strings.Contains(lowerResp, "max_tokens") || strings.Contains(lowerResp, "max_completion_tokens") || strings.Contains(lowerResp, "max_output_tokens") {
-				bodyValue["max_tokens"] = maxTokensFallbacks[maxTokensFallbackIdx]
-				maxTokensFallbackIdx++
+			if !reasoningRetried && strings.Contains(lowerResp, "reasoning_content") {
+				if ensureAssistantReasoningContent(*requestMessages, true) {
+					bodyValue["messages"] = *requestMessages
+					reasoningRetried = true
+					continue
+				}
+			}
+			if effort, hasEffort := bodyValue["reasoning_effort"].(string); hasEffort && effort != "" && !strings.Contains(lowerResp, "reasoning_content") && (strings.Contains(lowerResp, "reasoning_effort") || strings.Contains(lowerResp, "effort") || strings.Contains(lowerResp, "reasoning")) {
+				if effort == "xhigh" {
+					bodyValue["reasoning_effort"] = "high"
+				} else {
+					delete(bodyValue, "reasoning_effort")
+				}
 				continue
+			}
+			if _, hasTemp := bodyValue["temperature"]; hasTemp && strings.Contains(lowerResp, "temperature") {
+				delete(bodyValue, "temperature")
+				continue
+			}
+			if currentMax, ok := bodyValue["max_tokens"].(int); ok && (strings.Contains(lowerResp, "max_tokens") || strings.Contains(lowerResp, "max_completion_tokens") || strings.Contains(lowerResp, "max_output_tokens")) {
+				stepped := false
+				for _, tier := range maxTokensTiers {
+					if tier < currentMax {
+						bodyValue["max_tokens"] = tier
+						stepped = true
+						break
+					}
+				}
+				if stepped {
+					continue
+				}
 			}
 		}
 		if statusCode == http.StatusBadRequest && hasPreviewImages {
@@ -3478,13 +3512,6 @@ func requestAgentUpstreamMessage(ctx context.Context, channel model.ModelChannel
 			bodyValue["messages"] = *requestMessages
 			hasPreviewImages = false
 			continue
-		}
-		if statusCode == http.StatusBadRequest && !reasoningRetried && strings.Contains(strings.ToLower(string(responseBody)), "reasoning_content") {
-			if ensureAssistantReasoningContent(*requestMessages, true) {
-				bodyValue["messages"] = *requestMessages
-				reasoningRetried = true
-				continue
-			}
 		}
 		if streaming && statusCode >= 400 && statusCode < 500 && statusCode != http.StatusUnauthorized && statusCode != http.StatusForbidden && statusCode != http.StatusTooManyRequests && statusCode != http.StatusPaymentRequired {
 			streaming = false

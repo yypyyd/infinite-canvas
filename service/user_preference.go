@@ -2,6 +2,8 @@ package service
 
 import (
 	"encoding/json"
+	"strconv"
+	"strings"
 
 	"github.com/yypyyd/infinite-canvas/model"
 	"github.com/yypyyd/infinite-canvas/repository"
@@ -12,9 +14,53 @@ const maxUserPreferencesBytes = 64 << 10
 var userPreferenceKeys = map[string]bool{"theme": true, "aiConfig": true, "imageQuickTools": true, "agentSettings": true}
 var aiPreferenceKeys = map[string]bool{
 	"model": true, "imageModel": true, "videoModel": true, "textModel": true, "audioModel": true,
+	"textReasoningEffort": true, "textContextWindow": true, "textMaxOutputTokens": true, "textTemperature": true,
 	"audioVoice": true, "audioFormat": true, "audioSpeed": true, "audioInstructions": true,
 	"videoSeconds": true, "vquality": true, "videoGenerateAudio": true, "videoWatermark": true,
 	"quality": true, "size": true, "count": true, "canvasImageCount": true,
+}
+
+type UserTextModelConfig struct {
+	ReasoningEffort string
+	ContextWindow   int
+	MaxOutputTokens int
+	Temperature     *float64
+}
+
+func UserTextModelSettings(userID string) UserTextModelConfig {
+	cfg := UserTextModelConfig{
+		ContextWindow:   agentDefaultContextWindow,
+		MaxOutputTokens: agentMaxOutputTokens,
+	}
+	if strings.TrimSpace(userID) == "" {
+		return cfg
+	}
+	raw, err := UserPreferences(userID)
+	if err != nil || len(raw) == 0 {
+		return cfg
+	}
+	var payload struct {
+		AIConfig map[string]string `json:"aiConfig"`
+	}
+	if json.Unmarshal(raw, &payload) != nil || len(payload.AIConfig) == 0 {
+		return cfg
+	}
+	switch strings.ToLower(strings.TrimSpace(payload.AIConfig["textReasoningEffort"])) {
+	case "none", "low", "medium", "high", "xhigh":
+		cfg.ReasoningEffort = strings.ToLower(strings.TrimSpace(payload.AIConfig["textReasoningEffort"]))
+	}
+	if parsed, err := strconv.Atoi(strings.TrimSpace(payload.AIConfig["textContextWindow"])); err == nil && parsed >= 16384 && parsed <= 2097152 {
+		cfg.ContextWindow = parsed
+	}
+	if parsed, err := strconv.Atoi(strings.TrimSpace(payload.AIConfig["textMaxOutputTokens"])); err == nil && parsed >= 1024 && parsed <= 262144 {
+		cfg.MaxOutputTokens = parsed
+	}
+	if tempStr := strings.TrimSpace(payload.AIConfig["textTemperature"]); tempStr != "" {
+		if parsed, err := strconv.ParseFloat(tempStr, 64); err == nil && parsed >= 0 && parsed <= 2 {
+			cfg.Temperature = &parsed
+		}
+	}
+	return cfg
 }
 
 func UserPreferences(userID string) (json.RawMessage, error) {

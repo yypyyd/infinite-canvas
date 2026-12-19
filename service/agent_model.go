@@ -134,16 +134,66 @@ const (
 	agentUpstreamSlowDropThreshold = 25 * time.Second
 	agentUpstreamLateDropLimit     = 40 * time.Second
 	agentUpstreamMaxLateRetries    = 1
-	// agentHistoryMaxTurns / agentHistoryMaxRunes 控制随请求回放的历史轮数与每条文字长度；
-	// 其中最近 agentHistoryToolTurns 轮连同工具调用和结果一起回放，更早的只留最终回复。
-	agentHistoryMaxTurns  = 6
-	agentHistoryToolTurns = 2
-	agentHistoryMaxRunes  = 2000
+	// agentDefaultContextWindow 为用户未自定义时的默认上下文窗口（128K）。
+	agentDefaultContextWindow = 131072
 	// agentReasoningMaxRunes 限制推送和保存的推理摘要长度。
-	agentReasoningMaxRunes = 4000
-	// agentMaxOutputTokens 须同时容纳思考模型的 reasoning_content 与长分镜工具调用参数；若上游不支持 16384 会在 400 时自动降级。
+	agentReasoningMaxRunes = 16000
+	// agentMaxOutputTokens 须同时容纳思考模型的 reasoning_content 与长分镜工具调用参数；若上游不支持会在 400 时自动降级。
 	agentMaxOutputTokens = 16384
 )
+
+type agentContextBudget struct {
+	FetchMessages    int
+	HistoryMaxTurns  int
+	HistoryToolTurns int
+	HistoryMaxRunes  int
+	CompactToolRunes int
+	StaleTrigger     int
+	StaleKeepRecent  int
+	CanvasNodeRunes  int
+	CanvasMaxNodes   int
+}
+
+// agentContextBudgetFor 按用户配置的上下文窗口大小按档推导历史轮数、画布文本截断长度与工具步骤保留窗口。
+func agentContextBudgetFor(contextWindow int) agentContextBudget {
+	switch {
+	case contextWindow <= 32768:
+		return agentContextBudget{
+			FetchMessages: 30, HistoryMaxTurns: 8, HistoryToolTurns: 2,
+			HistoryMaxRunes: 2500, CompactToolRunes: 1500,
+			StaleTrigger: 14, StaleKeepRecent: 10,
+			CanvasNodeRunes: 1000, CanvasMaxNodes: 60,
+		}
+	case contextWindow <= 65536:
+		return agentContextBudget{
+			FetchMessages: 50, HistoryMaxTurns: 12, HistoryToolTurns: 4,
+			HistoryMaxRunes: 4000, CompactToolRunes: 2400,
+			StaleTrigger: 22, StaleKeepRecent: 16,
+			CanvasNodeRunes: 1600, CanvasMaxNodes: 90,
+		}
+	case contextWindow <= 131072:
+		return agentContextBudget{
+			FetchMessages: 80, HistoryMaxTurns: 16, HistoryToolTurns: 6,
+			HistoryMaxRunes: 6000, CompactToolRunes: 4000,
+			StaleTrigger: 32, StaleKeepRecent: 24,
+			CanvasNodeRunes: 2400, CanvasMaxNodes: 120,
+		}
+	case contextWindow <= 262144:
+		return agentContextBudget{
+			FetchMessages: 120, HistoryMaxTurns: 24, HistoryToolTurns: 10,
+			HistoryMaxRunes: 10000, CompactToolRunes: 6000,
+			StaleTrigger: 48, StaleKeepRecent: 36,
+			CanvasNodeRunes: 4000, CanvasMaxNodes: 160,
+		}
+	default:
+		return agentContextBudget{
+			FetchMessages: 200, HistoryMaxTurns: 40, HistoryToolTurns: 16,
+			HistoryMaxRunes: 16000, CompactToolRunes: 10000,
+			StaleTrigger: 80, StaleKeepRecent: 60,
+			CanvasNodeRunes: 4000, CanvasMaxNodes: 200,
+		}
+	}
+}
 
 // agentUpstreamRetryDelay 返回第 retry 次重试前的等待：0.5s、1s、2s……
 func agentUpstreamRetryDelay(retry int) time.Duration {

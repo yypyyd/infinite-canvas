@@ -27,6 +27,41 @@ const modelGroups: ModelGroup[] = [
     { capability: "audio", modelKey: "audioModel", defaultLabel: "默认音频模型" },
 ];
 
+const reasoningEffortOptions = [
+    { label: "模型默认", value: "" },
+    { label: "关闭 (none)", value: "none" },
+    { label: "低 (low)", value: "low" },
+    { label: "中 (medium)", value: "medium" },
+    { label: "高 (high)", value: "high" },
+    { label: "极高 (xhigh)", value: "xhigh" },
+];
+
+const contextWindowOptions = [
+    { label: "32K", value: "32768" },
+    { label: "64K", value: "65536" },
+    { label: "128K（推荐）", value: "131072" },
+    { label: "256K", value: "262144" },
+    { label: "512K", value: "524288" },
+    { label: "1M", value: "1048576" },
+];
+
+const maxOutputTokenOptions = [
+    { label: "4K (4,096)", value: "4096" },
+    { label: "8K (8,192)", value: "8192" },
+    { label: "16K（推荐）", value: "16384" },
+    { label: "32K (32,768)", value: "32768" },
+    { label: "64K (65,536)", value: "65536" },
+    { label: "128K (131,072)", value: "131072" },
+];
+
+function normalizeTemperatureInput(raw: string) {
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) return "";
+    return String(Math.round(Math.min(2, Math.max(0, parsed)) * 100) / 100);
+}
+
 export function AppConfigModal() {
     const router = useRouter();
     const { message, modal } = App.useApp();
@@ -202,6 +237,30 @@ export function AppConfigModal() {
                                 ) : null}
                             </div>
                         ) : null}
+
+                        <div className="grid gap-4 md:grid-cols-4">
+                            <Form.Item label="文本思考强度" extra="控制推理模型思考深度；不支持该参数的模型会自动忽略。" className="mb-4">
+                                <Select value={config.textReasoningEffort} options={reasoningEffortOptions} onChange={(value) => updateConfig("textReasoningEffort", value)} />
+                            </Form.Item>
+                            <Form.Item label="文本上下文窗口" extra="控制画布 Agent 历史记忆轮数、画布文本读取与工具步骤保留上限。" className="mb-4">
+                                <Select value={config.textContextWindow || "131072"} options={contextWindowOptions} onChange={(value) => updateConfig("textContextWindow", value)} />
+                            </Form.Item>
+                            <Form.Item label="最大输出 Token" extra="含思考过程与工具参数；若超出上游限制会自动降级适配。" className="mb-4">
+                                <Select value={config.textMaxOutputTokens || "16384"} options={maxOutputTokenOptions} onChange={(value) => updateConfig("textMaxOutputTokens", value)} />
+                            </Form.Item>
+                            <Form.Item label="文本采样温度" extra="0–2，留空使用模型默认值。" className="mb-4">
+                                <Input
+                                    type="number"
+                                    min={0}
+                                    max={2}
+                                    step={0.1}
+                                    placeholder="模型默认"
+                                    value={config.textTemperature}
+                                    onChange={(event) => updateConfig("textTemperature", event.target.value)}
+                                    onBlur={(event) => updateConfig("textTemperature", normalizeTemperatureInput(event.target.value))}
+                                />
+                            </Form.Item>
+                        </div>
 
                         <div className="grid gap-4 md:grid-cols-4">
                             <Form.Item label="画布默认生图张数" extra="新建画布生图和配置节点默认使用，单个节点仍可单独覆盖。" className="mb-4">

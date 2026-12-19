@@ -12,6 +12,10 @@ export type AiConfig = {
     imageModel: string;
     videoModel: string;
     textModel: string;
+    textReasoningEffort: string;
+    textContextWindow: string;
+    textMaxOutputTokens: string;
+    textTemperature: string;
     audioModel: string;
     audioVoice: string;
     audioFormat: string;
@@ -43,6 +47,10 @@ const AI_PREFERENCE_KEYS = [
     "imageModel",
     "videoModel",
     "textModel",
+    "textReasoningEffort",
+    "textContextWindow",
+    "textMaxOutputTokens",
+    "textTemperature",
     "audioModel",
     "audioVoice",
     "audioFormat",
@@ -67,6 +75,10 @@ export const defaultConfig: AiConfig = {
     imageModel: "gpt-image-2.6",
     videoModel: "grok-imagine-video",
     textModel: "gpt-5.5",
+    textReasoningEffort: "",
+    textContextWindow: "131072",
+    textMaxOutputTokens: "16384",
+    textTemperature: "",
     audioModel: "gpt-4o-mini-tts",
     audioVoice: "alloy",
     audioFormat: "mp3",

@@ -143,7 +143,7 @@ func agentMessagePayload(content, reasoning string) map[string]string {
 }
 
 // agentConversationMessages 回放最近几轮对话：每条用户消息后接该轮的工具调用、工具结果和回复，统一使用原生 tool 消息。
-func agentConversationMessages(run model.AgentRun, messages []model.AgentMessage) ([]agentChatMessage, error) {
+func agentConversationMessages(run model.AgentRun, messages []model.AgentMessage, budget agentContextBudget) ([]agentChatMessage, error) {
 	currentIndex := len(messages) - 1
 	for i := range messages {
 		if messages[i].ID == run.MessageID {
@@ -151,8 +151,8 @@ func agentConversationMessages(run model.AgentRun, messages []model.AgentMessage
 			break
 		}
 	}
-	userMessages := make([]model.AgentMessage, 0, agentHistoryMaxTurns+1)
-	for i := currentIndex; i >= 0 && len(userMessages) <= agentHistoryMaxTurns; i-- {
+	userMessages := make([]model.AgentMessage, 0, budget.HistoryMaxTurns+1)
+	for i := currentIndex; i >= 0 && len(userMessages) <= budget.HistoryMaxTurns; i-- {
 		if messages[i].Role == model.AgentMessageRoleUser {
 			userMessages = append([]model.AgentMessage{messages[i]}, userMessages...)
 		}
@@ -184,7 +184,7 @@ func agentConversationMessages(run model.AgentRun, messages []model.AgentMessage
 		current := message.ID == run.MessageID
 		content := message.Content
 		if !current {
-			content = truncateAgentRunes(content, agentHistoryMaxRunes)
+			content = truncateAgentRunes(content, budget.HistoryMaxRunes)
 		}
 		result = append(result, agentChatMessage{Role: "user", Content: content})
 		itemRun, ok := runByMessage[message.ID]
@@ -197,7 +197,7 @@ func agentConversationMessages(run model.AgentRun, messages []model.AgentMessage
 			continue
 		}
 		// 当前轮完整回放；最近几轮保留截断后的工具调用与结果；更早的轮次只留最终回复，控制请求体大小。
-		transcript := agentRunTranscript(stepsByRun[itemRun.ID], !current, len(userMessages)-1-index > agentHistoryToolTurns)
+		transcript := agentRunTranscript(stepsByRun[itemRun.ID], !current, len(userMessages)-1-index > budget.HistoryToolTurns, budget)
 		if len(transcript) == 0 && !current {
 			transcript = []agentChatMessage{{Role: "assistant", Content: "（这一轮没有完成，未产生回复）"}}
 		}
@@ -220,7 +220,7 @@ func agentStepsHaveCanvasEffects(steps []model.AgentStep) bool {
 
 // agentRunTranscript 把一轮的规划与工具步骤还原成 assistant(tool_calls) + tool 消息；
 // compact 截断较早轮次的内容，textOnly 只保留该轮最后一条回复。
-func agentRunTranscript(steps []model.AgentStep, compact, textOnly bool) []agentChatMessage {
+func agentRunTranscript(steps []model.AgentStep, compact, textOnly bool, budget agentContextBudget) []agentChatMessage {
 	result := []agentChatMessage{}
 	var pending *agentChatMessage
 	var toolMessages []agentChatMessage
@@ -242,8 +242,8 @@ func agentRunTranscript(steps []model.AgentStep, compact, textOnly bool) []agent
 		}
 	}
 	staleCutoff := -1
-	if !compact && len(toolIndices) > 10 {
-		staleCutoff = toolIndices[len(toolIndices)-8]
+	if !compact && len(toolIndices) > budget.StaleTrigger {
+		staleCutoff = toolIndices[len(toolIndices)-budget.StaleKeepRecent]
 	}
 	for idx, step := range steps {
 		if step.Type == model.AgentStepTypeCompletion {
@@ -254,13 +254,13 @@ func agentRunTranscript(steps []model.AgentStep, compact, textOnly bool) []agent
 			pending = &agentChatMessage{Role: "assistant"}
 			if content := strings.TrimSpace(step.Output); content != "" {
 				if compact {
-					content = truncateAgentRunes(content, agentHistoryMaxRunes)
+					content = truncateAgentRunes(content, budget.HistoryMaxRunes)
 				}
 				pending.Content = content
 			}
 			if reasoning := strings.TrimSpace(step.Reasoning); reasoning != "" {
 				if compact {
-					reasoning = truncateAgentRunes(reasoning, agentHistoryMaxRunes)
+					reasoning = truncateAgentRunes(reasoning, budget.HistoryMaxRunes)
 				}
 				pending.ReasoningContent = reasoningContentPtr(reasoning)
 			}
@@ -280,7 +280,7 @@ func agentRunTranscript(steps []model.AgentStep, compact, textOnly bool) []agent
 				compactStep = true
 			}
 		}
-		toolMessages = append(toolMessages, agentChatMessage{Role: "tool", ToolCallID: callID, Content: agentTranscriptToolContent(step, compactStep)})
+		toolMessages = append(toolMessages, agentChatMessage{Role: "tool", ToolCallID: callID, Content: agentTranscriptToolContent(step, compactStep, budget.CompactToolRunes)})
 	}
 	flush()
 	if textOnly && len(result) > 1 {
@@ -295,13 +295,13 @@ func agentTranscriptCallID(callID string) string {
 	return "call_" + hex.EncodeToString(sum[:12])
 }
 
-func agentTranscriptToolContent(step model.AgentStep, compact bool) string {
+func agentTranscriptToolContent(step model.AgentStep, compact bool, compactRunes int) string {
 	if compact && (step.ToolName == "canvas.read" || step.ToolName == "skill.read") {
 		return `{"status":"success","note":"内容已过期，需要时重新读取"}`
 	}
 	encoded, _ := json.Marshal(agentModelToolResult(step))
 	if compact {
-		return truncateAgentRunes(string(encoded), 1200)
+		return truncateAgentRunes(string(encoded), compactRunes)
 	}
 	return string(encoded)
 }

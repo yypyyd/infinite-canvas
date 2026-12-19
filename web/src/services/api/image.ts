@@ -345,6 +345,10 @@ export async function requestImageQuestion(config: AiConfig, messages: ChatCompl
     let answer = "";
     let processedLength = 0;
 
+    const maxTokens = Number(config.textMaxOutputTokens);
+    const temperature = config.textTemperature.trim() === "" ? Number.NaN : Number(config.textTemperature);
+    const reasoningEffort = config.textReasoningEffort.trim();
+
     try {
         const response = await axios.post(
             aiApiUrl(config, "/chat/completions"),
@@ -352,6 +356,9 @@ export async function requestImageQuestion(config: AiConfig, messages: ChatCompl
                 model: config.model,
                 messages: withSystemMessage(config, messages),
                 stream: true,
+                ...(Number.isInteger(maxTokens) && maxTokens >= 1024 && maxTokens <= 262144 ? { max_tokens: maxTokens } : {}),
+                ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+                ...(Number.isFinite(temperature) && temperature >= 0 && temperature <= 2 ? { temperature } : {}),
             },
             {
                 headers: {

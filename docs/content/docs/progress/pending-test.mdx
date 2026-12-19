@@ -5,6 +5,17 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## 文本模型自定义思考强度、上下文窗口、最大输出与采样温度
+
+- **服务端用户偏好与分档上下文放大（`service/user_preference.go`、`service/agent_model.go`、`service/agent_dispatch.go`、`service/agent.go`、`handler/ai.go`）**：
+  - `user_preferences.aiConfig` 新增 `textReasoningEffort`（默认 / `none` / `low` / `medium` / `high` / `xhigh`）、`textContextWindow`（32K–1M，默认 `128K`）、`textMaxOutputTokens`（4K–128K，默认 `16K`）与 `textTemperature`（0–2，留空默认），全程仅存服务端用户偏好表，不写入浏览器存储。
+  - 画布 Agent 按用户配置的上下文窗口分档放宽消息读取数（30→200）、历史轮数（8→40 轮）、保留工具链轮数（2→16 轮）、历史文本/工具摘要截断长度、画布节点文本读取长度（原硬编码 800 字放宽至 1000–4000 字）及画布上下文节点数上限（60→200），推理摘要保存上限同步放宽至 16000 字。
+  - 画布 Agent 与直连 `/api/v1/chat/completions` 均自动透传所选 `reasoning_effort` / `max_tokens` / `temperature`，并在上游返回 HTTP 400 拒绝某项参数时自动降级适配（`xhigh → high → 移除`、`max_tokens` 逐档降级、`temperature` 移除），不中断不兼容模型。
+- **配置弹窗 UI（`web/src/components/layout/app-config-modal.tsx`、`web/src/stores/use-config-store.ts`、`web/src/services/api/image.ts`）**：
+  - 在「配置与用户偏好」弹窗新增「文本思考强度」「文本上下文窗口」「最大输出 Token」「文本采样温度」4 项设置，实时同步服务端并立即生效于画布 Agent 与文本节点。
+- **待人工验收**：
+  - 在「配置与用户偏好」切换不同思考强度、上下文窗口（如 256K / 512K）与最大输出 Token（如 32K / 64K），刷新页面确认偏好回显，并分别用思考模型和普通非思考模型在画布 Agent 与文本节点验证调用正常。
+
 ## 思考模型长规划断联修复与空响应自动恢复
 
 - **输出上限提升与自动降级（`service/agent_model.go`、`service/agent.go`）**：将画布 Agent `agentMaxOutputTokens` 由 `4096` 提升至 `16384`，避免思考模型（如 DeepSeek Thinking、GLM、Qwen 等 `reasoning_content` 与正文共用 `max_tokens`）在规划 60 秒长片分镜时思考耗尽 `4096` token 导致正文和工具调用均为空而中断；遇到不支持 16384 上限的 400 上游时自动依次降级为 `8192 → 4096` 重试。

@@ -2,7 +2,7 @@
 
 import { Copy, ExternalLink, Film, FolderPlus, Wand2 } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Modal } from "antd";
 
 import { formatPromptDate, isVideoPrompt, type Prompt } from "@/services/api/prompts";
@@ -16,13 +16,33 @@ function PromptMediaPreview({ prompt }: { prompt: Prompt }) {
     return <img src={prompt.coverUrl} alt={prompt.title} className="aspect-[4/5] w-full object-cover" />;
 }
 
-export function PromptDetailDialog({ prompt, onClose, onCopy, onSaveAsset }: { prompt: Prompt | null; onClose: () => void; onCopy: (prompt: string) => void; onSaveAsset?: (prompt: Prompt) => void }) {
+type PromptDetailAction = {
+    label: string;
+    icon: ReactNode;
+    onClick: (prompt: Prompt) => void;
+};
+
+export function PromptDetailDialog({
+    prompt,
+    onClose,
+    onCopy,
+    onSaveAsset,
+    primaryAction,
+    secondaryAction,
+}: {
+    prompt: Prompt | null;
+    onClose: () => void;
+    onCopy: (prompt: string) => void;
+    onSaveAsset?: (prompt: Prompt) => void;
+    primaryAction?: PromptDetailAction;
+    secondaryAction?: PromptDetailAction;
+}) {
     const videoPrompt = prompt ? isVideoPrompt(prompt) : false;
 
     return (
         <Modal title={null} open={Boolean(prompt)} onCancel={onClose} footer={null} width={900} centered>
             {prompt ? (
-                <div className="grid gap-6 pt-1 md:grid-cols-[340px_minmax(0,1fr)]">
+                <div data-canvas-no-zoom onWheelCapture={(event) => event.stopPropagation()} className="grid gap-6 pt-1 md:grid-cols-[340px_minmax(0,1fr)]">
                     <div className="flex flex-col gap-3">
                         <div className="overflow-hidden rounded-2xl border border-border/80 bg-surface-2">
                             <PromptMediaPreview key={prompt.id} prompt={prompt} />
@@ -68,15 +88,32 @@ export function PromptDetailDialog({ prompt, onClose, onCopy, onSaveAsset }: { p
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2.5 border-t border-border/60 pt-4">
-                            <Link
-                                href={`${videoPrompt ? "/video" : "/image"}?prompt=${encodeURIComponent(prompt.prompt)}`}
-                                prefetch={false}
-                                onClick={onClose}
-                                className="studio-gradient-btn inline-flex h-9 items-center gap-1.5 rounded-full px-5 !text-white transition"
-                            >
-                                {videoPrompt ? <Film className="size-3.5 text-white" /> : <Wand2 className="size-3.5 text-white" />}
-                                <span className="text-xs font-semibold leading-none text-white">{videoPrompt ? "去 AI 视频" : "去 AI 生图"}</span>
-                            </Link>
+                            {primaryAction ? (
+                                <button type="button" onClick={() => primaryAction.onClick(prompt)} className="studio-gradient-btn inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-5 !text-white transition">
+                                    {primaryAction.icon}
+                                    <span className="text-xs font-semibold leading-none text-white">{primaryAction.label}</span>
+                                </button>
+                            ) : (
+                                <Link
+                                    href={`${videoPrompt ? "/video" : "/image"}?prompt=${encodeURIComponent(prompt.prompt)}`}
+                                    prefetch={false}
+                                    onClick={onClose}
+                                    className="studio-gradient-btn inline-flex h-9 items-center gap-1.5 rounded-full px-5 !text-white transition"
+                                >
+                                    {videoPrompt ? <Film className="size-3.5 text-white" /> : <Wand2 className="size-3.5 text-white" />}
+                                    <span className="text-xs font-semibold leading-none text-white">{videoPrompt ? "去 AI 视频" : "去 AI 生图"}</span>
+                                </Link>
+                            )}
+                            {secondaryAction ? (
+                                <button
+                                    type="button"
+                                    onClick={() => secondaryAction.onClick(prompt)}
+                                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-card px-4 text-foreground transition hover:border-primary/45"
+                                >
+                                    {secondaryAction.icon}
+                                    <span className="text-xs font-medium leading-none">{secondaryAction.label}</span>
+                                </button>
+                            ) : null}
                             <button
                                 type="button"
                                 onClick={() => onCopy(prompt.prompt)}

@@ -4,12 +4,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
-import { Home, ImageIcon, Images, List, Menu, MessageSquare, Music2, Plus, Redo2, Save, Settings2, Trash2, Undo2, Upload, Video } from "lucide-react";
+import { Home, ImageIcon, Images, List, Menu, MessageSquare, Music2, Plus, Redo2, Save, Settings2, Sparkles, Trash2, Undo2, Upload, Video } from "lucide-react";
 import { saveAs } from "file-saver";
 
 import { requestEdit, requestGeneration, requestImageQuestion } from "@/services/api/image";
 import { fetchGenerationTaskRecovery } from "@/services/api/generation-task";
 import { requestAudioGeneration, storeGeneratedAudio } from "@/services/api/audio";
+import { isVideoPrompt, type Prompt } from "@/services/api/prompts";
 import { requestCanvasCompose, requestCanvasExtractFrame, requestVideoCreativeAnalysis, requestVideoGeneration, storeGeneratedVideo, type VideoCreativeMode } from "@/services/api/video";
 import {
     GENERATION_HISTORY_CHANGED_EVENT,
@@ -32,6 +33,7 @@ import type { VideoModelDefinition, VideoPricingRule } from "@/lib/video-format"
 import { videoReferenceCapabilities } from "@/lib/video-reference";
 import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { UserStatusActions } from "@/components/layout/user-status-actions";
+import { PromptSelectDialog } from "@/components/prompts/prompt-select-dialog";
 import { flushActiveWorkspaceChanges, isWorkspaceVersionConflictError } from "@/components/layout/workspace-provider";
 import {
     cancelAgentRun,
@@ -433,6 +435,7 @@ function InfiniteCanvasPage() {
     const [composeTargetNodeId, setComposeTargetNodeId] = useState<string | null>(null);
     const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
+    const [promptLibraryOpen, setPromptLibraryOpen] = useState(false);
     const [commercePackageOpen, setCommercePackageOpen] = useState(false);
     const [videoCreativeTarget, setVideoCreativeTarget] = useState<{ nodeId: string; mode: VideoCreativeMode } | null>(null);
     const [assetPickerTab, setAssetPickerTab] = useState<AssetPickerTab>("my-assets");
@@ -4619,6 +4622,45 @@ function InfiniteCanvasPage() {
         [insertAssistantImage, insertAssistantText, getCanvasCenter, screenToCanvas, size.height, size.width],
     );
 
+    const handlePromptInsertConfig = useCallback(
+        (item: Prompt) => {
+            const mode = isVideoPrompt(item) ? "video" : "image";
+            const model = (mode === "video" ? effectiveConfig.videoModel : effectiveConfig.imageModel) || effectiveConfig.model;
+            const center = getCanvasCenter();
+            const selected = nodesRef.current.filter((node) => selectedNodeIdsRef.current.has(node.id));
+            const spec = getNodeSpec(CanvasNodeType.Config);
+            const created = createCanvasNode(CanvasNodeType.Config, resolveAgentPlacement("right_of_selection", selected, spec, center), {
+                generationMode: mode,
+                model,
+                size: effectiveConfig.size,
+                quality: mode === "image" && supportsImageQuality(model) ? effectiveConfig.quality : "auto",
+                vquality: effectiveConfig.vquality,
+                seconds: String(effectiveConfig.videoSeconds || 6),
+                generateAudio: effectiveConfig.videoGenerateAudio,
+                count: 1,
+                prompt: item.prompt,
+                composerContent: item.prompt,
+            });
+            const node = placeNodeWithoutOverlap(created, nodesRef.current, "right");
+            const nextNodes = [...nodesRef.current, node];
+            nodesRef.current = nextNodes;
+            setNodes(nextNodes);
+            setSelectedNodeIds(new Set([node.id]));
+            setSelectedConnectionId(null);
+            setDialogNodeId(null);
+            message.success(mode === "video" ? "已插入视频配置节点" : "已插入生图配置节点");
+        },
+        [effectiveConfig, getCanvasCenter, message],
+    );
+
+    const handlePromptInsertText = useCallback(
+        (item: Prompt) => {
+            insertAssistantText(item.prompt);
+            message.success("已插入文本节点");
+        },
+        [insertAssistantText, message],
+    );
+
     const handleViewportChange = useCallback(
         (next: ViewportTransform) => {
             stopAgentFollowing();
@@ -4737,6 +4779,7 @@ function InfiniteCanvasPage() {
                     onAutoSaveChange={handleAutoSaveChange}
                     onSaveCanvas={() => saveCanvas()}
                     assistantCollapsed={assistantCollapsed}
+                    onOpenPromptLibrary={() => setPromptLibraryOpen(true)}
                     onExpandAssistant={() => {
                         setAssistantMounted(true);
                         setAssistantCollapsed(false);
@@ -4918,6 +4961,7 @@ function InfiniteCanvasPage() {
                         setAssetPickerTab("my-assets");
                         setAssetPickerOpen(true);
                     }}
+                    onOpenPromptLibrary={() => setPromptLibraryOpen(true)}
                     onOpenCommercePackage={() => setCommercePackageOpen(true)}
                     onOpenSearch={() => setSearchOpen(true)}
                 />
@@ -5098,6 +5142,7 @@ function InfiniteCanvasPage() {
                 </Modal>
 
                 {assetPickerOpen ? <AssetPickerModal open defaultTab={assetPickerTab} onInsert={handleAssetInsert} onClose={() => setAssetPickerOpen(false)} /> : null}
+                {promptLibraryOpen ? <PromptSelectDialog open onOpenChange={setPromptLibraryOpen} onInsertConfig={handlePromptInsertConfig} onInsertText={handlePromptInsertText} /> : null}
                 {assistantMounted ? (
                     <CanvasAssistantPanel
                         key={projectId}
@@ -5164,6 +5209,7 @@ function CanvasTopBar({
     onAutoSaveChange,
     onSaveCanvas,
     assistantCollapsed,
+    onOpenPromptLibrary,
     onExpandAssistant,
 }: {
     title: string;
@@ -5187,6 +5233,7 @@ function CanvasTopBar({
     onAutoSaveChange: (checked: boolean) => void;
     onSaveCanvas: () => void;
     assistantCollapsed: boolean;
+    onOpenPromptLibrary: () => void;
     onExpandAssistant: () => void;
 }) {
     const colorTheme = useThemeStore((state) => state.theme);
@@ -5297,6 +5344,9 @@ function CanvasTopBar({
                             setAccountOpen(false);
                         }}
                     />
+                    <Button type="text" className="!h-8 !rounded-full !px-2.5 !text-xs !font-medium opacity-80 transition hover:opacity-100" style={{ color: theme.node.text }} icon={<Sparkles className="size-4" />} onClick={onOpenPromptLibrary}>
+                        灵感模板
+                    </Button>
                     {assistantCollapsed ? (
                         <>
                             <span className="mx-0.5 h-4 w-px opacity-60" style={{ background: theme.toolbar.border }} />

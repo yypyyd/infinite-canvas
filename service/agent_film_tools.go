@@ -174,7 +174,7 @@ func agentVideoComposeTargetNodeID(steps []model.AgentStep, callID string, input
 	}
 	for i := len(steps) - 1; i >= 0; i-- {
 		step := steps[i]
-		if step.CallID == callID || step.ToolName != "video.compose" || step.Status != model.AgentStepStatusCompleted {
+		if step.ToolCallID == callID || step.ToolName != "video.compose" || step.Status != model.AgentStepStatusCompleted {
 			continue
 		}
 		var result SubmitAgentToolResultRequest

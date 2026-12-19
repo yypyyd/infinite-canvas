@@ -3472,7 +3472,6 @@ function InfiniteCanvasPage() {
             pricingRules,
             restoreNodePromptDraft,
             startGenerationRequest,
-            recomposeVideoNode,
             startImageGenerationRecord,
             startVideoGenerationRecord,
         ],

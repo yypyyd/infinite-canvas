@@ -245,7 +245,7 @@ func agentRunTranscript(steps []model.AgentStep, compact, textOnly bool) []agent
 				if compact {
 					reasoning = truncateAgentRunes(reasoning, agentHistoryMaxRunes)
 				}
-				pending.ReasoningContent = reasoning
+				pending.ReasoningContent = reasoningContentPtr(reasoning)
 			}
 			continue
 		}

@@ -381,9 +381,43 @@ type agentCompletion struct {
 type agentChatMessage struct {
 	Role             string              `json:"role"`
 	Content          any                 `json:"content,omitempty"`
-	ReasoningContent string              `json:"reasoning_content,omitempty"`
+	ReasoningContent *string             `json:"reasoning_content,omitempty"`
 	ToolCallID       string              `json:"tool_call_id,omitempty"`
 	ToolCalls        []agentChatToolCall `json:"tool_calls,omitempty"`
+}
+
+func reasoningContentPtr(text string) *string {
+	if trimmed := strings.TrimSpace(text); trimmed != "" {
+		return &trimmed
+	}
+	return nil
+}
+
+// ensureAssistantReasoningContent 在思考模型会话（已有任意推理内容或被上游 400 要求时）
+// 为缺失 reasoning_content 的 assistant 消息（如服务端自动插入的验收调用、旧会话步骤）补上单空格占位，
+// 同时满足字段存在与非空校验，避免回放阶段被上游拒绝。
+func ensureAssistantReasoningContent(messages []agentChatMessage, force bool) bool {
+	hasReasoning := force
+	if !hasReasoning {
+		for _, message := range messages {
+			if message.Role == "assistant" && message.ReasoningContent != nil && *message.ReasoningContent != "" {
+				hasReasoning = true
+				break
+			}
+		}
+	}
+	if !hasReasoning {
+		return false
+	}
+	changed := false
+	for i := range messages {
+		if messages[i].Role == "assistant" && (messages[i].ReasoningContent == nil || *messages[i].ReasoningContent == "") {
+			blank := " "
+			messages[i].ReasoningContent = &blank
+			changed = true
+		}
+	}
+	return changed
 }
 
 type agentChatToolCall struct {
@@ -1328,7 +1362,7 @@ func agentCompletionFromMessage(run model.AgentRun, toolSteps []model.AgentStep,
 		var correction []agentChatMessage
 		if agentClaimedMediaWithoutTools(completion.Content) && !agentRunGeneratedMedia(toolSteps) {
 			correction = []agentChatMessage{
-				{Role: "assistant", Content: completion.Content, ReasoningContent: completion.Reasoning},
+				{Role: "assistant", Content: completion.Content, ReasoningContent: reasoningContentPtr(completion.Reasoning)},
 				{Role: "system", Content: "上一条回复提到已经生成了内容，但本轮没有调用过生成工具，画布上没有新增的图片或视频。如果用户要求生成，请调用相应工具；如果只是在描述画布上已有的内容，请重新回答，并说清楚那是之前就有的内容。"},
 			}
 		}
@@ -1369,7 +1403,7 @@ func agentCompletionFromMessage(run model.AgentRun, toolSteps []model.AgentStep,
 		}
 		output, _ := json.Marshal(map[string]string{"status": "failed", "error": "参数无效：" + decodeErr.Error() + "。请按工具定义修正参数后重新调用，不要原样重试。"})
 		return completion, []agentChatMessage{
-			{Role: "assistant", Content: content, ReasoningContent: completion.Reasoning, ToolCalls: []agentChatToolCall{{ID: callID, Type: "function", Function: agentChatToolFunction{Name: call.Function.Name, Arguments: rawArguments}}}},
+			{Role: "assistant", Content: content, ReasoningContent: reasoningContentPtr(completion.Reasoning), ToolCalls: []agentChatToolCall{{ID: callID, Type: "function", Function: agentChatToolFunction{Name: call.Function.Name, Arguments: rawArguments}}}},
 			{Role: "tool", ToolCallID: callID, Content: string(output)},
 		}, decodeErr
 	}
@@ -1494,7 +1528,11 @@ func routePendingAgentImageInspection(run model.AgentRun, messages []model.Agent
 	if err != nil {
 		return agentCompletion{}, true, err
 	}
-	return deterministicAgentToolCompletionWithAuthorization(toolSteps, "image.inspect", imageInspectArguments{NodeIDs: nodeIDs, Criteria: agentImageInspectionCriteria(content)}, "图片已生成并完成视觉验收。", authorization)
+	completion, handled, err := deterministicAgentToolCompletionWithAuthorization(toolSteps, "image.inspect", imageInspectArguments{NodeIDs: nodeIDs, Criteria: agentImageInspectionCriteria(content)}, "图片已生成并完成视觉验收。", authorization)
+	if handled && err == nil && completion.ToolCall != nil {
+		completion.Reasoning = "图片已生成，先执行视觉验收检查主体与构图。"
+	}
+	return completion, handled, err
 }
 
 func pendingAgentImageInspection(steps []model.AgentStep) ([]string, bool, error) {
@@ -1555,7 +1593,11 @@ func routePendingAgentVideoInspection(run model.AgentRun, messages []model.Agent
 	if err != nil {
 		return agentCompletion{}, true, err
 	}
-	return deterministicAgentToolCompletionWithAuthorization(toolSteps, "video.inspect", videoInspectArguments{NodeID: nodeID, Criteria: agentVideoInspectionCriteria(content)}, "视频已生成并完成视觉验收。", authorization)
+	completion, handled, err := deterministicAgentToolCompletionWithAuthorization(toolSteps, "video.inspect", videoInspectArguments{NodeID: nodeID, Criteria: agentVideoInspectionCriteria(content)}, "视频已生成并完成视觉验收。", authorization)
+	if handled && err == nil && completion.ToolCall != nil {
+		completion.Reasoning = "视频已生成，先抽帧执行视觉验收检查画面与动作。"
+	}
+	return completion, handled, err
 }
 
 func pendingAgentVideoInspection(steps []model.AgentStep) (string, bool, error) {
@@ -3310,7 +3352,11 @@ func agentParallelToolCall(run model.AgentRun, toolSteps []model.AgentStep, acce
 func requestAgentUpstreamMessage(ctx context.Context, channel model.ModelChannel, requestID string, bodyValue map[string]any, requestMessages *[]agentChatMessage, hasPreviewImages bool, publisher *agentRunStreamPublisher) (agentUpstreamMessage, error) {
 	streaming := agentChannelStreams(channel)
 	plainRetried := false
+	reasoningRetried := false
 	quickRetries, lateRetries := 0, 0
+	if ensureAssistantReasoningContent(*requestMessages, false) {
+		bodyValue["messages"] = *requestMessages
+	}
 	client := &http.Client{}
 	if IsUserTextChannel(channel) {
 		client = NewUserTextProviderHTTPClient(0)
@@ -3365,6 +3411,13 @@ func requestAgentUpstreamMessage(ctx context.Context, channel model.ModelChannel
 			bodyValue["messages"] = *requestMessages
 			hasPreviewImages = false
 			continue
+		}
+		if statusCode == http.StatusBadRequest && !reasoningRetried && strings.Contains(strings.ToLower(string(responseBody)), "reasoning_content") {
+			if ensureAssistantReasoningContent(*requestMessages, true) {
+				bodyValue["messages"] = *requestMessages
+				reasoningRetried = true
+				continue
+			}
 		}
 		if streaming && statusCode >= 400 && statusCode < 500 && statusCode != http.StatusUnauthorized && statusCode != http.StatusForbidden && statusCode != http.StatusTooManyRequests && statusCode != http.StatusPaymentRequired {
 			streaming = false

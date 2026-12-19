@@ -131,7 +131,7 @@ const accountTabs = [
         label: (
             <span className="inline-flex items-center gap-2">
                 <Cpu className="size-4" />
-                自有文本模型
+                自有模型接口
             </span>
         ),
     },

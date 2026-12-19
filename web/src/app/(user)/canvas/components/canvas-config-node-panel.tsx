@@ -73,9 +73,12 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
     const canGenerate = hasComposerContent || (mode === "audio" ? inputSummary.textCount > 0 : hasAnyInput);
     const savedModelId = resolveSavedModel(node.metadata?.model);
     const isSavedBYOK = isUserTextModelId(savedModelId);
-    const isCurrentBYOK = mode === "text" && isUserTextModelId(config.model);
+    const isCurrentBYOK = (mode === "text" || mode === "audio") && isUserTextModelId(config.model);
     const isModelUnavailable = Boolean(
-        savedModelId && (isSavedBYOK ? userTextProvidersLoaded && !globalConfig.textModels.includes(savedModelId) : managedModels?.length && !managedModels.some((item) => item.enabled !== false && item.id === savedModelId)),
+        savedModelId &&
+        (isSavedBYOK
+            ? userTextProvidersLoaded && !(mode === "audio" ? globalConfig.audioModels : globalConfig.textModels).includes(savedModelId)
+            : managedModels?.length && !managedModels.some((item) => item.enabled !== false && item.id === savedModelId)),
     );
 
     return (

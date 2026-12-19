@@ -87,7 +87,8 @@ export function mergeAssistantImages(current: CanvasAssistantImage[], next: Canv
 }
 
 export function mergeAssistantVideos(current: (CanvasAssistantVideo & { nodeId?: string })[], next: (CanvasAssistantVideo & { nodeId?: string })[], callId: string) {
-    return [...current.filter((video) => video.agentToolCallId !== callId), ...next];
+    const replacedNodeIds = new Set(next.map((video) => video.nodeId).filter((id): id is string => Boolean(id)));
+    return [...current.filter((video) => video.agentToolCallId !== callId && (!video.nodeId || !replacedNodeIds.has(video.nodeId))), ...next];
 }
 
 export function mergeAssistantAudios(current: CanvasAssistantAudio[], next: CanvasAssistantAudio[], callId: string) {

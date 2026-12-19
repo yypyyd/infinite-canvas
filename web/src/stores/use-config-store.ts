@@ -5,7 +5,7 @@ import { create } from "zustand";
 
 import { apiGet } from "@/services/api/request";
 import type { AdminPublicSettings } from "@/services/api/admin";
-import { fetchUserTextProviders, formatUserTextModelId, isUserTextModelId, type UserTextProvider } from "@/services/api/user-text-providers";
+import { fetchUserTextProviders, formatUserTextModelId, isUserTextModelId, normalizeUserProviderModality, type UserProviderModality, type UserTextProvider } from "@/services/api/user-text-providers";
 
 export type AiConfig = {
     model: string;
@@ -108,10 +108,10 @@ type ConfigStore = {
     clearPromptContinue: () => void;
 };
 
-function userTextModelsFromProviders(providers: UserTextProvider[]) {
+function userModelsFromProviders(providers: UserTextProvider[], modality: UserProviderModality) {
     const result: string[] = [];
     for (const provider of providers) {
-        if (!provider.enabled) continue;
+        if (!provider.enabled || normalizeUserProviderModality(provider.modality) !== modality) continue;
         for (const modelName of provider.models || []) {
             const trimmed = modelName.trim();
             if (trimmed) result.push(formatUserTextModelId(provider.id, trimmed));
@@ -121,28 +121,31 @@ function userTextModelsFromProviders(providers: UserTextProvider[]) {
 }
 
 function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSettings["modelChannel"] | null, userTextProviders: UserTextProvider[], userTextProvidersLoaded: boolean) {
-    const userTextModels = userTextModelsFromProviders(userTextProviders);
+    const userTextModels = userModelsFromProviders(userTextProviders, "text");
+    const userAudioModels = userModelsFromProviders(userTextProviders, "audio");
     if (!modelChannel) {
-        if (!userTextModels.length) return config;
+        if (!userTextModels.length && !userAudioModels.length) return config;
         return {
             ...config,
-            models: Array.from(new Set([...config.models, ...userTextModels])),
+            models: Array.from(new Set([...config.models, ...userTextModels, ...userAudioModels])),
             textModels: Array.from(new Set([...config.textModels, ...userTextModels])),
+            audioModels: Array.from(new Set([...config.audioModels, ...userAudioModels])),
         };
     }
     const managedModels = enabledManagedModels(modelChannel);
     const platformModels = managedModels.length ? managedModels.map((item) => item.id) : modelChannel.availableModels;
     const platformTextModels = modelsByManagedCapability(managedModels, "text") || filterModelsByCapability(platformModels, "text");
-    const models = Array.from(new Set([...platformModels, ...userTextModels]));
+    const platformAudioModels = modelsByManagedCapability(managedModels, "audio") || filterModelsByCapability(platformModels, "audio");
+    const models = Array.from(new Set([...platformModels, ...userTextModels, ...userAudioModels]));
     const textModels = Array.from(new Set([...platformTextModels, ...userTextModels]));
     const imageModels = modelsByManagedCapability(managedModels, "image") || filterModelsByCapability(platformModels, "image");
     const videoModels = modelsByManagedCapability(managedModels, "video") || filterModelsByCapability(platformModels, "video");
-    const audioModels = modelsByManagedCapability(managedModels, "audio") || filterModelsByCapability(platformModels, "audio");
+    const audioModels = Array.from(new Set([...platformAudioModels, ...userAudioModels]));
     const fallbackTextModel = validDefault(modelChannel.defaultTextModel, textModels) || preferredModel(textModels, isTextModelName);
     const fallbackModel = validDefault(modelChannel.defaultModel, textModels) || fallbackTextModel;
     const fallbackImageModel = validDefault(modelChannel.defaultImageModel, imageModels) || preferredModel(imageModels, isImageModelName);
     const fallbackVideoModel = validDefault(modelChannel.defaultVideoModel, videoModels) || preferredModel(videoModels, isVideoModelName);
-    const fallbackAudioModel = preferredModel(audioModels, isAudioModelName);
+    const fallbackAudioModel = preferredModel(audioModels, isAudioModelName) || userAudioModels[0] || "";
     const keepPendingUserModel = (selected: string) => !userTextProvidersLoaded && isUserTextModelId(selected);
     return {
         ...config,
@@ -155,7 +158,7 @@ function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSetti
         imageModel: imageModels.includes(config.imageModel) ? config.imageModel : fallbackImageModel,
         videoModel: videoModels.includes(config.videoModel) ? config.videoModel : fallbackVideoModel,
         textModel: textModels.includes(config.textModel) || keepPendingUserModel(config.textModel) ? config.textModel : fallbackTextModel || fallbackModel,
-        audioModel: audioModels.includes(config.audioModel) ? config.audioModel : fallbackAudioModel,
+        audioModel: audioModels.includes(config.audioModel) || keepPendingUserModel(config.audioModel) ? config.audioModel : fallbackAudioModel,
         systemPrompt: modelChannel.systemPrompt,
     };
 }

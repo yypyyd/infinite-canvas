@@ -93,12 +93,13 @@ description: 当前后端主要数据表与字段说明
 
 ### user_text_providers
 
-用户自行接入（BYOK）的 OpenAI 兼容文本模型接口配置表，按 `user_id` 隔离，每个用户最多保留 10 个接口配置，单个接口最多 50 个模型 ID。
+用户自行接入（BYOK）的 OpenAI 兼容模型接口配置表（支持文本 `text` 与音频 TTS `audio` 两种模态），按 `user_id` 隔离，每个用户最多保留 20 个接口配置，单个接口最多 50 个模型 ID。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | string | 主键（`utp_` 前缀短 ID） |
 | `user_id` | string | 所属用户 ID（索引） |
+| `modality` | string | 能力类型：`text`（文本对话，默认）或 `audio`（音频 TTS 合成），带索引 |
 | `name` | string | 接口名称，最多 50 个字符 |
 | `base_url` | string | 经过公网 SSRF 校验并归一化的 OpenAI 兼容接口地址 |
 | `api_key_encrypted` | text | 使用 AES-256-GCM 加密后的 API Key（绑定 `user_id` 作为 AAD，不通过接口返回） |
@@ -108,7 +109,7 @@ description: 当前后端主要数据表与字段说明
 | `created_at` | string | 创建时间 |
 | `updated_at` | string | 最近更新时间 |
 
-密钥加密密钥优先取环境变量 `USER_PROVIDER_ENCRYPTION_KEY`，未配置时由服务端持久化 `JWT_SECRET` 经域分离 SHA-256 派生；仅支持文本对话 `/api/v1/chat/completions` 与画布 Agent（`byok:<providerId>:<model>`），消耗 0 平台算力且全程经过公网 IP 校验客户端转发。删除用户时会同步删除其配置记录。
+密钥加密密钥优先取环境变量 `USER_PROVIDER_ENCRYPTION_KEY`，未配置时由服务端持久化 `JWT_SECRET` 经域分离 SHA-256 派生；文本类型仅用于 `/api/v1/chat/completions` 与画布 Agent，音频类型仅用于 `/api/v1/audio/speech` 与画布 Agent `audio_generate`（统一 `byok:<providerId>:<model>`），均消耗 0 平台算力且全程经过公网 IP 校验客户端转发。删除用户时会同步删除其配置记录。
 
 ### agent_sessions / agent_messages / agent_runs / agent_steps / agent_events / agent_run_snapshots / agent_plan_steps
 

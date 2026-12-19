@@ -2,9 +2,12 @@ import { apiDelete, apiGet, apiPost } from "@/services/api/request";
 
 export const USER_TEXT_MODEL_PREFIX = "byok:";
 
+export type UserProviderModality = "text" | "audio";
+
 export type UserTextProvider = {
     id: string;
     userId: string;
+    modality?: UserProviderModality;
     name: string;
     baseUrl: string;
     apiKeyHint: string;
@@ -16,6 +19,7 @@ export type UserTextProvider = {
 
 export type SaveUserTextProviderPayload = {
     id?: string;
+    modality?: UserProviderModality;
     name: string;
     baseUrl: string;
     apiKey?: string;
@@ -25,10 +29,15 @@ export type SaveUserTextProviderPayload = {
 
 export type TestUserTextProviderPayload = {
     id?: string;
+    modality?: UserProviderModality;
     baseUrl?: string;
     apiKey?: string;
     model?: string;
 };
+
+export function normalizeUserProviderModality(modality?: string | null): UserProviderModality {
+    return modality?.trim().toLowerCase() === "audio" ? "audio" : "text";
+}
 
 export type TestUserTextProviderResult = {
     ok: boolean;

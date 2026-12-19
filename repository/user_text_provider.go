@@ -59,6 +59,7 @@ func SaveUserTextProvider(item model.UserTextProvider, isCreate bool, limit int)
 		result := tx.Model(&model.UserTextProvider{}).
 			Where("user_id = ? AND id = ?", item.UserID, item.ID).
 			Updates(map[string]any{
+				"modality":          item.Modality,
 				"name":              item.Name,
 				"base_url":          item.BaseURL,
 				"api_key_encrypted": item.APIKeyEncrypted,

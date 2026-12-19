@@ -5,6 +5,24 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## 成片合片原地更新、连贯性与配置弹窗自有文本/音频 API 接入
+
+- **成片原地更新与防误覆盖（`service/agent_film_tools.go`、`service/agent_media.go`、`web/src/app/(user)/canvas/[id]/canvas-client-page.tsx`）**：
+  - `video_compose` 新增可选 `replaceNodeId` 并在同轮再次合片（如视觉验收后裁切微调）时自动复用原成片节点 ID，避免画布堆积两个重复成片节点与交叉连线；`agentRunCanvas` 同步覆盖最新 `storageKey` 以便后续 `video_inspect` 验收新版成片，助手消息卡片按 `nodeId` 去重只保留最终成片。
+  - 修复点击成片节点「重试」时误走 `muse-video` AI 生视频把 FFmpeg 成片覆写成无关视频的问题：成片节点重试直接走 `recomposeVideoNode`（FFmpeg 0 算力重新合片并同步入边连线），隐藏成片节点悬浮栏的 AI「编辑」提示词入口、关闭其底部 AI 提示词浮层，并在刷新恢复逻辑中跳过把 `composeSpec` 节点误匹配到普通视频生成记录；媒体落地时统一清除残留 `errorDetails`。
+- **视觉验收精准化与同场景连贯性强化（`service/agent.go`、`service/agent_inspect.go`、`service/agent_skills/one-shot-film.md`）**：
+  - 自动注入的 `image.inspect` / `video.inspect` 改用该张图/该段视频自身的生成提示词作为首要验收标准（并在多轮短句续跑如「直接视频吧」时补全首轮创作目标），消除定妆设定图因“未画全整片剧情”被误判返工、以及续跑镜头丢失验收标准的问题。
+  - 在 `one-shot-film.md` 明确禁止同一地点连续镜头并行独立生视频，要求上镜完成后用 `video_extract_frame` 抽尾帧作为下镜首帧，跨镜回到同地点时传入前镜首帧锁定背景结构。
+- **配置弹窗内联接入自定义文本与音频 TTS API（`model/user_text_provider.go`、`service/user_text_provider.go`、`handler/ai.go`、`web/src/components/user-provider-editor-modal.tsx`、`web/src/components/layout/app-config-modal.tsx`）**：
+  - `user_text_providers` 新增 `modality`（`text` | `audio`），单用户上限提升至 20 条；`POST /api/v1/audio/speech` 与画布 Agent `audio_generate` 全面支持自有 OpenAI 兼容 TTS 模型（0 算力、SSRF 防护、支持测试连接与 `/models` 拉取）。
+  - 在画布顶部「配置与用户偏好」弹窗的「默认文本模型」与「默认音频模型」旁直接提供 `+ 自定义 API` 及当前自有接口快速管理（添加后自动选中并即时生效，无需跳离画布），并与个人中心「自有模型接口」共用编辑器弹窗。
+- **字幕排版修复与音轨响度均衡（`service/agent_film_tools.go`）**：
+  - 字号改按输出短边 `min(outW, outH) * 0.042` 计算（竖屏 `1080×1920` 收敛至 45px），拆分为逐行独立 `drawtext` 实现 FFmpeg 5.x 真正多行居中与柔和投影，竖屏底部安全区下移至 `85%`，折行去除行尾停顿逗号；`video_compose` 禁止字幕带「角色名：」「旁白：」前缀。
+  - 每个视频原声片段独立施加 `dynaudnorm` 与 25ms 首尾淡入淡出，消除跨镜音量陡升与硬切爆音。
+- **待人工验收**：
+  - 在画布「配置与用户偏好」弹窗中直接添加自定义文本 API 和自定义音频 TTS API，验证「测试连接」、自动设为默认、画布音频配置节点与 Agent `audio_generate` 0 算力出声。
+  - 用 9:16 竖屏新跑一条多镜「一句话成片」，核对同场景连续镜自动走抽尾帧续拍、验收裁切后只保留单个成片节点且无重复连线、点击成片「编辑合片」/「重新合片」不触发 AI 生视频、以及字幕居中/字号/音量均衡效果。
+
 ## 画布内灵感模板浏览与一键插入
 
 - **画布双入口直达**：在无限画布顶部栏（右上角「指挥中心」旁，极简扁平按钮）与底部工具栏（「素材库 / 我的素材」前，`Sparkles` 图标）新增「灵感模板」入口，随时在画布内打开浏览，无需离开当前项目。

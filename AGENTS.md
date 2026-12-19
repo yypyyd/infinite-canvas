@@ -113,6 +113,7 @@
 
 ## 生产部署与 Worker
 
+- 完成代码改动与对应文档更新后，默认直接提交本次改动并推送至 `main` 触发生产自动部署，随后跟进 GitHub Actions 与线上健康检查直至确认上线；不要询问用户是否上线或部署，除非用户明确要求暂不部署。
 - 新增必填部署配置时，同步提供可重复执行的自动化配置流程；可自动生成的服务端密钥自行生成并保留复用，外部服务密钥通过生产环境 Secrets 注入，不要默认用户已经配置。
 
 - 生产通过 GitHub Actions docker-image.yml → scripts/deploy-production.sh 部署到服务器；该脚本在 API 健康后启动 sibling 容器 infinite-canvas-video-worker（/app/video-worker）与 infinite-canvas-batch-worker（/app/batch-worker），共用同一镜像、.env 与 /app/data。

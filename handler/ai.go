@@ -263,17 +263,23 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 	var pricingResult service.PricingResult
 	isUserBYOK := false
 	if service.IsUserTextModelID(requestMeta.ModelName) {
-		if path != "/chat/completions" {
-			Fail(w, "自定义文本模型仅支持文本对话与画布 Agent")
+		requiredModality := ""
+		switch path {
+		case "/chat/completions":
+			requiredModality = "text"
+		case "/audio/speech":
+			requiredModality = "audio"
+		default:
+			Fail(w, "自定义模型仅支持文本对话、画布 Agent 与音频合成")
 			return
 		}
 		var byokErr error
-		selection, isUserBYOK, byokErr = service.ResolveUserTextModelChannel(user.ID, requestMeta.ModelName)
+		selection, isUserBYOK, byokErr = service.ResolveUserProviderModelChannel(user.ID, requestMeta.ModelName, requiredModality)
 		if byokErr != nil {
 			FailError(w, byokErr)
 			return
 		}
-		pricingResult = service.UserTextModelPricingResult(requestMeta.ModelName)
+		pricingResult = service.UserProviderModelPricingResult(requestMeta.ModelName, requiredModality)
 	} else {
 		var selectErr error
 		selection, selectErr = selectChannelForAIRequest(r, pricingRequest)

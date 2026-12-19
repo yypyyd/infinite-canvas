@@ -44,7 +44,7 @@ export async function requestAudioGeneration(config: AiConfig, prompt: string, o
         refreshRemoteUser(config);
         return response.data.type.startsWith("audio/") ? response.data : new Blob([response.data], { type: audioMimeType(format) });
     } catch (error) {
-        throw new Error(readAxiosError(error, "音频生成失败"));
+        throw new Error(await readAxiosError(error, "音频生成失败"));
     }
 }
 
@@ -69,10 +69,19 @@ async function assertAudioBlob(blob: Blob) {
     if (payload.error?.message) throw new Error(payload.error.message);
 }
 
-function readAxiosError(error: unknown, fallback: string) {
+async function readAxiosError(error: unknown, fallback: string) {
     if (axios.isCancel(error)) return "请求已取消";
-    if (axios.isAxiosError<{ error?: { message?: string }; msg?: string; code?: number }>(error)) {
+    if (axios.isAxiosError<{ error?: { message?: string }; msg?: string; code?: number } | Blob>(error)) {
         const responseData = error.response?.data;
+        if (responseData instanceof Blob) {
+            try {
+                const parsed = JSON.parse(await responseData.text()) as { error?: { message?: string }; msg?: string };
+                if (parsed.msg || parsed.error?.message) return parsed.msg || parsed.error?.message || fallback;
+            } catch {
+                // ignore non-json blob
+            }
+            return statusMessage(error.response?.status, fallback);
+        }
         return responseData?.msg || responseData?.error?.message || statusMessage(error.response?.status, fallback);
     }
     if (error instanceof DOMException && error.name === "AbortError") return "请求已取消";

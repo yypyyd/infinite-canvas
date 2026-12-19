@@ -1,12 +1,18 @@
 "use client";
 
-import { App, Button, Form, Input, Modal, Select } from "antd";
+import { useMutation } from "@tanstack/react-query";
+import { App, Button, Form, Input, Modal, Select, Tag } from "antd";
+import { PencilLine, Plus, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 
 import { ModelPicker } from "@/components/model-picker";
+import { UserProviderEditorModal } from "@/components/user-provider-editor-modal";
 import { audioFormatOptions, audioVoiceOptions, normalizeAudioSpeedValue } from "@/lib/audio-generation";
 import { normalizeImageCount } from "@/lib/image-utils";
+import { deleteUserTextProvider, formatUserTextModelId, normalizeUserProviderModality, type UserProviderModality, type UserTextProvider } from "@/services/api/user-text-providers";
 import { useConfigStore, useEffectiveConfig, type ModelCapability } from "@/stores/use-config-store";
+import { useUserStore } from "@/stores/use-user-store";
 
 type ModelGroup = {
     capability: ModelCapability;
@@ -23,14 +29,58 @@ const modelGroups: ModelGroup[] = [
 
 export function AppConfigModal() {
     const router = useRouter();
-    const { message } = App.useApp();
+    const { message, modal } = App.useApp();
+    const token = useUserStore((state) => state.token);
+    const userId = useUserStore((state) => state.user?.id || "");
     const config = useConfigStore((state) => state.config);
+    const userTextProviders = useConfigStore((state) => state.userTextProviders);
+    const setUserTextProviders = useConfigStore((state) => state.setUserTextProviders);
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const isConfigOpen = useConfigStore((state) => state.isConfigOpen);
     const shouldPromptContinue = useConfigStore((state) => state.shouldPromptContinue);
     const setConfigDialogOpen = useConfigStore((state) => state.setConfigDialogOpen);
     const clearPromptContinue = useConfigStore((state) => state.clearPromptContinue);
     const modelConfig = useEffectiveConfig();
+    const [providerModalOpen, setProviderModalOpen] = useState(false);
+    const [providerDefaultModality, setProviderDefaultModality] = useState<UserProviderModality>("text");
+    const [editingProvider, setEditingProvider] = useState<UserTextProvider | null>(null);
+
+    const deleteProviderMutation = useMutation({
+        mutationFn: (id: string) => deleteUserTextProvider(token, id),
+        onSuccess: (_, id) => {
+            setUserTextProviders(useConfigStore.getState().userTextProviders.filter((item) => item.id !== id));
+            message.success("自定义接口已删除");
+        },
+        onError: (error) => message.error(error instanceof Error ? error.message : "删除失败"),
+    });
+
+    const openCreateProvider = (modality: UserProviderModality) => {
+        if (!userId) {
+            message.warning("请先登录账号后再配置自定义 API");
+            return;
+        }
+        setEditingProvider(null);
+        setProviderDefaultModality(modality);
+        setProviderModalOpen(true);
+    };
+
+    const openEditProvider = (provider: UserTextProvider) => {
+        setEditingProvider(provider);
+        setProviderDefaultModality(normalizeUserProviderModality(provider.modality));
+        setProviderModalOpen(true);
+    };
+
+    const handleProviderSaved = (saved: UserTextProvider, isCreate: boolean) => {
+        if (!isCreate || !saved.enabled || !saved.models?.length) return;
+        const firstModelId = formatUserTextModelId(saved.id, saved.models[0]);
+        const modality = normalizeUserProviderModality(saved.modality);
+        if (modality === "audio") {
+            updateConfig("audioModel", firstModelId);
+        } else {
+            updateConfig("textModel", firstModelId);
+            updateConfig("model", firstModelId);
+        }
+    };
 
     const finishConfig = () => {
         setConfigDialogOpen(false);
@@ -40,82 +90,158 @@ export function AppConfigModal() {
     };
 
     return (
-        <Modal
-            title={
-                <div>
-                    <div className="text-base font-bold tracking-[-0.02em]">配置与用户偏好</div>
-                    <div className="mt-0.5 text-xs font-normal text-muted-foreground">模型和创作默认行为</div>
-                </div>
-            }
-            open={isConfigOpen}
-            width={960}
-            centered
-            onCancel={() => setConfigDialogOpen(false)}
-            styles={{ body: { maxHeight: "72vh", overflowY: "auto", paddingRight: 18 } }}
-            footer={
-                <Button type="primary" onClick={finishConfig}>
-                    完成
-                </Button>
-            }
-        >
-            <div className="pt-1">
-                <Form layout="vertical" requiredMark={false}>
-                    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                        {modelGroups.map((group) => (
-                            <Form.Item
-                                key={group.modelKey}
-                                label={
-                                    group.capability === "text" ? (
-                                        <span className="inline-flex w-full items-center justify-between gap-2">
-                                            <span>{group.defaultLabel}</span>
-                                            <button
-                                                type="button"
-                                                className="cursor-pointer border-0 bg-transparent p-0 text-primary hover:underline"
-                                                onClick={() => {
-                                                    setConfigDialogOpen(false);
-                                                    router.push("/account?tab=text-models");
-                                                }}
-                                            >
-                                                <span className="text-xs leading-4">接入自有模型</span>
-                                            </button>
-                                        </span>
-                                    ) : (
-                                        group.defaultLabel
-                                    )
-                                }
-                                className="mb-4"
-                            >
-                                <ModelPicker config={modelConfig} value={modelConfig[group.modelKey]} onChange={(model) => updateConfig(group.modelKey, model)} capability={group.capability} fullWidth />
+        <>
+            <Modal
+                title={
+                    <div>
+                        <div className="text-base font-bold tracking-[-0.02em]">配置与用户偏好</div>
+                        <div className="mt-0.5 text-xs font-normal text-muted-foreground">模型和创作默认行为</div>
+                    </div>
+                }
+                open={isConfigOpen}
+                width={960}
+                centered
+                onCancel={() => setConfigDialogOpen(false)}
+                styles={{ body: { maxHeight: "72vh", overflowY: "auto", paddingRight: 18 } }}
+                footer={
+                    <Button type="primary" onClick={finishConfig}>
+                        完成
+                    </Button>
+                }
+            >
+                <div className="pt-1">
+                    <Form layout="vertical" requiredMark={false}>
+                        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+                            {modelGroups.map((group) => {
+                                const supportsBYOK = group.capability === "text" || group.capability === "audio";
+                                return (
+                                    <Form.Item
+                                        key={group.modelKey}
+                                        label={
+                                            supportsBYOK ? (
+                                                <span className="inline-flex w-full items-center justify-between gap-2">
+                                                    <span>{group.defaultLabel}</span>
+                                                    <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-primary hover:underline" onClick={() => openCreateProvider(group.capability as UserProviderModality)}>
+                                                        <span className="text-xs leading-4">+ 自定义 API</span>
+                                                    </button>
+                                                </span>
+                                            ) : (
+                                                group.defaultLabel
+                                            )
+                                        }
+                                        className="mb-4"
+                                    >
+                                        <ModelPicker config={modelConfig} value={modelConfig[group.modelKey]} onChange={(model) => updateConfig(group.modelKey, model)} capability={group.capability} fullWidth />
+                                    </Form.Item>
+                                );
+                            })}
+                        </div>
+
+                        {userId ? (
+                            <div className="mb-5 rounded-xl border border-border/80 bg-muted/30 px-3.5 py-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span className="text-xs font-semibold text-foreground">自定义文本 / 音频 API</span>
+                                        <span className="text-xs text-muted-foreground">服务端加密保存，调用不消耗平台算力</span>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <Button size="small" icon={<Plus className="size-3.5" />} onClick={() => openCreateProvider("text")}>
+                                            文本 API
+                                        </Button>
+                                        <Button size="small" icon={<Plus className="size-3.5" />} onClick={() => openCreateProvider("audio")}>
+                                            音频 API
+                                        </Button>
+                                        <button
+                                            type="button"
+                                            className="cursor-pointer border-0 bg-transparent p-0 text-muted-foreground hover:text-primary hover:underline"
+                                            onClick={() => {
+                                                setConfigDialogOpen(false);
+                                                router.push("/account?tab=text-models");
+                                            }}
+                                        >
+                                            <span className="text-xs leading-4">完整管理</span>
+                                        </button>
+                                    </div>
+                                </div>
+                                {userTextProviders.length > 0 ? (
+                                    <div className="mt-2.5 flex flex-wrap gap-2">
+                                        {userTextProviders.map((provider) => {
+                                            const modality = normalizeUserProviderModality(provider.modality);
+                                            return (
+                                                <div key={provider.id} className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-xs">
+                                                    <Tag className="m-0" color={modality === "audio" ? "cyan" : "purple"}>
+                                                        {modality === "audio" ? "音频" : "文本"}
+                                                    </Tag>
+                                                    <span className="max-w-[140px] truncate font-medium">{provider.name}</span>
+                                                    <span className="text-[11px] text-muted-foreground">{provider.models?.length || 0} 个模型</span>
+                                                    {!provider.enabled ? <Tag className="m-0">停用</Tag> : null}
+                                                    <button type="button" className="ml-0.5 cursor-pointer border-0 bg-transparent p-0.5 text-muted-foreground hover:text-foreground" onClick={() => openEditProvider(provider)} aria-label="编辑">
+                                                        <PencilLine className="size-3.5" />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className="cursor-pointer border-0 bg-transparent p-0.5 text-muted-foreground hover:text-destructive"
+                                                        onClick={() =>
+                                                            modal.confirm({
+                                                                title: `删除接口「${provider.name}」？`,
+                                                                content: "删除后，使用该接口下模型的节点需重新选择其他模型。",
+                                                                okText: "确认删除",
+                                                                cancelText: "取消",
+                                                                okButtonProps: { danger: true },
+                                                                onOk: () => deleteProviderMutation.mutateAsync(provider.id),
+                                                            })
+                                                        }
+                                                        aria-label="删除"
+                                                    >
+                                                        <Trash2 className="size-3.5" />
+                                                    </button>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                ) : null}
+                            </div>
+                        ) : null}
+
+                        <div className="grid gap-4 md:grid-cols-4">
+                            <Form.Item label="画布默认生图张数" extra="新建画布生图和配置节点默认使用，单个节点仍可单独覆盖。" className="mb-4">
+                                <Input type="number" min={1} max={15} value={config.canvasImageCount} onChange={(event) => updateConfig("canvasImageCount", String(normalizeImageCount(event.target.value, 15, 3)))} />
                             </Form.Item>
-                        ))}
-                    </div>
-                    <div className="grid gap-4 md:grid-cols-4">
-                        <Form.Item label="画布默认生图张数" extra="新建画布生图和配置节点默认使用，单个节点仍可单独覆盖。" className="mb-4">
-                            <Input type="number" min={1} max={15} value={config.canvasImageCount} onChange={(event) => updateConfig("canvasImageCount", String(normalizeImageCount(event.target.value, 15, 3)))} />
+                            <Form.Item label="默认音频声音" className="mb-4">
+                                <Select value={config.audioVoice} options={audioVoiceOptions} onChange={(value) => updateConfig("audioVoice", value)} />
+                            </Form.Item>
+                            <Form.Item label="默认音频格式" className="mb-4">
+                                <Select value={config.audioFormat} options={audioFormatOptions} onChange={(value) => updateConfig("audioFormat", value)} />
+                            </Form.Item>
+                            <Form.Item label="默认音频语速" className="mb-4">
+                                <Input
+                                    type="number"
+                                    min={0.25}
+                                    max={4}
+                                    step={0.05}
+                                    value={config.audioSpeed}
+                                    onChange={(event) => updateConfig("audioSpeed", event.target.value)}
+                                    onBlur={(event) => updateConfig("audioSpeed", normalizeAudioSpeedValue(event.target.value))}
+                                />
+                            </Form.Item>
+                        </div>
+                        <Form.Item label="默认音频指令" className="mb-4">
+                            <Input.TextArea rows={2} value={config.audioInstructions} placeholder="例如：自然、温暖、适合旁白。" onChange={(event) => updateConfig("audioInstructions", event.target.value)} />
                         </Form.Item>
-                        <Form.Item label="默认音频声音" className="mb-4">
-                            <Select value={config.audioVoice} options={audioVoiceOptions} onChange={(value) => updateConfig("audioVoice", value)} />
-                        </Form.Item>
-                        <Form.Item label="默认音频格式" className="mb-4">
-                            <Select value={config.audioFormat} options={audioFormatOptions} onChange={(value) => updateConfig("audioFormat", value)} />
-                        </Form.Item>
-                        <Form.Item label="默认音频语速" className="mb-4">
-                            <Input
-                                type="number"
-                                min={0.25}
-                                max={4}
-                                step={0.05}
-                                value={config.audioSpeed}
-                                onChange={(event) => updateConfig("audioSpeed", event.target.value)}
-                                onBlur={(event) => updateConfig("audioSpeed", normalizeAudioSpeedValue(event.target.value))}
-                            />
-                        </Form.Item>
-                    </div>
-                    <Form.Item label="默认音频指令" className="mb-4">
-                        <Input.TextArea rows={2} value={config.audioInstructions} placeholder="例如：自然、温暖、适合旁白。" onChange={(event) => updateConfig("audioInstructions", event.target.value)} />
-                    </Form.Item>
-                </Form>
-            </div>
-        </Modal>
+                    </Form>
+                </div>
+            </Modal>
+
+            <UserProviderEditorModal
+                open={providerModalOpen}
+                defaultModality={providerDefaultModality}
+                editing={editingProvider}
+                onClose={() => {
+                    setProviderModalOpen(false);
+                    setEditingProvider(null);
+                }}
+                onSaved={handleProviderSaved}
+            />
+        </>
     );
 }

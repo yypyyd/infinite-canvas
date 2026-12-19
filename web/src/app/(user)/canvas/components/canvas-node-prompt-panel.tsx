@@ -79,7 +79,7 @@ export function CanvasNodePromptPanel({
     const hasImageContent = node.type === CanvasNodeType.Image && Boolean(node.metadata?.content);
     const isEditingExistingContent = hasTextContent || hasImageContent;
     const [prompt, setPrompt] = useState(() => resolvePromptDraft(node, isEditingExistingContent));
-    const isCurrentBYOK = mode === "text" && isUserTextModelId(config.model);
+    const isCurrentBYOK = (mode === "text" || mode === "audio") && isUserTextModelId(config.model);
     const creditQuote = requestCreditQuote({
         pricingRules,
         specPricing,

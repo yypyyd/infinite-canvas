@@ -31,7 +31,7 @@ import (
 
 const (
 	UserTextModelPrefix       = "byok:"
-	userTextProviderMaxCount  = 10
+	userTextProviderMaxCount  = 20
 	userTextProviderMaxModels = 50
 	userTextProviderKeyPrefix = "v1:"
 )
@@ -55,19 +55,21 @@ var (
 )
 
 type SaveUserTextProviderInput struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	BaseURL string   `json:"baseUrl"`
-	APIKey  string   `json:"apiKey"`
-	Models  []string `json:"models"`
-	Enabled *bool    `json:"enabled"`
+	ID       string   `json:"id"`
+	Modality string   `json:"modality"`
+	Name     string   `json:"name"`
+	BaseURL  string   `json:"baseUrl"`
+	APIKey   string   `json:"apiKey"`
+	Models   []string `json:"models"`
+	Enabled  *bool    `json:"enabled"`
 }
 
 type TestUserTextProviderInput struct {
-	ID      string `json:"id"`
-	BaseURL string `json:"baseUrl"`
-	APIKey  string `json:"apiKey"`
-	Model   string `json:"model"`
+	ID       string `json:"id"`
+	Modality string `json:"modality"`
+	BaseURL  string `json:"baseUrl"`
+	APIKey   string `json:"apiKey"`
+	Model    string `json:"model"`
 }
 
 type TestUserTextProviderResult struct {
@@ -157,18 +159,33 @@ func NewUserTextProviderHTTPClient(timeout time.Duration) *http.Client {
 	}
 }
 
+func normalizeUserProviderModality(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), "audio") {
+		return "audio"
+	}
+	return "text"
+}
+
 func ListUserTextProviders(user model.AuthUser) ([]model.UserTextProvider, error) {
 	if user.ID == "" || user.Role == model.UserRoleGuest {
 		return []model.UserTextProvider{}, nil
 	}
-	return repository.ListUserTextProviders(user.ID)
+	items, err := repository.ListUserTextProviders(user.ID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		items[i].Modality = normalizeUserProviderModality(items[i].Modality)
+	}
+	return items, nil
 }
 
 func SaveUserTextProvider(ctx context.Context, user model.AuthUser, input SaveUserTextProviderInput) (model.UserTextProvider, error) {
 	if user.ID == "" || user.Role == model.UserRoleGuest {
-		return model.UserTextProvider{}, safeMessageError{message: "请先登录账号后再配置自有文本模型"}
+		return model.UserTextProvider{}, safeMessageError{message: "请先登录账号后再配置自有模型接口"}
 	}
 	id := strings.TrimSpace(input.ID)
+	modality := normalizeUserProviderModality(input.Modality)
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
 		return model.UserTextProvider{}, safeMessageError{message: "请填写接口名称"}
@@ -211,6 +228,7 @@ func SaveUserTextProvider(ctx context.Context, user model.AuthUser, input SaveUs
 		item = model.UserTextProvider{
 			ID:              newProviderID,
 			UserID:          user.ID,
+			Modality:        modality,
 			Name:            name,
 			BaseURL:         baseURL,
 			APIKeyEncrypted: encrypted,
@@ -226,7 +244,10 @@ func SaveUserTextProvider(ctx context.Context, user model.AuthUser, input SaveUs
 			return model.UserTextProvider{}, getErr
 		}
 		if !exists {
-			return model.UserTextProvider{}, safeMessageError{message: "自定义文本模型配置不存在"}
+			return model.UserTextProvider{}, safeMessageError{message: "自定义模型配置不存在"}
+		}
+		if strings.TrimSpace(input.Modality) == "" {
+			modality = normalizeUserProviderModality(existing.Modality)
 		}
 		encrypted := existing.APIKeyEncrypted
 		hint := existing.APIKeyHint
@@ -240,6 +261,7 @@ func SaveUserTextProvider(ctx context.Context, user model.AuthUser, input SaveUs
 		item = model.UserTextProvider{
 			ID:              existing.ID,
 			UserID:          user.ID,
+			Modality:        modality,
 			Name:            name,
 			BaseURL:         baseURL,
 			APIKeyEncrypted: encrypted,
@@ -253,10 +275,10 @@ func SaveUserTextProvider(ctx context.Context, user model.AuthUser, input SaveUs
 
 	saved, err := repository.SaveUserTextProvider(item, isCreate, userTextProviderMaxCount)
 	if errors.Is(err, repository.ErrUserTextProviderLimit) {
-		return model.UserTextProvider{}, safeMessageError{message: fmt.Sprintf("最多可配置 %d 个自有文本模型接口", userTextProviderMaxCount)}
+		return model.UserTextProvider{}, safeMessageError{message: fmt.Sprintf("最多可配置 %d 个自有模型接口", userTextProviderMaxCount)}
 	}
 	if errors.Is(err, repository.ErrUserTextProviderNotFound) {
-		return model.UserTextProvider{}, safeMessageError{message: "自定义文本模型配置不存在"}
+		return model.UserTextProvider{}, safeMessageError{message: "自定义模型配置不存在"}
 	}
 	return saved, err
 }
@@ -282,13 +304,17 @@ func TestUserTextProvider(ctx context.Context, user model.AuthUser, input TestUs
 	}
 	baseURLRaw := strings.TrimSpace(input.BaseURL)
 	apiKey := strings.TrimSpace(input.APIKey)
-	if id := strings.TrimSpace(input.ID); id != "" && (apiKey == "" || baseURLRaw == "") {
+	modality := normalizeUserProviderModality(input.Modality)
+	if id := strings.TrimSpace(input.ID); id != "" && (apiKey == "" || baseURLRaw == "" || strings.TrimSpace(input.Modality) == "") {
 		existing, exists, err := repository.GetUserTextProvider(user.ID, id)
 		if err != nil {
 			return TestUserTextProviderResult{}, err
 		}
 		if !exists {
-			return TestUserTextProviderResult{}, safeMessageError{message: "自定义文本模型配置不存在"}
+			return TestUserTextProviderResult{}, safeMessageError{message: "自定义模型配置不存在"}
+		}
+		if strings.TrimSpace(input.Modality) == "" {
+			modality = normalizeUserProviderModality(existing.Modality)
 		}
 		if baseURLRaw == "" {
 			baseURLRaw = existing.BaseURL
@@ -317,6 +343,21 @@ func TestUserTextProvider(ctx context.Context, user model.AuthUser, input TestUs
 	}
 	testModel := strings.TrimSpace(input.Model)
 	if testModel != "" {
+		if modality == "audio" {
+			if speechErr := probeUserProviderAudioSpeech(ctx, client, baseURL, apiKey, testModel); speechErr != nil {
+				return TestUserTextProviderResult{}, speechErr
+			}
+			msg := fmt.Sprintf("音频模型 %s 语音合成测试通过", testModel)
+			if len(models) > 0 {
+				msg = fmt.Sprintf("音频模型 %s 语音合成测试通过，同时拉取到 %d 个可用模型", testModel, len(models))
+			}
+			return TestUserTextProviderResult{
+				OK:        true,
+				LatencyMs: time.Since(started).Milliseconds(),
+				Models:    models,
+				Message:   msg,
+			}, nil
+		}
 		if chatErr := probeUserProviderChatCompletion(ctx, client, baseURL, apiKey, testModel); chatErr != nil {
 			return TestUserTextProviderResult{}, chatErr
 		}
@@ -351,23 +392,36 @@ func TestUserTextProvider(ctx context.Context, user model.AuthUser, input TestUs
 // ResolveUserTextModelChannel 解析用户自有文本模型标识 `byok:<providerId>:<upstreamModel>`；
 // 非自有模型返回 (_, false, nil) 交由平台渠道继续处理。
 func ResolveUserTextModelChannel(userID, modelID string) (ModelChannelSelection, bool, error) {
+	return ResolveUserProviderModelChannel(userID, modelID, "text")
+}
+
+// ResolveUserProviderModelChannel 按模态（text / audio）解析用户自有模型标识 `byok:<providerId>:<upstreamModel>`。
+func ResolveUserProviderModelChannel(userID, modelID, requiredModality string) (ModelChannelSelection, bool, error) {
 	if !IsUserTextModelID(modelID) {
 		return ModelChannelSelection{}, false, nil
 	}
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
-		return ModelChannelSelection{}, true, safeMessageError{message: "未登录，无法使用自定义文本模型"}
+		return ModelChannelSelection{}, true, safeMessageError{message: "未登录，无法使用自定义模型"}
 	}
 	providerID, upstreamModel, ok := ParseUserTextModelID(modelID)
 	if !ok {
-		return ModelChannelSelection{}, true, safeMessageError{message: "自定义文本模型格式无效"}
+		return ModelChannelSelection{}, true, safeMessageError{message: "自定义模型格式无效"}
 	}
 	provider, exists, err := repository.GetUserTextProvider(userID, providerID)
 	if err != nil {
 		return ModelChannelSelection{}, true, err
 	}
 	if !exists || !provider.Enabled {
-		return ModelChannelSelection{}, true, safeMessageError{message: "自定义文本模型不存在或已停用，请在个人中心检查配置"}
+		return ModelChannelSelection{}, true, safeMessageError{message: "自定义模型不存在或已停用，请在模型配置中检查"}
+	}
+	expected := normalizeUserProviderModality(requiredModality)
+	actual := normalizeUserProviderModality(provider.Modality)
+	if actual != expected {
+		if expected == "audio" {
+			return ModelChannelSelection{}, true, safeMessageError{message: "该自定义接口为文本模型，无法用于音频合成"}
+		}
+		return ModelChannelSelection{}, true, safeMessageError{message: "该自定义接口为音频模型，无法用于文本对话"}
 	}
 	matched := false
 	for _, item := range provider.Models {
@@ -377,7 +431,7 @@ func ResolveUserTextModelChannel(userID, modelID string) (ModelChannelSelection,
 		}
 	}
 	if !matched {
-		return ModelChannelSelection{}, true, safeMessageError{message: "该模型未在自定义接口的模型列表中，请在个人中心检查配置"}
+		return ModelChannelSelection{}, true, safeMessageError{message: "该模型未在自定义接口的模型列表中，请在模型配置中检查"}
 	}
 	baseURL, err := normalizeAndValidateUserProviderURL(provider.BaseURL)
 	if err != nil {
@@ -385,7 +439,7 @@ func ResolveUserTextModelChannel(userID, modelID string) (ModelChannelSelection,
 	}
 	apiKey, err := decryptUserProviderAPIKey(userID, provider.APIKeyEncrypted)
 	if err != nil {
-		return ModelChannelSelection{}, true, safeMessageError{message: "自定义文本模型 API Key 解密失败，请在个人中心重新保存"}
+		return ModelChannelSelection{}, true, safeMessageError{message: "自定义模型 API Key 解密失败，请重新保存"}
 	}
 	return ModelChannelSelection{
 		Channel: model.ModelChannel{
@@ -402,15 +456,43 @@ func ResolveUserTextModelChannel(userID, modelID string) (ModelChannelSelection,
 	}, true, nil
 }
 
+func FirstEnabledUserProviderModel(userID, modality string) string {
+	items, err := repository.ListUserTextProviders(strings.TrimSpace(userID))
+	if err != nil {
+		return ""
+	}
+	target := normalizeUserProviderModality(modality)
+	for _, item := range items {
+		if !item.Enabled || normalizeUserProviderModality(item.Modality) != target {
+			continue
+		}
+		for _, m := range item.Models {
+			if trimmed := strings.TrimSpace(m); trimmed != "" {
+				return UserTextModelPrefix + item.ID + ":" + trimmed
+			}
+		}
+	}
+	return ""
+}
+
 func UserTextModelPricingResult(modelID string) PricingResult {
+	return UserProviderModelPricingResult(modelID, "text")
+}
+
+func UserProviderModelPricingResult(modelID, modality string) PricingResult {
+	normalized := normalizeUserProviderModality(modality)
+	operation := "completion"
+	if normalized == "audio" {
+		operation = "speech"
+	}
 	return PricingResult{
 		Credits:        0,
 		EffectiveRatio: 0,
 		Source:         "user_byok",
 		Snapshot: model.PricingSnapshot{
 			Model:     strings.TrimSpace(modelID),
-			Modality:  "text",
-			Operation: "completion",
+			Modality:  normalized,
+			Operation: operation,
 			Unit:      "request",
 			Quantity:  1,
 			Source:    "user_byok",
@@ -510,6 +592,43 @@ func probeUserProviderChatCompletion(ctx context.Context, client *http.Client, b
 	return nil
 }
 
+func probeUserProviderAudioSpeech(ctx context.Context, client *http.Client, baseURL, apiKey, modelName string) error {
+	payload, err := json.Marshal(map[string]any{
+		"model":           modelName,
+		"input":           "你好",
+		"voice":           "alloy",
+		"response_format": "mp3",
+	})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, BuildUserTextProviderURL(baseURL, "/audio/speech"), bytes.NewReader(payload))
+	if err != nil {
+		return safeMessageError{message: "无法构建语音合成测试请求"}
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return safeMessageError{message: "无法连接到接口：" + ScrubSecretText(err.Error(), apiKey)}
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return safeMessageError{message: "读取语音合成测试响应失败"}
+	}
+	if resp.StatusCode >= http.StatusBadRequest {
+		return safeMessageError{message: errtext.HTTP(resp.StatusCode, body, apiKey)}
+	}
+	if len(body) == 0 {
+		return safeMessageError{message: "语音合成接口返回空数据"}
+	}
+	if errMsg := agentAudioErrorMessage(body); errMsg != "" {
+		return safeMessageError{message: ScrubSecretText(errMsg, apiKey)}
+	}
+	return nil
+}
+
 func normalizeUserProviderModels(raw []string) ([]string, error) {
 	seen := make(map[string]struct{}, len(raw))
 	models := make([]string, 0, len(raw))
@@ -579,6 +698,8 @@ func normalizeAndValidateUserProviderURL(raw string) (string, error) {
 	lowerPath := strings.ToLower(parsed.Path)
 	if strings.HasSuffix(lowerPath, "/chat/completions") {
 		parsed.Path = parsed.Path[:len(parsed.Path)-len("/chat/completions")]
+	} else if strings.HasSuffix(lowerPath, "/audio/speech") {
+		parsed.Path = parsed.Path[:len(parsed.Path)-len("/audio/speech")]
 	} else if strings.HasSuffix(lowerPath, "/models") {
 		parsed.Path = parsed.Path[:len(parsed.Path)-len("/models")]
 	}

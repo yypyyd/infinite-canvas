@@ -3472,6 +3472,7 @@ function InfiniteCanvasPage() {
             pricingRules,
             restoreNodePromptDraft,
             startGenerationRequest,
+            recomposeVideoNode,
             startImageGenerationRecord,
             startVideoGenerationRecord,
         ],
@@ -3641,8 +3642,78 @@ function InfiniteCanvasPage() {
         [effectiveConfig, focusCanvasNodes, handleGenerateNode, isAiConfigReady, message, openConfigDialog, videoCreativeTarget?.nodeId],
     );
 
+    const recomposeVideoNode = useCallback(
+        async (target: CanvasNodeData, overrideSpec?: CanvasComposeSpec) => {
+            const spec = overrideSpec ?? target.metadata?.composeSpec;
+            if (!spec?.clips?.length) {
+                message.warning("该视频节点没有可重新合片的分镜配方");
+                return;
+            }
+            const byId = new Map(nodesRef.current.map((item) => [item.id, item]));
+            const resolvedClips = [];
+            for (let i = 0; i < spec.clips.length; i++) {
+                const clip = spec.clips[i];
+                const sourceNode = byId.get(clip.nodeId);
+                const storageKey = sourceNode?.metadata?.storageKey || clip.storageKey;
+                if (!storageKey) {
+                    message.error(`第 ${i + 1} 个分镜素材缺失或尚未保存，无法重新合片`);
+                    return;
+                }
+                const kind: "video" | "image" = sourceNode?.type === CanvasNodeType.Image ? "image" : sourceNode?.type === CanvasNodeType.Video ? "video" : clip.kind || (storageKey.startsWith("image:") ? "image" : "video");
+                const voiceNode = clip.voiceNodeId ? byId.get(clip.voiceNodeId) : undefined;
+                resolvedClips.push({
+                    ...clip,
+                    kind,
+                    storageKey,
+                    voiceStorageKey: voiceNode?.metadata?.storageKey || clip.voiceStorageKey,
+                });
+            }
+            const bgmNode = spec.bgmNodeId ? byId.get(spec.bgmNodeId) : undefined;
+            const requestSpec = { ...spec, clips: resolvedClips, bgmStorageKey: bgmNode?.metadata?.storageKey || spec.bgmStorageKey };
+            setComposeTargetNodeId(null);
+            setNodes((prev) => prev.map((item) => (item.id === target.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_LOADING, errorDetails: undefined } } : item)));
+            const hide = message.loading("正在按最新分镜重新合成成片…", 0);
+            try {
+                const composed = await requestCanvasCompose(requestSpec);
+                const stored = { ...(await storedMediaFile(composed.storageKey)), width: composed.width || target.metadata?.naturalWidth, height: composed.height || target.metadata?.naturalHeight, durationMs: composed.durationMs };
+                const nextSize = fitNodeSize(stored.width || 1280, stored.height || 720, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
+                const composeSources = [...new Set([...composed.spec.clips.flatMap((clip) => [clip.nodeId, ...(clip.voiceNodeId ? [clip.voiceNodeId] : [])]), ...(composed.spec.bgmNodeId ? [composed.spec.bgmNodeId] : [])])];
+                const nextNodes = nodesRef.current.map((item) =>
+                    item.id === target.id ? { ...item, width: nextSize.width, height: nextSize.height, metadata: { ...item.metadata, ...videoMetadata(stored), errorDetails: undefined, composeSpec: composed.spec, sourceNodeIds: composeSources } } : item,
+                );
+                const sourceSet = new Set(composeSources);
+                const baseConnections = connectionsRef.current.filter((connection) => connection.toNodeId !== target.id || sourceSet.has(connection.fromNodeId));
+                const existingKeys = new Set(baseConnections.map((connection) => `${connection.fromNodeId}:${connection.toNodeId}`));
+                const addedConnections = composeSources.flatMap((sourceNodeId) => {
+                    const connection = normalizeConnection(sourceNodeId, target.id, nextNodes, "source");
+                    if (!connection || existingKeys.has(`${connection.fromNodeId}:${connection.toNodeId}`)) return [];
+                    existingKeys.add(`${connection.fromNodeId}:${connection.toNodeId}`);
+                    return [{ id: nanoid(), ...connection }];
+                });
+                const nextConnections = [...baseConnections, ...addedConnections];
+                nodesRef.current = nextNodes;
+                connectionsRef.current = nextConnections;
+                setNodes(nextNodes);
+                setConnections(nextConnections);
+                await flushActiveWorkspaceChanges().catch(() => {});
+                message.success("已按最新分镜重新合成成片");
+            } catch (error) {
+                const errMsg = error instanceof Error ? error.message : "重新合片失败";
+                setNodes((prev) => prev.map((item) => (item.id === target.id ? { ...item, metadata: { ...item.metadata, status: item.metadata?.content ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR, errorDetails: errMsg } } : item)));
+                message.error(errMsg);
+            } finally {
+                hide();
+            }
+        },
+        [message],
+    );
+
     const handleRetryNode = useCallback(
         async (node: CanvasNodeData) => {
+            if (node.type === CanvasNodeType.Video && node.metadata?.composeSpec?.clips?.length) {
+                await recomposeVideoNode(node);
+                return;
+            }
             const sourceNode = findRetrySourceNode(node.id, nodesRef.current, connectionsRef.current) || node;
             const batchRoot = node.metadata?.batchRootId ? nodesRef.current.find((item) => item.id === node.metadata?.batchRootId) : null;
             const savedImageMetadata = node.type === CanvasNodeType.Image ? { ...batchRoot?.metadata, ...node.metadata } : undefined;
@@ -3818,6 +3889,7 @@ function InfiniteCanvasPage() {
             openConfigDialog,
             pricingRules,
             startGenerationRequest,
+            recomposeVideoNode,
             startImageGenerationRecord,
             startVideoGenerationRecord,
         ],
@@ -3890,9 +3962,12 @@ function InfiniteCanvasPage() {
             const nodeType = type === "image" ? CanvasNodeType.Image : type === "audio" ? CanvasNodeType.Audio : CanvasNodeType.Video;
             const expectedCount = type === "image" ? Math.max(1, Math.min(16, Math.round(count) || normalizeImageCount(count))) : 1;
             const spec = NODE_DEFAULT_SIZE[nodeType];
-            const existing = nodesRef.current
-                .filter((node) => node.type === nodeType && node.metadata?.agentRunId === runId && node.metadata?.agentToolCallId === callId)
-                .sort((left, right) => (left.metadata?.agentGenerationIndex || 0) - (right.metadata?.agentGenerationIndex || 0));
+            const replaceTarget = type === "video" && composeSpec && nodeIds?.length ? nodesRef.current.find((node) => node.type === CanvasNodeType.Video && node.id === nodeIds[0]) : undefined;
+            const existing = replaceTarget
+                ? [replaceTarget]
+                : nodesRef.current
+                      .filter((node) => node.type === nodeType && node.metadata?.agentRunId === runId && node.metadata?.agentToolCallId === callId)
+                      .sort((left, right) => (left.metadata?.agentGenerationIndex || 0) - (right.metadata?.agentGenerationIndex || 0));
             const sources = nodesRef.current.filter((node) => sourceNodeIds.includes(node.id));
             const center = getCanvasCenter();
             const gap = 36;
@@ -3929,11 +4004,19 @@ function InfiniteCanvasPage() {
             });
             const existingIds = new Set(existing.map((node) => node.id));
             const refreshed = nodesRef.current.map((node) =>
-                existingIds.has(node.id) && !node.metadata?.content ? { ...node, metadata: { ...node.metadata, prompt, status: NODE_STATUS_LOADING, errorDetails: undefined, generationRecordId, sourceNodeIds } } : node,
+                existingIds.has(node.id) && (replaceTarget?.id === node.id || !node.metadata?.content)
+                    ? {
+                          ...node,
+                          title: replaceTarget?.id === node.id ? prompt.slice(0, 32) || node.title : node.title,
+                          metadata: { ...node.metadata, prompt, status: NODE_STATUS_LOADING, errorDetails: undefined, generationRecordId, composeSpec: composeSpec ?? node.metadata?.composeSpec, agentRunId: runId, agentToolCallId: callId, sourceNodeIds },
+                      }
+                    : node,
             );
             const nextNodes = [...refreshed, ...created];
             const targets = nextNodes.filter((node) => node.type === nodeType && node.metadata?.agentRunId === runId && node.metadata?.agentToolCallId === callId).slice(0, expectedCount);
-            const connectionKeys = new Set(connectionsRef.current.map((connection) => `${connection.fromNodeId}:${connection.toNodeId}`));
+            const sourceSet = new Set(sourceNodeIds);
+            const baseConnections = replaceTarget ? connectionsRef.current.filter((connection) => connection.toNodeId !== replaceTarget.id || sourceSet.has(connection.fromNodeId)) : connectionsRef.current;
+            const connectionKeys = new Set(baseConnections.map((connection) => `${connection.fromNodeId}:${connection.toNodeId}`));
             const createdConnections = targets.flatMap((target) =>
                 sourceNodeIds.flatMap((sourceNodeId) => {
                     const connection = normalizeConnection(sourceNodeId, target.id, nextNodes, "source");
@@ -3942,7 +4025,7 @@ function InfiniteCanvasPage() {
                     return [{ id: nanoid(), ...connection }];
                 }),
             );
-            const nextConnections = [...connectionsRef.current, ...createdConnections];
+            const nextConnections = [...baseConnections, ...createdConnections];
             nodesRef.current = nextNodes;
             connectionsRef.current = nextConnections;
             setNodes(nextNodes);
@@ -4036,6 +4119,7 @@ function InfiniteCanvasPage() {
                     metadata: {
                         ...placeholder?.metadata,
                         ...imageMetadata({ ...storedImage, width: meta.width, height: meta.height }),
+                        errorDetails: undefined,
                         prompt: image.prompt,
                         agentRunId: image.agentRunId,
                         agentToolCallId: image.agentToolCallId,
@@ -4084,7 +4168,9 @@ function InfiniteCanvasPage() {
             const center = getCanvasCenter();
             const selected = nodesRef.current.filter((node) => video.sourceNodeIds?.includes(node.id));
             const nodeSize = fitNodeSize(video.width || 1280, video.height || 720, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
-            const placeholder = nodesRef.current.find((node) => node.type === CanvasNodeType.Video && node.metadata?.agentRunId === video.agentRunId && node.metadata?.agentToolCallId === video.agentToolCallId);
+            const placeholder =
+                nodesRef.current.find((node) => node.type === CanvasNodeType.Video && node.metadata?.agentRunId === video.agentRunId && node.metadata?.agentToolCallId === video.agentToolCallId) ||
+                (video.nodeId ? nodesRef.current.find((node) => node.type === CanvasNodeType.Video && node.id === video.nodeId) : undefined);
             const position = placeholder
                 ? { x: placeholder.position.x + placeholder.width / 2 - nodeSize.width / 2, y: placeholder.position.y + placeholder.height / 2 - nodeSize.height / 2 }
                 : selected.length
@@ -4100,6 +4186,7 @@ function InfiniteCanvasPage() {
                 metadata: {
                     ...placeholder?.metadata,
                     ...videoMetadata(video),
+                    errorDetails: undefined,
                     prompt: video.prompt,
                     durationMs: video.durationMs ?? placeholder?.metadata?.durationMs,
                     composeSpec: video.composeSpec ?? placeholder?.metadata?.composeSpec,
@@ -4110,14 +4197,16 @@ function InfiniteCanvasPage() {
                 },
             };
             const nextNodes = placeholder ? nodesRef.current.map((item) => (item.id === placeholder.id ? node : item)) : [...nodesRef.current, node];
-            const existingConnections = new Set(connectionsRef.current.map((connection) => `${connection.fromNodeId}:${connection.toNodeId}`));
+            const sourceSet = new Set(video.sourceNodeIds || []);
+            const baseConnections = video.composeSpec ? connectionsRef.current.filter((connection) => connection.toNodeId !== node.id || sourceSet.has(connection.fromNodeId)) : connectionsRef.current;
+            const existingConnections = new Set(baseConnections.map((connection) => `${connection.fromNodeId}:${connection.toNodeId}`));
             const createdConnections = (video.sourceNodeIds || []).flatMap((sourceNodeId) => {
                 const connection = normalizeConnection(sourceNodeId, node.id, nextNodes, "source");
                 if (!connection || existingConnections.has(`${connection.fromNodeId}:${connection.toNodeId}`)) return [];
                 existingConnections.add(`${connection.fromNodeId}:${connection.toNodeId}`);
                 return [{ id: nanoid(), ...connection }];
             });
-            const nextConnections = [...connectionsRef.current, ...createdConnections];
+            const nextConnections = [...baseConnections, ...createdConnections];
             markAssistantHistory(video.agentRunId, video.agentToolCallId);
             nodesRef.current = nextNodes;
             connectionsRef.current = nextConnections;
@@ -4125,7 +4214,7 @@ function InfiniteCanvasPage() {
             setConnections(nextConnections);
             setSelectedNodeIds(new Set([node.id]));
             setSelectedConnectionId(null);
-            setDialogNodeId(node.id);
+            setDialogNodeId(video.composeSpec ? null : node.id);
             markGrowingConnections(createdConnections.map((connection) => connection.id));
             focusAssistantNodes([node], true, video.agentRunId);
             return { nodeId: node.id, storageKey: video.storageKey };
@@ -4153,6 +4242,7 @@ function InfiniteCanvasPage() {
                 metadata: {
                     ...placeholder?.metadata,
                     ...audioMetadata(audio),
+                    errorDetails: undefined,
                     prompt: audio.prompt,
                     durationMs: audio.durationMs ?? placeholder?.metadata?.durationMs,
                     agentRunId: audio.agentRunId,
@@ -4182,57 +4272,6 @@ function InfiniteCanvasPage() {
             return { nodeId: node.id, storageKey: audio.storageKey };
         },
         [focusAssistantNodes, markAssistantHistory, markGrowingConnections, getCanvasCenter],
-    );
-
-    const recomposeVideoNode = useCallback(
-        async (target: CanvasNodeData, overrideSpec?: CanvasComposeSpec) => {
-            const spec = overrideSpec ?? target.metadata?.composeSpec;
-            if (!spec?.clips?.length) {
-                message.warning("该视频节点没有可重新合片的分镜配方");
-                return;
-            }
-            const byId = new Map(nodesRef.current.map((item) => [item.id, item]));
-            const resolvedClips = [];
-            for (let i = 0; i < spec.clips.length; i++) {
-                const clip = spec.clips[i];
-                const sourceNode = byId.get(clip.nodeId);
-                const storageKey = sourceNode?.metadata?.storageKey || clip.storageKey;
-                if (!storageKey) {
-                    message.error(`第 ${i + 1} 个分镜素材缺失或尚未保存，无法重新合片`);
-                    return;
-                }
-                const kind: "video" | "image" = sourceNode?.type === CanvasNodeType.Image ? "image" : sourceNode?.type === CanvasNodeType.Video ? "video" : clip.kind || (storageKey.startsWith("image:") ? "image" : "video");
-                const voiceNode = clip.voiceNodeId ? byId.get(clip.voiceNodeId) : undefined;
-                resolvedClips.push({
-                    ...clip,
-                    kind,
-                    storageKey,
-                    voiceStorageKey: voiceNode?.metadata?.storageKey || clip.voiceStorageKey,
-                });
-            }
-            const bgmNode = spec.bgmNodeId ? byId.get(spec.bgmNodeId) : undefined;
-            const requestSpec = { ...spec, clips: resolvedClips, bgmStorageKey: bgmNode?.metadata?.storageKey || spec.bgmStorageKey };
-            setComposeTargetNodeId(null);
-            setNodes((prev) => prev.map((item) => (item.id === target.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_LOADING, errorDetails: undefined } } : item)));
-            const hide = message.loading("正在按最新分镜重新合成成片…", 0);
-            try {
-                const composed = await requestCanvasCompose(requestSpec);
-                const stored = { ...(await storedMediaFile(composed.storageKey)), width: composed.width || target.metadata?.naturalWidth, height: composed.height || target.metadata?.naturalHeight, durationMs: composed.durationMs };
-                const nextSize = fitNodeSize(stored.width || 1280, stored.height || 720, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
-                const nextNodes = nodesRef.current.map((item) => (item.id === target.id ? { ...item, width: nextSize.width, height: nextSize.height, metadata: { ...item.metadata, ...videoMetadata(stored), composeSpec: composed.spec } } : item));
-                nodesRef.current = nextNodes;
-                setNodes(nextNodes);
-                await flushActiveWorkspaceChanges().catch(() => {});
-                message.success("已按最新分镜重新合成成片");
-            } catch (error) {
-                const errMsg = error instanceof Error ? error.message : "重新合片失败";
-                setNodes((prev) => prev.map((item) => (item.id === target.id ? { ...item, metadata: { ...item.metadata, status: item.metadata?.content ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR, errorDetails: errMsg } } : item)));
-                message.error(errMsg);
-            } finally {
-                hide();
-            }
-        },
-        [message],
     );
 
     const arrangeAssistantNodes = useCallback(
@@ -4834,7 +4873,7 @@ function InfiniteCanvasPage() {
                             isHighlighted={highlightedNodeIds.has(node.id) || Boolean(agentOverlay?.prompt.nodeIds?.includes(node.id))}
                             isAgentMoving={agentMovingNodeIds.has(node.id) && !nodeDragOffset}
                             editRequestNonce={editingNodeId === node.id ? editRequestNonce : 0}
-                            showPanel={dialogNodeId === node.id && !selectionBox}
+                            showPanel={dialogNodeId === node.id && !selectionBox && !(node.type === CanvasNodeType.Video && node.metadata?.composeSpec)}
                             batchCount={batchChildCountById.get(node.id) || 0}
                             batchExpanded={Boolean(node.metadata?.imageBatchExpanded)}
                             batchClosing={Boolean(node.metadata?.batchRootId && collapsingBatchIds.has(node.metadata.batchRootId))}
@@ -5674,6 +5713,7 @@ async function restoreInterruptedCanvasMedia(nodes: CanvasNodeData[], imageResul
 
     const usedVideoResults = new Set<string>();
     for (const node of interrupted.filter((item) => item.type === CanvasNodeType.Video)) {
+        if (node.metadata?.composeSpec) continue;
         const generationRecordId = node.metadata?.generationRecordId;
         const result = videoResults.find((item) => !usedVideoResults.has(item.id) && (generationRecordId ? item.id === generationRecordId : item.prompt === (node.metadata?.prompt || "")));
         if (!result) continue;

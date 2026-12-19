@@ -97,10 +97,12 @@ func agentRunCanvas(run model.AgentRun, steps []model.AgentStep) (AgentCanvasCon
 		nodes[node.ID] = node
 	}
 	generated := func(id, nodeType, storageKey string) {
-		if node := nodes[id]; node.StorageKey == "" {
-			node.ID, node.Type, node.StorageKey = id, nodeType, storageKey
-			nodes[id] = node
+		if id == "" || storageKey == "" {
+			return
 		}
+		node := nodes[id]
+		node.ID, node.Type, node.StorageKey = id, nodeType, storageKey
+		nodes[id] = node
 	}
 	for _, step := range steps {
 		var result SubmitAgentToolResultRequest

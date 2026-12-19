@@ -1501,41 +1501,27 @@ type AgentToolMemory struct {
 	Scope  string `json:"scope"`
 }
 
-func agentImageExecutionPrompt(content string) string {
-	return "创作目标：" + strings.TrimSpace(content) + "\n执行规格：保持用户明确指定的主体数量、风格和构图；未指定时采用单一核心主体、完整构图、自然协调的光线与背景和清晰细节；不要添加用户未要求的文字、标志或水印。"
-}
-
-func agentVideoExecutionPrompt(content string) string {
-	return "创作目标：" + strings.TrimSpace(content) + "\n执行规格：保持用户明确指定的主体、风格、镜头和节奏；未指定时采用主体清晰、动作连贯、镜头稳定、光线与背景协调的短镜头；不要添加用户未要求的文字、标志、水印或突兀转场。"
-}
-
 func routePendingAgentImageInspection(run model.AgentRun, messages []model.AgentMessage, toolSteps []model.AgentStep) (agentCompletion, bool, error) {
-	nodeIDs, pending, err := pendingAgentImageInspection(toolSteps)
+	nodeIDs, stepPrompt, pending, err := pendingAgentImageInspection(toolSteps)
 	if err != nil || !pending {
 		return agentCompletion{}, pending, err
 	}
-	content := ""
-	for _, message := range messages {
-		if message.ID == run.MessageID && message.Role == model.AgentMessageRoleUser {
-			content = strings.TrimSpace(message.Content)
-			break
-		}
-	}
-	if content == "" {
+	content := agentSessionGoalContent(run, messages)
+	if content == "" && stepPrompt == "" {
 		return agentCompletion{}, true, errors.New("agent image inspection goal missing")
 	}
 	authorization, err := agentRunNodeAuthorization(run)
 	if err != nil {
 		return agentCompletion{}, true, err
 	}
-	completion, handled, err := deterministicAgentToolCompletionWithAuthorization(toolSteps, "image.inspect", imageInspectArguments{NodeIDs: nodeIDs, Criteria: agentImageInspectionCriteria(content)}, "图片已生成并完成视觉验收。", authorization)
+	completion, handled, err := deterministicAgentToolCompletionWithAuthorization(toolSteps, "image.inspect", imageInspectArguments{NodeIDs: nodeIDs, Criteria: agentImageInspectionCriteria(content, stepPrompt)}, "图片已生成并完成视觉验收。", authorization)
 	if handled && err == nil && completion.ToolCall != nil {
 		completion.Reasoning = "图片已生成，先执行视觉验收检查主体与构图。"
 	}
 	return completion, handled, err
 }
 
-func pendingAgentImageInspection(steps []model.AgentStep) ([]string, bool, error) {
+func pendingAgentImageInspection(steps []model.AgentStep) ([]string, string, bool, error) {
 	inspected := make(map[string]struct{})
 	for i := len(steps) - 1; i >= 0; i-- {
 		step := steps[i]
@@ -1546,7 +1532,7 @@ func pendingAgentImageInspection(steps []model.AgentStep) ([]string, bool, error
 		case "image.inspect":
 			var input imageInspectArguments
 			if json.Unmarshal([]byte(step.Input), &input) != nil {
-				return nil, false, errors.New("agent image inspection input invalid")
+				return nil, "", false, errors.New("agent image inspection input invalid")
 			}
 			for _, id := range input.NodeIDs {
 				inspected[id] = struct{}{}
@@ -1554,7 +1540,7 @@ func pendingAgentImageInspection(steps []model.AgentStep) ([]string, bool, error
 		case "image.generate", "image.edit":
 			var result SubmitAgentToolResultRequest
 			if json.Unmarshal([]byte(step.Output), &result) != nil || result.Status != "success" || len(result.Images) == 0 {
-				return nil, false, errors.New("agent image result invalid")
+				return nil, "", false, errors.New("agent image result invalid")
 			}
 			pending := make([]string, 0, len(result.Images))
 			for _, image := range result.Images {
@@ -1563,44 +1549,78 @@ func pendingAgentImageInspection(steps []model.AgentStep) ([]string, bool, error
 				}
 			}
 			if len(pending) > 0 {
-				return pending, true, nil
+				var input struct {
+					Prompt string `json:"prompt"`
+				}
+				_ = json.Unmarshal([]byte(step.Input), &input)
+				return pending, truncateAgentRunes(strings.TrimSpace(input.Prompt), 900), true, nil
 			}
 		}
 	}
-	return nil, false, nil
+	return nil, "", false, nil
 }
 
-func agentImageInspectionCriteria(content string) string {
-	return agentImageExecutionPrompt(content) + "\n验收主体是否正确、关键要求是否满足、构图与细节是否存在明显缺陷。"
+func agentSessionGoalContent(run model.AgentRun, messages []model.AgentMessage) string {
+	current := ""
+	firstUser := ""
+	for _, message := range messages {
+		if message.Role != model.AgentMessageRoleUser {
+			continue
+		}
+		text := strings.TrimSpace(message.Content)
+		if text == "" {
+			continue
+		}
+		if firstUser == "" {
+			firstUser = text
+		}
+		if message.ID == run.MessageID {
+			current = text
+		}
+	}
+	if current == "" {
+		return truncateAgentRunes(firstUser, 500)
+	}
+	// 多轮续跑里当前指令常为“继续”“直接视频吧”等短句，拼上首轮创作主题供风格与题材参考。
+	if firstUser != "" && firstUser != current && utf8.RuneCountInString(current) < 40 {
+		return truncateAgentRunes(firstUser, 350) + "（本轮补充：" + current + "）"
+	}
+	return truncateAgentRunes(current, 500)
+}
+
+func agentImageInspectionCriteria(goal, stepPrompt string) string {
+	var parts []string
+	if stepPrompt != "" {
+		parts = append(parts, "本图生成提示词："+stepPrompt)
+	}
+	if goal != "" {
+		parts = append(parts, "整轮背景目标："+goal)
+	}
+	parts = append(parts, "执行规格：本图可能是整条创作中的单个角色/场景定妆设定图或单个分镜首帧，请以「本图生成提示词」为首要验收依据，检查主体造型、风格、构图、手部/道具细节及是否存在未要求的文字、标志、水印或明显生成伪影；切勿因为单张设定图或单镜首帧没有画全整部短片的全部剧情而判返工。")
+	return truncateAgentRunes(strings.Join(parts, "\n"), 1950)
 }
 
 func routePendingAgentVideoInspection(run model.AgentRun, messages []model.AgentMessage, toolSteps []model.AgentStep) (agentCompletion, bool, error) {
-	nodeID, pending, err := pendingAgentVideoInspection(toolSteps)
+	nodeID, stepPrompt, pending, err := pendingAgentVideoInspection(toolSteps)
 	if err != nil || !pending {
 		return agentCompletion{}, pending, err
 	}
-	content := ""
-	for _, message := range messages {
-		if message.ID == run.MessageID && message.Role == model.AgentMessageRoleUser {
-			content = strings.TrimSpace(message.Content)
-			break
-		}
-	}
-	if content == "" {
+	content := agentSessionGoalContent(run, messages)
+	if content == "" && stepPrompt == "" {
 		return agentCompletion{}, true, errors.New("agent video inspection goal missing")
 	}
 	authorization, err := agentRunNodeAuthorization(run)
 	if err != nil {
 		return agentCompletion{}, true, err
 	}
-	completion, handled, err := deterministicAgentToolCompletionWithAuthorization(toolSteps, "video.inspect", videoInspectArguments{NodeID: nodeID, Criteria: agentVideoInspectionCriteria(content)}, "视频已生成并完成视觉验收。", authorization)
+	completion, handled, err := deterministicAgentToolCompletionWithAuthorization(toolSteps, "video.inspect", videoInspectArguments{NodeID: nodeID, Criteria: agentVideoInspectionCriteria(content, stepPrompt)}, "视频已生成并完成视觉验收。", authorization)
 	if handled && err == nil && completion.ToolCall != nil {
 		completion.Reasoning = "视频已生成，先抽帧执行视觉验收检查画面与动作。"
 	}
 	return completion, handled, err
 }
 
-func pendingAgentVideoInspection(steps []model.AgentStep) (string, bool, error) {
+func pendingAgentVideoInspection(steps []model.AgentStep) (string, string, bool, error) {
 	inspected := make(map[string]struct{})
 	for i := len(steps) - 1; i >= 0; i-- {
 		step := steps[i]
@@ -1611,24 +1631,36 @@ func pendingAgentVideoInspection(steps []model.AgentStep) (string, bool, error) 
 		case "video.inspect":
 			var input videoInspectArguments
 			if json.Unmarshal([]byte(step.Input), &input) != nil {
-				return "", false, errors.New("agent video inspection input invalid")
+				return "", "", false, errors.New("agent video inspection input invalid")
 			}
 			inspected[input.NodeID] = struct{}{}
 		case "video.generate":
 			var result SubmitAgentToolResultRequest
 			if json.Unmarshal([]byte(step.Output), &result) != nil || result.Status != "success" || result.Video == nil {
-				return "", false, errors.New("agent video result invalid")
+				return "", "", false, errors.New("agent video result invalid")
 			}
 			if _, exists := inspected[result.Video.NodeID]; !exists {
-				return result.Video.NodeID, true, nil
+				var input struct {
+					Prompt string `json:"prompt"`
+				}
+				_ = json.Unmarshal([]byte(step.Input), &input)
+				return result.Video.NodeID, truncateAgentRunes(strings.TrimSpace(input.Prompt), 900), true, nil
 			}
 		}
 	}
-	return "", false, nil
+	return "", "", false, nil
 }
 
-func agentVideoInspectionCriteria(content string) string {
-	return agentVideoExecutionPrompt(content) + "\n请按时间顺序验收关键帧中的主体一致性、动作和镜头连续性、构图、文字与明显画面缺陷；不要臆测关键帧无法证明的声音或完整运动细节。"
+func agentVideoInspectionCriteria(goal, stepPrompt string) string {
+	var parts []string
+	if stepPrompt != "" {
+		parts = append(parts, "本镜头生成提示词："+stepPrompt)
+	}
+	if goal != "" {
+		parts = append(parts, "整轮背景目标："+goal)
+	}
+	parts = append(parts, "请按时间顺序对照「本镜头生成提示词」验收关键帧中的主体一致性、服化道（含鞋袜、头饰、手持道具）连贯性、动作推进、背景稳定、构图、无乱字/水印及是否需要掐头去尾裁切；只评判本镜头画面，不要臆测关键帧无法证明的声音。")
+	return truncateAgentRunes(strings.Join(parts, "\n"), 1950)
 }
 
 func agentMediaRevisionLimitReached(run model.AgentRun, steps []model.AgentStep, proposedTool string) bool {
@@ -3001,7 +3033,7 @@ func agentToolSchemas() []any {
 		map[string]any{"type": "function", "function": map[string]any{"name": "video_generate", "description": "生成一个视频；参考面与画布一致，最多 10 张图、3 个视频、3 个音频，实际以所选模型上限为准", "parameters": map[string]any{"type": "object", "properties": map[string]any{"prompt": map[string]any{"type": "string", "maxLength": 8000}, "duration": map[string]any{"type": "integer", "minimum": 1, "maximum": 30, "default": 6}, "imageNodeIds": map[string]any{"type": "array", "maxItems": 10, "uniqueItems": true, "items": map[string]any{"type": "string"}}, "videoNodeIds": map[string]any{"type": "array", "maxItems": 3, "uniqueItems": true, "items": map[string]any{"type": "string"}}, "audioNodeIds": map[string]any{"type": "array", "maxItems": 3, "uniqueItems": true, "items": map[string]any{"type": "string"}}, "imageNodeId": map[string]any{"type": "string"}}, "required": []string{"prompt"}, "additionalProperties": false}}},
 		map[string]any{"type": "function", "function": map[string]any{"name": "video_extract_frame", "description": "从画布上已有视频节点抽取尾帧（默认）或指定秒数画面作为新图片节点（零额外算力费用），用于下一镜无缝衔接首帧", "parameters": map[string]any{"type": "object", "properties": map[string]any{"nodeId": map[string]any{"type": "string"}, "position": map[string]any{"type": "string", "enum": []string{"last", "first", "seconds"}, "default": "last"}, "seconds": map[string]any{"type": "number", "minimum": 0}}, "required": []string{"nodeId"}, "additionalProperties": false}}},
 		map[string]any{"type": "function", "function": map[string]any{"name": "audio_generate", "description": "根据台词或旁白文本生成分镜口播音频节点，随后可在 video_compose 中作为某镜 voiceNodeId 与画面对齐混音", "parameters": map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string", "maxLength": 2000}, "model": map[string]any{"type": "string", "maxLength": 120}, "voice": map[string]any{"type": "string", "maxLength": 120}, "speed": map[string]any{"type": "string", "maxLength": 20, "description": "语速，如 1.0 或 1.1"}, "format": map[string]any{"type": "string", "enum": []string{"mp3", "wav", "opus", "aac"}}, "instructions": map[string]any{"type": "string", "maxLength": 500, "description": "语气与情绪指导"}, "sourceNodeIds": map[string]any{"type": "array", "maxItems": 6, "uniqueItems": true, "items": map[string]any{"type": "string"}}}, "required": []string{"text"}, "additionalProperties": false}}},
-		map[string]any{"type": "function", "function": map[string]any{"name": "video_compose", "description": "将画布上多个视频片段（或首帧图片动态分镜预演）按序合成完整 MP4 成片并落回画布最右侧（零额外上游费用）；保留视频原声，支持单镜入出点裁切、分镜口播 voiceNodeId 对齐、BGM 铺底与烧录中文字幕", "parameters": map[string]any{"type": "object", "properties": map[string]any{"title": map[string]any{"type": "string", "maxLength": 120}, "aspectRatio": map[string]any{"type": "string", "enum": []string{"9:16", "16:9", "1:1", "3:4", "4:3"}, "default": "9:16"}, "resolution": map[string]any{"type": "string", "enum": []string{"720p", "1080p"}, "default": "720p"}, "bgmNodeId": map[string]any{"type": "string"}, "bgmVolume": map[string]any{"type": "number", "minimum": 0.01, "maximum": 1, "default": 0.18}, "transition": map[string]any{"type": "string", "enum": []string{"cut", "fade"}, "default": "cut"}, "clips": map[string]any{"type": "array", "minItems": 1, "maxItems": 24, "items": map[string]any{"type": "object", "properties": map[string]any{"nodeId": map[string]any{"type": "string"}, "trimStartSec": map[string]any{"type": "number", "minimum": 0}, "trimEndSec": map[string]any{"type": "number", "minimum": 0.3}, "durationSec": map[string]any{"type": "number", "minimum": 0.3, "maximum": 30}, "motion": map[string]any{"type": "string", "enum": []string{"none", "zoom_in", "zoom_out", "pan_left", "pan_right"}, "description": "图片静帧运镜"}, "muteOriginal": map[string]any{"type": "boolean"}, "voiceNodeId": map[string]any{"type": "string"}, "subtitle": map[string]any{"type": "string", "maxLength": 200}}, "required": []string{"nodeId"}, "additionalProperties": false}}}, "required": []string{"clips"}, "additionalProperties": false}}},
+		map[string]any{"type": "function", "function": map[string]any{"name": "video_compose", "description": "将画布上多个视频片段（或首帧图片动态分镜预演）按序合成完整 MP4 成片并落回画布最右侧（零额外上游费用）；保留视频原声，支持单镜入出点裁切、分镜口播 voiceNodeId 对齐、BGM 铺底与烧录中文字幕；若对已有成片微调（裁切/改字幕/换片段）应传 replaceNodeId 原地更新，避免画布堆积多个重复成片节点", "parameters": map[string]any{"type": "object", "properties": map[string]any{"title": map[string]any{"type": "string", "maxLength": 120}, "replaceNodeId": map[string]any{"type": "string", "description": "原地替换画布上已有的成片视频节点 ID（不可同时出现在 clips 中）；同轮重合成默认自动原地更新"}, "aspectRatio": map[string]any{"type": "string", "enum": []string{"9:16", "16:9", "1:1", "3:4", "4:3"}, "default": "9:16"}, "resolution": map[string]any{"type": "string", "enum": []string{"720p", "1080p"}, "default": "720p"}, "bgmNodeId": map[string]any{"type": "string"}, "bgmVolume": map[string]any{"type": "number", "minimum": 0.01, "maximum": 1, "default": 0.18}, "transition": map[string]any{"type": "string", "enum": []string{"cut", "fade"}, "default": "cut"}, "clips": map[string]any{"type": "array", "minItems": 1, "maxItems": 24, "items": map[string]any{"type": "object", "properties": map[string]any{"nodeId": map[string]any{"type": "string"}, "trimStartSec": map[string]any{"type": "number", "minimum": 0}, "trimEndSec": map[string]any{"type": "number", "minimum": 0.3}, "durationSec": map[string]any{"type": "number", "minimum": 0.3, "maximum": 30}, "motion": map[string]any{"type": "string", "enum": []string{"none", "zoom_in", "zoom_out", "pan_left", "pan_right"}, "description": "图片静帧运镜"}, "muteOriginal": map[string]any{"type": "boolean"}, "voiceNodeId": map[string]any{"type": "string"}, "subtitle": map[string]any{"type": "string", "maxLength": 200, "description": "该镜纯台词或旁白字幕，不加「角色名：」「旁白：」等前缀，简短自然"}}, "required": []string{"nodeId"}, "additionalProperties": false}}}, "required": []string{"clips"}, "additionalProperties": false}}},
 		map[string]any{"type": "function", "function": map[string]any{"name": "video_inspect", "description": "按时间顺序抽取关键帧并使用视觉模型对照用户目标验收一个视频节点；视频生成后、总结完成前必须调用", "parameters": map[string]any{"type": "object", "properties": map[string]any{"nodeId": map[string]any{"type": "string"}, "criteria": map[string]any{"type": "string", "maxLength": 2000}}, "required": []string{"nodeId", "criteria"}, "additionalProperties": false}}},
 		map[string]any{"type": "function", "function": map[string]any{"name": "canvas_arrange", "description": "重排画布中相关节点", "parameters": map[string]any{"type": "object", "properties": map[string]any{"nodeIds": map[string]any{"type": "array", "minItems": 2, "maxItems": 20, "uniqueItems": true, "items": map[string]any{"type": "string"}}, "mode": map[string]any{"type": "string", "enum": []string{"horizontal", "vertical", "grid"}}, "gap": map[string]any{"type": "integer", "minimum": 16, "maximum": 400, "default": 40}}, "required": []string{"nodeIds", "mode"}, "additionalProperties": false}}},
 		map[string]any{"type": "function", "function": map[string]any{"name": "canvas_add_text", "description": "仅当用户明确要求把文案、注释或其他文字放到画布上时插入文本节点，并可用连线关联来源；不得用来承载用户消息、助手回复、总结、问候或闲聊；落位优先选区右侧、下方或当前视口", "parameters": map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string", "maxLength": 4000}, "placement": map[string]any{"type": "string", "enum": []string{"center", "right_of_selection", "below_selection", "viewport"}, "default": "right_of_selection"}, "sourceNodeIds": map[string]any{"type": "array", "maxItems": 20, "uniqueItems": true, "items": map[string]any{"type": "string"}}}, "required": []string{"text"}, "additionalProperties": false}}},

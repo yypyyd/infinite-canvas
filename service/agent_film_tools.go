@@ -82,6 +82,7 @@ type CanvasComposeClip struct {
 
 type CanvasComposeSpec struct {
 	Title         string              `json:"title,omitempty"`
+	ReplaceNodeID string              `json:"replaceNodeId,omitempty"`
 	Clips         []CanvasComposeClip `json:"clips"`
 	AspectRatio   string              `json:"aspectRatio,omitempty"`
 	Resolution    string              `json:"resolution,omitempty"`
@@ -154,7 +155,7 @@ func resolveAgentFilmToolPresentation(run model.AgentRun, steps []model.AgentSte
 		}
 		return agentMediaPresentation{
 			Type:          "video",
-			NodeIDs:       agentGeneratedNodeIDs("video", callID, 1),
+			NodeIDs:       []string{agentVideoComposeTargetNodeID(steps, callID, input)},
 			Prompt:        title,
 			SourceNodeIDs: sources,
 			Model:         "ffmpeg-compose",
@@ -164,6 +165,38 @@ func resolveAgentFilmToolPresentation(run model.AgentRun, steps []model.AgentSte
 		}, true
 	}
 	return agentMediaPresentation{}, false
+}
+
+// agentVideoComposeTargetNodeID 决定合片落地节点：显式 replaceNodeId 优先；同轮再次合片（如验收后裁切微调）自动原地更新上一次成片节点，避免画布堆积重复成片和交叉连线。
+func agentVideoComposeTargetNodeID(steps []model.AgentStep, callID string, input CanvasComposeSpec) string {
+	if id := strings.TrimSpace(input.ReplaceNodeID); id != "" {
+		return id
+	}
+	for i := len(steps) - 1; i >= 0; i-- {
+		step := steps[i]
+		if step.CallID == callID || step.ToolName != "video.compose" || step.Status != model.AgentStepStatusCompleted {
+			continue
+		}
+		var result SubmitAgentToolResultRequest
+		if json.Unmarshal([]byte(step.Output), &result) != nil || result.Status != "success" || result.Video == nil {
+			continue
+		}
+		targetID := strings.TrimSpace(result.Video.NodeID)
+		if targetID == "" {
+			continue
+		}
+		usedAsClip := false
+		for _, clip := range input.Clips {
+			if strings.TrimSpace(clip.NodeID) == targetID {
+				usedAsClip = true
+				break
+			}
+		}
+		if !usedAsClip {
+			return targetID
+		}
+	}
+	return agentGeneratedNodeIDs("video", callID, 1)[0]
 }
 
 // executeAgentSplitGrid 将画布上的分镜宫格图服务端切分为独立图片节点并归档。
@@ -323,7 +356,10 @@ func executeAgentAudioGenerate(ctx context.Context, user model.AuthUser, run mod
 		}
 	}
 	if modelName == "" {
-		return nil, safeMessageError{message: "当前未配置可用的音频/配音模型，请先在后台启用音频模型"}
+		modelName = FirstEnabledUserProviderModel(user.ID, "audio")
+	}
+	if modelName == "" {
+		return nil, safeMessageError{message: "当前未配置可用的音频/配音模型，请在「模型配置」中接入自有音频模型或联系管理员启用"}
 	}
 	voice := firstPricingNonEmpty(strings.TrimSpace(input.Voice), strings.TrimSpace(canvas.Defaults["audioVoice"]), "alloy")
 	format := strings.ToLower(firstPricingNonEmpty(strings.TrimSpace(input.Format), strings.TrimSpace(canvas.Defaults["audioFormat"]), "mp3"))
@@ -451,7 +487,7 @@ func executeAgentVideoCompose(ctx context.Context, user model.AuthUser, run mode
 	if err != nil {
 		return nil, err
 	}
-	nodeID := agentGeneratedNodeIDs("video", callID, 1)[0]
+	nodeID := agentVideoComposeTargetNodeID(steps, callID, input)
 	return &AgentToolVideo{NodeID: nodeID, StorageKey: res.StorageKey, DurationMS: res.DurationMS, ComposeSpec: &res.Spec}, nil
 }
 
@@ -488,6 +524,7 @@ func ComposeCanvasVideo(ctx context.Context, user model.AuthUser, taskID string,
 	if err := validateComposeSpec(&spec, agentNodeAuthorization{}, false); err != nil {
 		return CanvasComposeResult{}, safeMessageError{message: "合片参数无效：" + err.Error()}
 	}
+	spec.ReplaceNodeID = ""
 	if strings.TrimSpace(taskID) == "" {
 		taskID = "compose-" + newID("cv")
 	}
@@ -603,8 +640,12 @@ func ComposeCanvasVideo(ctx context.Context, user model.AuthUser, taskID string,
 				if voiceSrc != "" {
 					origVol = 0.28
 				}
-				filterParts = append(filterParts, fmt.Sprintf("[%d:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=%.2f,apad,atrim=0:%.3f,asetpts=PTS-STARTPTS[%s]",
-					inputIndex, origVol, clipDur, aLabel))
+				fadeFilter := ""
+				if clipDur >= 0.6 {
+					fadeFilter = fmt.Sprintf(",afade=t=in:st=0:d=0.025,afade=t=out:st=%.3f:d=0.025", max(0.0, clipDur-0.025))
+				}
+				filterParts = append(filterParts, fmt.Sprintf("[%d:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,dynaudnorm=f=150:g=11:p=0.85,volume=%.2f,apad,atrim=0:%.3f,asetpts=PTS-STARTPTS%s[%s]",
+					inputIndex, origVol, clipDur, fadeFilter, aLabel))
 			} else {
 				filterParts = append(filterParts, fmt.Sprintf("anullsrc=r=44100:cl=stereo,atrim=0:%.3f,asetpts=PTS-STARTPTS[%s]", clipDur, aLabel))
 			}
@@ -629,28 +670,37 @@ func ComposeCanvasVideo(ctx context.Context, user model.AuthUser, taskID string,
 	filterParts = append(filterParts, fmt.Sprintf("%sconcat=n=%d:v=1:a=1[vcat][acat]", strings.Join(concatLabels, ""), len(spec.Clips)))
 	videoOut := "[vcat]"
 
-	// 烧录中文字幕（通过 textfile 规避特殊字符转义问题，并自动探测可用中文字体）。
+	// 烧录中文字幕：按短边计算字号并逐行居中绘制，兼容 FFmpeg 5.x 且避免竖屏字号过大或左对齐。
 	if len(subtitles) > 0 {
 		fontPath := findComposeSubtitleFont()
 		fontArg := ""
 		if fontPath != "" {
 			fontArg = fmt.Sprintf(":fontfile='%s'", ffmpegFilterPathEscape(fontPath))
 		}
-		fontSize := max(26, int(math.Round(float64(outH)*0.036)))
-		yExpr := "h*0.85-text_h"
-		if outH > outW {
-			yExpr = "h*0.76-text_h"
+		portrait := outH > outW
+		shortEdge := min(outW, outH)
+		fontSize := max(26, int(math.Round(float64(shortEdge)*0.042)))
+		lineStep := int(math.Round(float64(fontSize) * 1.32))
+		bottomY := int(math.Round(float64(outH) * 0.90))
+		if portrait {
+			bottomY = int(math.Round(float64(outH) * 0.85))
 		}
+		borderW := max(2, int(math.Round(float64(fontSize)*0.065)))
+		subFilterIdx := 0
 		for i, sub := range subtitles {
-			wrapped := wrapComposeSubtitle(sub.text, outH > outW)
-			textFile := filepath.Join(workDir, fmt.Sprintf("sub_%d.txt", i))
-			if err := os.WriteFile(textFile, []byte(wrapped), 0o600); err != nil {
-				return CanvasComposeResult{}, err
+			lines := wrapComposeSubtitleLines(sub.text, portrait)
+			for lineIdx, line := range lines {
+				textFile := filepath.Join(workDir, fmt.Sprintf("sub_%d_%d.txt", i, lineIdx))
+				if err := os.WriteFile(textFile, []byte(line), 0o600); err != nil {
+					return CanvasComposeResult{}, err
+				}
+				lineY := max(fontSize, bottomY-(len(lines)-lineIdx)*lineStep)
+				nextLabel := fmt.Sprintf("[vsub%d]", subFilterIdx)
+				subFilterIdx++
+				filterParts = append(filterParts, fmt.Sprintf("%sdrawtext=textfile='%s'%s:fontsize=%d:fontcolor=white:borderw=%d:bordercolor=black@0.85:shadowx=0:shadowy=2:shadowcolor=black@0.45:x=(w-text_w)/2:y=%d:enable='between(t,%.3f,%.3f)'%s",
+					videoOut, ffmpegFilterPathEscape(textFile), fontArg, fontSize, borderW, lineY, sub.startSec, sub.endSec, nextLabel))
+				videoOut = nextLabel
 			}
-			nextLabel := fmt.Sprintf("[vsub%d]", i)
-			filterParts = append(filterParts, fmt.Sprintf("%sdrawtext=textfile='%s'%s:fontsize=%d:fontcolor=white:borderw=3:bordercolor=black@0.85:line_spacing=8:x=(w-text_w)/2:y=%s:enable='between(t,%.3f,%.3f)'%s",
-				videoOut, ffmpegFilterPathEscape(textFile), fontArg, fontSize, yExpr, sub.startSec, sub.endSec, nextLabel))
-			videoOut = nextLabel
 		}
 	}
 
@@ -807,23 +857,36 @@ func composeOutputDimensions(ratio, resolution string) (int, int) {
 	}
 }
 
-func wrapComposeSubtitle(text string, portrait bool) string {
+func wrapComposeSubtitleLines(text string, portrait bool) []string {
 	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
-	if strings.Contains(text, "\n") {
-		return text
+	if text == "" {
+		return nil
 	}
-	limit := 18
+	limit := 20
 	if portrait {
-		limit = 12
+		limit = 13
 	}
+	rawLines := strings.Split(text, "\n")
+	result := make([]string, 0, len(rawLines)+1)
+	for _, raw := range rawLines {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		result = append(result, splitComposeSubtitleLine(line, limit)...)
+	}
+	return result
+}
+
+func splitComposeSubtitleLine(text string, limit int) []string {
 	runes := []rune(text)
 	if len(runes) <= limit {
-		return text
+		return []string{text}
 	}
-	// 优先在标点或空格处拆成两行。
+	// 优先在中段标点或空格处自然折行，并去掉行尾停顿逗号让字幕更干净。
 	mid := len(runes) / 2
 	splitAt := -1
-	for offset := 0; offset <= 4; offset++ {
+	for offset := 0; offset <= 5; offset++ {
 		for _, pos := range []int{mid + offset, mid - offset} {
 			if pos > 2 && pos < len(runes)-2 {
 				r := runes[pos]
@@ -840,12 +903,18 @@ func wrapComposeSubtitle(text string, portrait bool) string {
 	if splitAt <= 0 {
 		splitAt = min(limit, len(runes)-1)
 	}
-	line1 := strings.TrimSpace(string(runes[:splitAt]))
+	line1 := strings.TrimRight(strings.TrimSpace(string(runes[:splitAt])), "，,、；;")
 	line2 := strings.TrimSpace(string(runes[splitAt:]))
-	if line2 == "" {
-		return line1
+	if line1 == "" {
+		return []string{line2}
 	}
-	return line1 + "\n" + line2
+	if line2 == "" {
+		return []string{line1}
+	}
+	if len([]rune(line2)) > limit+3 {
+		return append([]string{line1}, splitComposeSubtitleLine(line2, limit)...)
+	}
+	return []string{line1, line2}
 }
 
 func ffmpegFilterPathEscape(p string) string {
@@ -888,6 +957,12 @@ func validateComposeSpec(spec *CanvasComposeSpec, authorization agentNodeAuthori
 		return errors.New("video.compose clips must contain 1..24 items")
 	}
 	spec.Title = truncateAgentRunes(strings.TrimSpace(spec.Title), 120)
+	spec.ReplaceNodeID = strings.TrimSpace(spec.ReplaceNodeID)
+	if spec.ReplaceNodeID != "" && requireAuth {
+		if _, ok := authorization.VideoNodeIDs[spec.ReplaceNodeID]; !ok {
+			return errors.New("video.compose replaceNodeId unauthorized")
+		}
+	}
 	spec.AspectRatio = normalizeComposeAspectRatio(spec.AspectRatio)
 	spec.Resolution = normalizeComposeResolution(spec.Resolution)
 	spec.Transition = strings.ToLower(strings.TrimSpace(spec.Transition))
@@ -910,6 +985,9 @@ func validateComposeSpec(spec *CanvasComposeSpec, authorization agentNodeAuthori
 		clip.Subtitle = truncateAgentRunes(strings.TrimSpace(clip.Subtitle), 200)
 		if clip.NodeID == "" {
 			return errors.New("video.compose clip nodeId required")
+		}
+		if spec.ReplaceNodeID != "" && clip.NodeID == spec.ReplaceNodeID {
+			return errors.New("video.compose replaceNodeId cannot be in clips")
 		}
 		if requireAuth {
 			_, isVideo := authorization.VideoNodeIDs[clip.NodeID]

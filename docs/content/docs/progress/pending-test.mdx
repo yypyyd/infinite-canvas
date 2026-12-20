@@ -5,6 +5,18 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## 成片音画字幕对齐、防盲裁台词与跨镜视觉/音色连贯性增强
+
+- **视频验收新增音频发声区间探测（`service/agent_inspect.go`）**：`video_inspect` 抽帧时同步通过 FFmpeg `silencedetect` 探测原声音轨的活跃发声区间，并注入视觉验收上下文与验收摘要（如「总长 8.0s，音频发声区间 0.9–2.1s、3.7–6.2s」），让裁切避开截断半句台词，并为合片字幕提供准确对时依据。
+- **合片支持分句定时字幕与高亮画面清晰度提升（`service/agent_film_tools.go`、`service/agent.go`、`web/src/services/api/agent.ts`）**：
+  - `video_compose` 单镜新增 `subtitles` 分时字幕数组（`[{ text, startSec, endSec }]`，每镜最多 12 条）与单条 `subtitleStartSec` / `subtitleEndSec`，长镜或多句台词可按发声窗口精准出入场，不再整镜空挂；单条配音口播字幕默认按配音时长 `0..voiceDur+0.2s` 展示。
+  - 字幕字号提升至短边 `4.8%`（720p 35px / 1080p 52px，下限 30px），描边增厚至短边 `0.55%`（720p 4px / 1080p 6px，`black@0.95` + 更深投影），解决 720p 高亮黄/白背景上字幕发虚难读的问题。
+- **强化导演与 Muse 跨镜连贯性规范（`service/agent_skills/one-shot-film.md`、`service/agent_skills/models/muse-video.md`）**：
+  - 严禁仅把单张抽帧脸部特写作为 `video_generate` 唯一参考图，切回旧地点或从特写拉回中全景时必须同时传入角色定妆图 + 完整场景锚点图，避免回切镜头背景与服装漂移。
+  - 严禁为凑整片时长把 `trimStartSec` / `trimEndSec` 切在 `video_inspect` 发声区间中间；未配置外部 TTS 时，Muse 优先用更少段、更长多拍镜头（如 1–2 段 15s、2–3 段 10–20s）减少跨镜随机音色漂移。
+- **待人工验收**：
+  - 在画布新跑一条 30–60 秒带多句台词的「一句话成片」，核对 `video_inspect` 摘要返回音频发声区间、合片时台词不再被半句截断、长镜/多句字幕按说话时机准确出现与切换、720p 高亮画面字幕描边清晰，且切回前镜场景时背景与角色服装保持一致。
+
 ## 修复多镜成片中途反复中断（误杀返工拦截、验收尺度与预算放宽）
 
 - **解除跨镜全局返工误杀（`service/agent.go`）**：修复旧 `agentMediaRevisionLimitReached` 全局仅允许全片返工 1 次（非自主模式 0 次）并在任意后续镜头（如第 2 镜、第 4 镜）静默丢弃并行视频调用或直接以「图片/视频视觉验收仍有问题，当前自主策略不再继续生成」强行终止整轮对话的问题；改为仅统计同模态**连续** `needs_revision` 次数（任何 `passed` 验收、`video.extract_frame`、`video.compose` 或跨模态推进都会自动清零），达到连续 4 次时优先通过工具纠正反馈引导模型改走裁切/推进下一镜，不再无故硬掐整轮。

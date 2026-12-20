@@ -22,7 +22,11 @@ const (
 	agentInspectionFrameTimeout = time.Minute
 )
 
-var agentVideoDurationPattern = regexp.MustCompile(`Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)`)
+var (
+	agentVideoDurationPattern = regexp.MustCompile(`Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)`)
+	agentSilenceStartPattern  = regexp.MustCompile(`silence_start:\s*([0-9]+(?:\.[0-9]+)?)`)
+	agentSilenceEndPattern    = regexp.MustCompile(`silence_end:\s*([0-9]+(?:\.[0-9]+)?)`)
+)
 
 func agentUnavailableInspection(summary string) AgentToolInspection {
 	return AgentToolInspection{Status: "unavailable", Summary: summary, Issues: []string{}}
@@ -49,18 +53,26 @@ func inspectAgentImages(ctx context.Context, user model.AuthUser, run model.Agen
 	return requestAgentVisualInspection(ctx, user, run, callID, input.Criteria, fmt.Sprintf("附带的 %d 张图片", len(images)), false, 0, images)
 }
 
-// inspectAgentVideo 按时间顺序抽取关键帧后交给视觉模型验收。
+// inspectAgentVideo 按时间顺序抽取关键帧并探测音频发声区间后交给视觉模型验收。
 func inspectAgentVideo(ctx context.Context, user model.AuthUser, run model.AgentRun, steps []model.AgentStep, callID string, input videoInspectArguments) AgentToolInspection {
 	_, nodes, err := agentRunCanvas(run, steps)
 	if err != nil || nodes[input.NodeID].Type != "video" {
 		return agentUnavailableInspection("待验收视频已不在当前画布中")
 	}
-	frames, duration, err := agentVideoKeyFrames(ctx, run.OrganizationID, nodes[input.NodeID].StorageKey)
+	frames, duration, audioNote, err := agentVideoKeyFrames(ctx, run.OrganizationID, nodes[input.NodeID].StorageKey)
 	if err != nil {
 		logWorkerError("agent_tool", "video_frames_failed", err, "run_id", run.ID, "call_id", callID)
 		return agentUnavailableInspection("视频关键帧提取失败")
 	}
-	return requestAgentVisualInspection(ctx, user, run, callID, input.Criteria, fmt.Sprintf("按时间顺序提取的 %d 张视频关键帧（总时长约 %.1f 秒）", len(frames), duration), true, duration, frames)
+	sourceDesc := fmt.Sprintf("按时间顺序提取的 %d 张视频关键帧（总时长约 %.1f 秒）", len(frames), duration)
+	if audioNote != "" {
+		sourceDesc += "；" + audioNote
+	}
+	inspection := requestAgentVisualInspection(ctx, user, run, callID, input.Criteria, sourceDesc, true, duration, frames)
+	if audioNote != "" && inspection.Status != "unavailable" {
+		inspection.Summary = truncateAgentRunes(strings.TrimSpace(inspection.Summary)+"（"+audioNote+"）", 1000)
+	}
+	return inspection
 }
 
 func requestAgentVisualInspection(ctx context.Context, user model.AuthUser, run model.AgentRun, callID, criteria, source string, isVideo bool, duration float64, images []string) AgentToolInspection {
@@ -164,11 +176,11 @@ func agentInspectionImage(ctx context.Context, user model.AuthUser, storageKey s
 	return "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(data), nil
 }
 
-// agentVideoKeyFrames 用 ffmpeg 按时间顺序抽取关键帧并返回 data URL 与视频时长；本机没有 ffmpeg 或视频读不出来时返回错误。
-func agentVideoKeyFrames(ctx context.Context, organizationID, storageKey string) ([]string, float64, error) {
-	source, duration, err := agentVideoSourceAndDuration(ctx, organizationID, storageKey)
+// agentVideoKeyFrames 用 ffmpeg 按时间顺序抽取关键帧、视频时长与音频发声区间；本机没有 ffmpeg 或视频读不出来时返回错误。
+func agentVideoKeyFrames(ctx context.Context, organizationID, storageKey string) ([]string, float64, string, error) {
+	source, duration, hasAudio, err := agentVideoSourceAndDuration(ctx, organizationID, storageKey)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
 	frames := make([]string, 0, agentInspectionFrameCount)
 	for index := range agentInspectionFrameCount {
@@ -178,34 +190,107 @@ func agentVideoKeyFrames(ctx context.Context, organizationID, storageKey string)
 			"-an", "-frames:v", "1", "-vf", "scale='min(768,iw)':-2", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "pipe:1").Output()
 		cancelFrame()
 		if err != nil || len(frame) == 0 {
-			return nil, 0, fmt.Errorf("video frame %d extraction failed: %v", index+1, err)
+			return nil, 0, "", fmt.Errorf("video frame %d extraction failed: %v", index+1, err)
 		}
 		frames = append(frames, "data:image/jpeg;base64,"+base64.StdEncoding.EncodeToString(frame))
 	}
-	return frames, duration, nil
+	audioNote := ""
+	if !hasAudio {
+		audioNote = fmt.Sprintf("总长 %.1fs，无音轨", duration)
+	} else if segments := agentVideoAudioSegments(ctx, source, duration); len(segments) > 0 {
+		audioNote = fmt.Sprintf("总长 %.1fs，音频发声区间 %s（裁切请勿截断发声区间，字幕可按此区间对时）", duration, strings.Join(segments, "、"))
+	} else {
+		audioNote = fmt.Sprintf("总长 %.1fs，全程有连续音频/背景音", duration)
+	}
+	return frames, duration, audioNote, nil
 }
 
-// agentVideoSourceAndDuration 解析工作区视频的可读源（本地路径或签名 URL）与时长（秒）。
-func agentVideoSourceAndDuration(ctx context.Context, organizationID, storageKey string) (string, float64, error) {
+// agentVideoAudioSegments 用 ffmpeg silencedetect 提取视频音频的活跃发声区间，供裁切避开截断台词与字幕对时参考。
+func agentVideoAudioSegments(ctx context.Context, source string, duration float64) []string {
+	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(probeCtx, ffmpegBinary(), "-hide_banner", "-i", source, "-vn", "-af", "silencedetect=n=-28dB:d=0.35", "-f", "null", "-").CombinedOutput()
+	type interval struct{ start, end float64 }
+	var silences []interval
+	curStart := -1.0
+	for _, line := range strings.Split(string(out), "\n") {
+		if m := agentSilenceStartPattern.FindStringSubmatch(line); m != nil {
+			if v, err := strconv.ParseFloat(m[1], 64); err == nil {
+				curStart = max(0.0, min(v, duration))
+			}
+		} else if m := agentSilenceEndPattern.FindStringSubmatch(line); m != nil {
+			if v, err := strconv.ParseFloat(m[1], 64); err == nil {
+				end := max(0.0, min(v, duration))
+				start := curStart
+				if start < 0 {
+					start = 0
+				}
+				if end > start {
+					silences = append(silences, interval{start: start, end: end})
+				}
+				curStart = -1
+			}
+		}
+	}
+	if curStart >= 0 && duration > curStart {
+		silences = append(silences, interval{start: curStart, end: duration})
+	}
+	if len(silences) == 0 {
+		return nil
+	}
+	var active []interval
+	cursor := 0.0
+	for _, s := range silences {
+		if s.start > cursor+0.15 {
+			active = append(active, interval{start: cursor, end: s.start})
+		}
+		if s.end > cursor {
+			cursor = s.end
+		}
+	}
+	if duration > cursor+0.15 {
+		active = append(active, interval{start: cursor, end: duration})
+	}
+	// 合并间隔极短的片段，最多输出 8 段供模型清晰参考。
+	merged := make([]interval, 0, len(active))
+	for _, seg := range active {
+		if len(merged) > 0 && seg.start-merged[len(merged)-1].end < 0.25 {
+			merged[len(merged)-1].end = seg.end
+			continue
+		}
+		merged = append(merged, seg)
+	}
+	if len(merged) > 8 {
+		merged = merged[:8]
+	}
+	formatted := make([]string, 0, len(merged))
+	for _, seg := range merged {
+		formatted = append(formatted, fmt.Sprintf("%.1f–%.1fs", seg.start, seg.end))
+	}
+	return formatted
+}
+
+// agentVideoSourceAndDuration 解析工作区视频的可读源（本地路径或签名 URL）、时长（秒）及是否含音轨。
+func agentVideoSourceAndDuration(ctx context.Context, organizationID, storageKey string) (string, float64, bool, error) {
 	source, err := agentMediaReadableSource(organizationID, storageKey)
 	if err != nil {
-		return "", 0, err
+		return "", 0, false, err
 	}
 	probeCtx, cancelProbe := context.WithTimeout(ctx, agentInspectionFrameTimeout)
 	info, _ := exec.CommandContext(probeCtx, ffmpegBinary(), "-hide_banner", "-i", source).CombinedOutput()
 	cancelProbe()
 	match := agentVideoDurationPattern.FindSubmatch(info)
 	if match == nil {
-		return "", 0, fmt.Errorf("video duration is unavailable: %s", truncateAgentRunes(strings.TrimSpace(string(info)), 200))
+		return "", 0, false, fmt.Errorf("video duration is unavailable: %s", truncateAgentRunes(strings.TrimSpace(string(info)), 200))
 	}
 	hours, _ := strconv.ParseFloat(string(match[1]), 64)
 	minutes, _ := strconv.ParseFloat(string(match[2]), 64)
 	seconds, _ := strconv.ParseFloat(string(match[3]), 64)
 	duration := hours*3600 + minutes*60 + seconds
 	if duration <= 0 {
-		return "", 0, errors.New("video duration is invalid")
+		return "", 0, false, errors.New("video duration is invalid")
 	}
-	return source, duration, nil
+	return source, duration, agentAudioStreamPattern.Match(info), nil
 }
 
 // agentMediaReadableSource 将工作区文件的 storageKey 解析为本机路径或 30 分钟有效签名 URL。

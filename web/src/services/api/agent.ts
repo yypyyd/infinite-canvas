@@ -98,6 +98,12 @@ export type AgentPlanStep = { step: string; status: "pending" | "in_progress" | 
 
 export type AgentAskOption = { label: string; description?: string };
 
+export type CanvasComposeSubtitle = {
+    text: string;
+    startSec: number;
+    endSec: number;
+};
+
 export type CanvasComposeClip = {
     nodeId: string;
     storageKey?: string;
@@ -110,6 +116,9 @@ export type CanvasComposeClip = {
     voiceNodeId?: string;
     voiceStorageKey?: string;
     subtitle?: string;
+    subtitleStartSec?: number;
+    subtitleEndSec?: number;
+    subtitles?: CanvasComposeSubtitle[];
 };
 
 export type CanvasComposeSpec = {

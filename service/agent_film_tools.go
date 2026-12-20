@@ -66,18 +66,27 @@ type audioGenerateArguments struct {
 	SourceNodeIDs []string `json:"sourceNodeIds,omitempty"`
 }
 
+type CanvasComposeSubtitle struct {
+	Text     string  `json:"text"`
+	StartSec float64 `json:"startSec"`
+	EndSec   float64 `json:"endSec"`
+}
+
 type CanvasComposeClip struct {
-	NodeID          string   `json:"nodeId"`
-	StorageKey      string   `json:"storageKey,omitempty"`
-	Kind            string   `json:"kind,omitempty"`
-	TrimStartSec    *float64 `json:"trimStartSec,omitempty"`
-	TrimEndSec      *float64 `json:"trimEndSec,omitempty"`
-	DurationSec     *float64 `json:"durationSec,omitempty"`
-	Motion          string   `json:"motion,omitempty"`
-	MuteOriginal    bool     `json:"muteOriginal,omitempty"`
-	VoiceNodeID     string   `json:"voiceNodeId,omitempty"`
-	VoiceStorageKey string   `json:"voiceStorageKey,omitempty"`
-	Subtitle        string   `json:"subtitle,omitempty"`
+	NodeID           string                  `json:"nodeId"`
+	StorageKey       string                  `json:"storageKey,omitempty"`
+	Kind             string                  `json:"kind,omitempty"`
+	TrimStartSec     *float64                `json:"trimStartSec,omitempty"`
+	TrimEndSec       *float64                `json:"trimEndSec,omitempty"`
+	DurationSec      *float64                `json:"durationSec,omitempty"`
+	Motion           string                  `json:"motion,omitempty"`
+	MuteOriginal     bool                    `json:"muteOriginal,omitempty"`
+	VoiceNodeID      string                  `json:"voiceNodeId,omitempty"`
+	VoiceStorageKey  string                  `json:"voiceStorageKey,omitempty"`
+	Subtitle         string                  `json:"subtitle,omitempty"`
+	SubtitleStartSec *float64                `json:"subtitleStartSec,omitempty"`
+	SubtitleEndSec   *float64                `json:"subtitleEndSec,omitempty"`
+	Subtitles        []CanvasComposeSubtitle `json:"subtitles,omitempty"`
 }
 
 type CanvasComposeSpec struct {
@@ -267,7 +276,7 @@ func executeAgentSplitGrid(ctx context.Context, user model.AuthUser, run model.A
 
 // ExtractCanvasVideoFrame 抽离公共抽帧逻辑，供 Agent 工具与画布「抽尾帧续拍」按钮复用。
 func ExtractCanvasVideoFrame(ctx context.Context, user model.AuthUser, taskID, storageKey, position string, seconds *float64) (*AgentToolImage, error) {
-	source, duration, err := agentVideoSourceAndDuration(ctx, user.OrganizationID, storageKey)
+	source, duration, _, err := agentVideoSourceAndDuration(ctx, user.OrganizationID, storageKey)
 	if err != nil {
 		return nil, safeMessageError{message: "视频读取失败，无法抽取关键帧"}
 	}
@@ -656,10 +665,30 @@ func ComposeCanvasVideo(ctx context.Context, user model.AuthUser, taskID string,
 		if voiceSrc != "" {
 			voices = append(voices, voicePlacement{source: voiceSrc, startMS: int(math.Round(cursorSec * 1000))})
 		}
-		if sub := strings.TrimSpace(clip.Subtitle); sub != "" {
-			subStart := cursorSec + 0.1
-			subEnd := max(subStart+0.3, cursorSec+clipDur-0.1)
-			subtitles = append(subtitles, subtitlePlacement{text: sub, startSec: subStart, endSec: subEnd})
+		if len(clip.Subtitles) > 0 {
+			for _, cue := range clip.Subtitles {
+				text := strings.TrimSpace(cue.Text)
+				if text == "" {
+					continue
+				}
+				relStart := max(0.0, min(cue.StartSec, max(0.0, clipDur-0.25)))
+				relEnd := max(relStart+0.25, min(cue.EndSec, clipDur))
+				subtitles = append(subtitles, subtitlePlacement{text: text, startSec: cursorSec + relStart, endSec: cursorSec + relEnd})
+			}
+		} else if sub := strings.TrimSpace(clip.Subtitle); sub != "" {
+			relStart := 0.1
+			relEnd := max(0.4, clipDur-0.1)
+			if voiceDur > 0 && clip.SubtitleStartSec == nil && clip.SubtitleEndSec == nil {
+				relStart = 0.05
+				relEnd = min(clipDur, max(0.5, voiceDur+0.2))
+			}
+			if clip.SubtitleStartSec != nil {
+				relStart = max(0.0, min(*clip.SubtitleStartSec, max(0.0, clipDur-0.25)))
+			}
+			if clip.SubtitleEndSec != nil {
+				relEnd = max(relStart+0.25, min(*clip.SubtitleEndSec, clipDur))
+			}
+			subtitles = append(subtitles, subtitlePlacement{text: sub, startSec: cursorSec + relStart, endSec: cursorSec + relEnd})
 		}
 		cursorSec += clipDur
 		if cursorSec > agentComposeMaxTotalSec {
@@ -679,13 +708,13 @@ func ComposeCanvasVideo(ctx context.Context, user model.AuthUser, taskID string,
 		}
 		portrait := outH > outW
 		shortEdge := min(outW, outH)
-		fontSize := max(26, int(math.Round(float64(shortEdge)*0.042)))
+		fontSize := max(30, int(math.Round(float64(shortEdge)*0.048)))
 		lineStep := int(math.Round(float64(fontSize) * 1.32))
 		bottomY := int(math.Round(float64(outH) * 0.90))
 		if portrait {
 			bottomY = int(math.Round(float64(outH) * 0.85))
 		}
-		borderW := max(2, int(math.Round(float64(fontSize)*0.065)))
+		borderW := max(3, int(math.Round(float64(shortEdge)*0.0055)))
 		subFilterIdx := 0
 		for i, sub := range subtitles {
 			lines := wrapComposeSubtitleLines(sub.text, portrait)
@@ -697,7 +726,7 @@ func ComposeCanvasVideo(ctx context.Context, user model.AuthUser, taskID string,
 				lineY := max(fontSize, bottomY-(len(lines)-lineIdx)*lineStep)
 				nextLabel := fmt.Sprintf("[vsub%d]", subFilterIdx)
 				subFilterIdx++
-				filterParts = append(filterParts, fmt.Sprintf("%sdrawtext=textfile='%s'%s:fontsize=%d:fontcolor=white:borderw=%d:bordercolor=black@0.85:shadowx=0:shadowy=2:shadowcolor=black@0.45:x=(w-text_w)/2:y=%d:enable='between(t,%.3f,%.3f)'%s",
+				filterParts = append(filterParts, fmt.Sprintf("%sdrawtext=textfile='%s'%s:fontsize=%d:fontcolor=white:borderw=%d:bordercolor=black@0.95:shadowx=0:shadowy=3:shadowcolor=black@0.55:x=(w-text_w)/2:y=%d:enable='between(t,%.3f,%.3f)'%s",
 					videoOut, ffmpegFilterPathEscape(textFile), fontArg, fontSize, borderW, lineY, sub.startSec, sub.endSec, nextLabel))
 				videoOut = nextLabel
 			}
@@ -1015,6 +1044,22 @@ func validateComposeSpec(spec *CanvasComposeSpec, authorization agentNodeAuthori
 		}
 		if utf8.RuneCountInString(clip.Subtitle) > 200 {
 			return errors.New("video.compose subtitle too long")
+		}
+		if clip.SubtitleStartSec != nil && (*clip.SubtitleStartSec < 0 || !finite(*clip.SubtitleStartSec)) {
+			return errors.New("video.compose subtitleStartSec invalid")
+		}
+		if clip.SubtitleEndSec != nil && (*clip.SubtitleEndSec <= 0 || !finite(*clip.SubtitleEndSec)) {
+			return errors.New("video.compose subtitleEndSec invalid")
+		}
+		if len(clip.Subtitles) > 12 {
+			return errors.New("video.compose subtitles too many")
+		}
+		for j := range clip.Subtitles {
+			cue := &clip.Subtitles[j]
+			cue.Text = truncateAgentRunes(strings.TrimSpace(cue.Text), 200)
+			if cue.Text == "" || cue.StartSec < 0 || !finite(cue.StartSec) || cue.EndSec <= cue.StartSec || !finite(cue.EndSec) {
+				return errors.New("video.compose subtitles item invalid")
+			}
 		}
 	}
 	return nil

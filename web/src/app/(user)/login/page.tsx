@@ -1,6 +1,6 @@
 "use client";
 
-import { App, Button, Form, Input, Space } from "antd";
+import { App, Button, Form, Input } from "antd";
 import { ArrowLeft, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -96,6 +96,17 @@ function LoginContent() {
         return () => window.clearTimeout(timer);
     }, [codeCountdown]);
 
+    const inputHeightClass = isRegister ? "!h-10 !rounded-xl" : inputClass;
+
+    const switchMode = (next: "login" | "register") => {
+        if (next === mode) return;
+        setMode(next);
+        form.resetFields();
+        if (next === "register" && referralFromUrl) {
+            form.setFieldValue("referralCode", referralFromUrl);
+        }
+    };
+
     const sendCode = async () => {
         try {
             const { email } = await form.validateFields(["email"]);
@@ -151,7 +162,7 @@ function LoginContent() {
                 <div className="absolute inset-0 bg-[radial-gradient(ellipse_70%_60%_at_50%_15%,rgba(139,92,246,0.22),transparent_70%),linear-gradient(180deg,color-mix(in_srgb,var(--background)_75%,transparent)_0%,var(--background)_92%)]" />
             </div>
 
-            <div className="relative z-10 mx-auto mb-5 flex w-full max-w-[980px] items-center justify-between">
+            <div className="relative z-10 mx-auto mb-5 flex w-full max-w-[980px] shrink-0 items-center justify-between">
                 <Link
                     href="/"
                     prefetch={false}
@@ -169,7 +180,7 @@ function LoginContent() {
                 />
             </div>
 
-            <section className="studio-glass relative z-10 m-auto grid w-full max-w-[980px] overflow-hidden rounded-[28px] lg:grid-cols-[1.02fr_0.98fr]">
+            <section className="studio-glass relative z-10 mx-auto my-auto grid w-full max-w-[980px] shrink-0 overflow-hidden rounded-[28px] lg:grid-cols-[1.02fr_0.98fr]">
                 <aside className="relative hidden min-h-[580px] flex-col justify-between overflow-hidden bg-[#090912] px-10 py-10 text-white lg:flex">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src="/home-gallery/home-v3-01.webp" alt="" className="pointer-events-none absolute inset-0 size-full object-cover opacity-40" />
@@ -208,41 +219,55 @@ function LoginContent() {
                     </div>
                 </aside>
 
-                <div className="flex flex-col justify-center bg-card/65 px-6 py-9 sm:px-11 lg:py-11">
-                    <Link href="/" prefetch={false} className="mb-6 inline-flex items-center gap-2.5 self-start lg:hidden">
+                <div className={`flex flex-col justify-center bg-card/65 px-6 sm:px-10 ${isRegister ? "py-7 lg:py-8" : "py-9 lg:py-11"}`}>
+                    <Link href="/" prefetch={false} className="mb-5 inline-flex items-center gap-2.5 self-start lg:hidden">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src="/brand-mark.png" alt="" className="size-8 rounded-xl object-cover ring-1 ring-border" />
                         <span className="text-base font-bold tracking-[-0.02em]">幻图</span>
                     </Link>
 
                     {allowRegister ? (
-                        <div className="mb-6 grid grid-cols-2 rounded-full border border-border bg-surface-2/80 p-1">
-                            <button type="button" onClick={() => setMode("login")} className={`h-9 cursor-pointer rounded-full transition ${!isRegister ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
+                        <div className={`grid grid-cols-2 rounded-full border border-border bg-surface-2/80 p-1 ${isRegister ? "mb-4" : "mb-6"}`}>
+                            <button
+                                type="button"
+                                onClick={() => switchMode("login")}
+                                className={`h-9 cursor-pointer rounded-full transition ${!isRegister ? "bg-card text-foreground shadow-sm ring-1 ring-border" : "text-muted-foreground hover:text-foreground"}`}
+                            >
                                 <span className="text-xs font-semibold">登录账号</span>
                             </button>
-                            <button type="button" onClick={() => setMode("register")} className={`h-9 cursor-pointer rounded-full transition ${isRegister ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
+                            <button
+                                type="button"
+                                onClick={() => switchMode("register")}
+                                className={`h-9 cursor-pointer rounded-full transition ${isRegister ? "bg-card text-foreground shadow-sm ring-1 ring-border" : "text-muted-foreground hover:text-foreground"}`}
+                            >
                                 <span className="text-xs font-semibold">免费注册</span>
                             </button>
                         </div>
                     ) : null}
 
-                    <div className="mb-6">
+                    <div className={isRegister ? "mb-4" : "mb-6"}>
                         <h2 className="text-2xl font-bold tracking-[-0.03em] text-foreground">{isRegister ? "创建你的创作账号" : "欢迎回到幻图"}</h2>
                         <p className="mt-1.5 text-sm text-muted-foreground">{isRegister ? "几秒钟完成注册，即刻进入 AI 生图、视频与无限画布。" : "登录后继续你的视觉创作与云端画布项目。"}</p>
                     </div>
 
                     <Form<LoginFormValues>
+                        key={mode}
                         form={form}
                         layout="vertical"
                         requiredMark={false}
                         onFinish={submit}
-                        className="[&_.ant-form-item]:!mb-4 [&_.ant-form-item-label>label]:!h-auto [&_.ant-form-item-label>label]:!text-[13px] [&_.ant-form-item-label>label]:!text-muted-foreground"
+                        className={`${isRegister ? "[&_.ant-form-item]:!mb-3" : "[&_.ant-form-item]:!mb-4"} [&_.ant-form-item-extra]:!mt-1 [&_.ant-form-item-extra]:!text-xs [&_.ant-form-item-label]:!pb-1 [&_.ant-form-item-label>label]:!h-auto [&_.ant-form-item-label>label]:!text-[13px] [&_.ant-form-item-label>label]:!text-muted-foreground`}
                     >
-                        <Form.Item name="username" label={isRegister ? "用户名" : "账号"} rules={[{ required: true, message: isRegister ? "请输入用户名" : "请输入用户名或邮箱" }]}>
-                            <Input className={inputClass} autoComplete="username" placeholder={isRegister ? "设置用户名" : "用户名或邮箱"} />
-                        </Form.Item>
                         {isRegister ? (
                             <>
+                                <div className="grid sm:grid-cols-2 sm:gap-3">
+                                    <Form.Item name="username" label="用户名" rules={[{ required: true, message: "请输入用户名" }]}>
+                                        <Input className={inputHeightClass} autoComplete="off" placeholder="设置用户名" />
+                                    </Form.Item>
+                                    <Form.Item name="referralCode" label="邀请码（可选）">
+                                        <Input className={inputHeightClass} maxLength={32} autoComplete="off" placeholder="选填，如 A1B2C3D4" />
+                                    </Form.Item>
+                                </div>
                                 <Form.Item
                                     name="email"
                                     label="电子邮箱"
@@ -252,10 +277,10 @@ function LoginContent() {
                                         { type: "email", message: "请输入有效的电子邮箱" },
                                     ]}
                                 >
-                                    <Input className={inputClass} autoComplete="email" placeholder="name@example.com" />
+                                    <Input className={inputHeightClass} autoComplete="email" placeholder="name@example.com" />
                                 </Form.Item>
                                 <Form.Item label="邮箱验证码">
-                                    <Space.Compact block>
+                                    <div className="flex gap-2">
                                         <Form.Item
                                             name="code"
                                             noStyle
@@ -264,31 +289,32 @@ function LoginContent() {
                                                 { pattern: /^\d{6}$/, message: "请输入 6 位数字验证码" },
                                             ]}
                                         >
-                                            <Input className={inputClass} inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="6 位验证码" />
+                                            <Input className={`flex-1 ${inputHeightClass}`} inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="6 位验证码" />
                                         </Form.Item>
-                                        <Button htmlType="button" className="!h-11" loading={isSendingCode} disabled={codeCountdown > 0} onClick={() => void sendCode()}>
+                                        <Button htmlType="button" className="!h-10 shrink-0 !rounded-xl" loading={isSendingCode} disabled={codeCountdown > 0} onClick={() => void sendCode()}>
                                             {codeCountdown > 0 ? `${codeCountdown} 秒后重发` : "发送验证码"}
                                         </Button>
-                                    </Space.Compact>
-                                </Form.Item>
-                                <Form.Item name="referralCode" label="邀请码（可选）" extra="填写邀请人的邀请码，注册后将自动建立邀请关系">
-                                    <Input className={inputClass} maxLength={32} autoComplete="off" placeholder="例如：A1B2C3D4" />
+                                    </div>
                                 </Form.Item>
                             </>
-                        ) : null}
+                        ) : (
+                            <Form.Item name="username" label="账号" rules={[{ required: true, message: "请输入用户名或邮箱" }]}>
+                                <Input className={inputHeightClass} autoComplete="username" placeholder="用户名或邮箱" />
+                            </Form.Item>
+                        )}
                         <Form.Item name="password" label="密码" rules={[{ required: true, message: "请输入密码" }]}>
-                            <Input.Password className={inputClass} autoComplete={isRegister ? "new-password" : "current-password"} placeholder={isRegister ? "至少 12 个字符，避免常见弱密码" : "输入密码"} />
+                            <Input.Password className={inputHeightClass} autoComplete={isRegister ? "new-password" : "current-password"} placeholder={isRegister ? "至少 12 个字符，避免常见弱密码" : "输入密码"} />
                         </Form.Item>
                         {isRegister ? (
                             <Form.Item name="confirmPassword" label="确认密码" rules={[{ required: true, message: "请再次输入密码" }]}>
-                                <Input.Password className={inputClass} autoComplete="new-password" placeholder="再次输入密码" />
+                                <Input.Password className={inputHeightClass} autoComplete="new-password" placeholder="再次输入密码" />
                             </Form.Item>
                         ) : null}
                         {!isRegister ? <LoginChallenge key={challengeAttempt} onChange={setChallenge} /> : null}
                         <button
                             type="submit"
                             disabled={isLoading || (!isRegister && challenge === "")}
-                            className="studio-gradient-btn mt-2 flex h-11 w-full cursor-pointer items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-45"
+                            className="studio-gradient-btn mt-1.5 flex h-11 w-full cursor-pointer items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-45"
                         >
                             <span className="text-sm font-semibold">{isLoading ? "处理中..." : isRegister ? "创建账号" : "登录进入"}</span>
                         </button>

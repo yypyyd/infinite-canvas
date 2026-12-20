@@ -5,6 +5,15 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## 修复注册页卡片底部被裁剪导致提交按钮不可见
+
+- **解除 Flex 收缩裁剪并恢复页面滚动（`web/src/app/(user)/login/page.tsx`）**：为登录/注册主卡片与顶部栏补上 `shrink-0`，修复 `<main className="flex h-full flex-col overflow-y-auto">` 在注册表单较高时把带 `overflow-hidden` 的卡片强行压扁、切掉「确认密码」下半截与整个「创建账号」按钮且无法滚动的问题。
+- **紧凑化注册表单与切换模式清理（`web/src/app/(user)/login/page.tsx`）**：
+  - 桌面端将「用户名」与「邀请码（可选）」并排放置，收紧注册态垂直间距，使完整注册表单与「创建账号」按钮在常规桌面视口下可一屏完整展示；验证码输入与「发送验证码」按钮改用统一圆角 `flex + gap-2` 对齐。
+  - 切换「登录账号 / 免费注册」时重置表单并隔离 `<Form key={mode}>`，注册用户名禁用登录凭据自动填充，避免把已保存的 `admin` 登录态带入注册表单；增强深色模式下切换标签激活态对比度。
+- **待人工验收**：
+  - 在桌面端（含 1080p 与较小窗口高度）与移动端打开 `/login` 切换到「免费注册」，确认「确认密码」与「创建账号」按钮完整可见、窗口较矮时可正常纵向滚动、且切到注册不会带入已保存的登录账号密码。
+
 ## 智能体驱动二维泳道排版与一键拓扑流整理（修复只会向右铺开和向上阶梯偏移）
 
 - **智能体媒体二维分列与同阶段纵向对齐（`web/src/app/(user)/canvas/utils/canvas-layout.ts`、`web/src/app/(user)/canvas/[id]/canvas-client-page.tsx`、`web/src/app/(user)/canvas/components/canvas-agent-media-tools.ts`、`web/src/app/(user)/canvas/types.ts`）**：

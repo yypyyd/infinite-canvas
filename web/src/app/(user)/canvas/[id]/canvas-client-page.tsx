@@ -29,7 +29,7 @@ import { resolveMediaUrl, storedMediaFile, uploadMediaFile, type UploadedFile } 
 import { nanoid } from "nanoid";
 import { getDataUrlByteSize, normalizeImageCount, readImageMeta } from "@/lib/image-utils";
 import { supportsImageQuality, supportsImageReferences, type ImageModelDefinition } from "@/lib/image-model-capabilities";
-import type { VideoModelDefinition, VideoPricingRule } from "@/lib/video-format";
+import { videoOutputSize, type VideoModelDefinition, type VideoPricingRule } from "@/lib/video-format";
 import { videoReferenceCapabilities } from "@/lib/video-reference";
 import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { UserStatusActions } from "@/components/layout/user-status-actions";
@@ -55,16 +55,23 @@ import {
     CANVAS_BOTTOM_TOOLBAR_HEIGHT,
     CANVAS_TOP_BAR_HEIGHT,
     canvasTopInset,
+    arrangeFlowRects,
     arrangeRects,
     boundsOfRects,
+    computeAgentMediaOrigin,
     computeSafeArea,
     easeOutCubic,
+    findBalancedFreeSlot,
     findFreeSlot,
     fitRectInSafeArea,
+    gridColumnsForCount,
     interpolatePoint,
     prefersReducedMotion,
+    resolveVerticalResizeOverlaps,
     safeAreaCenter,
     viewportAnimationDuration,
+    type AgentLayoutNode,
+    type ArrangeMode,
     type LayoutRect,
     type SlotDirection,
 } from "../utils/canvas-layout";
@@ -202,8 +209,48 @@ function nodeRect(node: Pick<CanvasNodeData, "position" | "width" | "height">): 
     return { x: node.position.x, y: node.position.y, width: node.width, height: node.height };
 }
 
+function toAgentLayoutNode(node: CanvasNodeData): AgentLayoutNode {
+    return {
+        id: node.id,
+        type: node.type,
+        x: node.position.x,
+        y: node.position.y,
+        width: node.width,
+        height: node.height,
+        runId: node.metadata?.agentRunId,
+        sourceNodeIds: node.metadata?.sourceNodeIds,
+        isComposed: Boolean(node.metadata?.composeSpec),
+        model: node.metadata?.model,
+    };
+}
+
+function estimateAssistantPlaceholderSize(type: "image" | "video" | "audio", size: string | undefined, resolution: string | undefined, model: string | undefined, sources: CanvasNodeData[]) {
+    if (type === "audio") return { width: NODE_DEFAULT_SIZE[CanvasNodeType.Audio].width, height: NODE_DEFAULT_SIZE[CanvasNodeType.Audio].height };
+    if (type === "video") {
+        const dims = size
+            ? videoOutputSize(resolution || "720p", size)
+                  .split("x")
+                  .map(Number)
+            : [];
+        if (dims.length === 2 && dims[0] > 0 && dims[1] > 0) return fitNodeSize(dims[0], dims[1], VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
+        const ref = sources.find((node) => node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video);
+        if (ref && ref.width > 0 && ref.height > 0) return fitNodeSize(ref.width * 1000, ref.height * 1000, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
+        return { width: NODE_DEFAULT_SIZE[CanvasNodeType.Video].width, height: NODE_DEFAULT_SIZE[CanvasNodeType.Video].height };
+    }
+    const maxEdge = model === "frame-extract" ? VIDEO_NODE_MAX_WIDTH : 640;
+    const match = size?.trim().match(/^(\d+)(?:x|X|:)(\d+)$/);
+    if (match) {
+        const w = Number(match[1]);
+        const h = Number(match[2]);
+        if (w > 0 && h > 0) return fitNodeSize(w * 1000, h * 1000, maxEdge, maxEdge);
+    }
+    const ref = sources.find((node) => node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Image);
+    if (ref && ref.width > 0 && ref.height > 0) return fitNodeSize(ref.width * 1000, ref.height * 1000, maxEdge, maxEdge);
+    return { width: NODE_DEFAULT_SIZE[CanvasNodeType.Image].width, height: NODE_DEFAULT_SIZE[CanvasNodeType.Image].height };
+}
+
 // 把节点挪到不与其他节点重叠的位置；ignoreIds 中的节点不参与碰撞。
-function placeNodeWithoutOverlap(node: CanvasNodeData, others: CanvasNodeData[], direction: SlotDirection = "right", ignoreIds?: Set<string>): CanvasNodeData {
+function placeNodeWithoutOverlap(node: CanvasNodeData, others: CanvasNodeData[], direction: SlotDirection = "down", ignoreIds?: Set<string>): CanvasNodeData {
     const obstacles = others.filter((item) => item.id !== node.id && !ignoreIds?.has(item.id)).map(nodeRect);
     const slot = findFreeSlot(nodeRect(node), obstacles, direction);
     return slot.x === node.position.x && slot.y === node.position.y ? node : { ...node, position: slot };
@@ -3942,7 +3989,7 @@ function InfiniteCanvasPage() {
                 id,
                 type: CanvasNodeType.Image,
                 title: image.prompt.slice(0, 32) || "Generated Image",
-                position: findFreeSlot({ x: center.x - config.width / 2, y: center.y - config.height / 2, width: config.width, height: config.height }, nodesRef.current.map(nodeRect)),
+                position: findBalancedFreeSlot({ x: center.x - config.width / 2, y: center.y - config.height / 2, width: config.width, height: config.height }, nodesRef.current.map(nodeRect)),
                 width: config.width,
                 height: config.height,
                 metadata: { ...imageMetadata({ ...storedImage, width: meta.width, height: meta.height }), prompt: image.prompt },
@@ -3957,10 +4004,9 @@ function InfiniteCanvasPage() {
     );
 
     const startAssistantGeneration = useCallback(
-        ({ runId, callId, type, count, prompt, sourceNodeIds, generationRecordId, composeSpec, nodeIds }: CanvasAssistantGenerationPlaceholder) => {
+        ({ runId, callId, type, count, prompt, sourceNodeIds, model, size: mediaSize, resolution, generationRecordId, composeSpec, nodeIds }: CanvasAssistantGenerationPlaceholder) => {
             const nodeType = type === "image" ? CanvasNodeType.Image : type === "audio" ? CanvasNodeType.Audio : CanvasNodeType.Video;
             const expectedCount = type === "image" ? Math.max(1, Math.min(16, Math.round(count) || normalizeImageCount(count))) : 1;
-            const spec = NODE_DEFAULT_SIZE[nodeType];
             const replaceTarget = type === "video" && composeSpec && nodeIds?.length ? nodesRef.current.find((node) => node.type === CanvasNodeType.Video && node.id === nodeIds[0]) : undefined;
             const existing = replaceTarget
                 ? [replaceTarget]
@@ -3968,15 +4014,26 @@ function InfiniteCanvasPage() {
                       .filter((node) => node.type === nodeType && node.metadata?.agentRunId === runId && node.metadata?.agentToolCallId === callId)
                       .sort((left, right) => (left.metadata?.agentGenerationIndex || 0) - (right.metadata?.agentGenerationIndex || 0));
             const sources = nodesRef.current.filter((node) => sourceNodeIds.includes(node.id));
+            const spec = estimateAssistantPlaceholderSize(type, mediaSize, resolution, model, sources);
             const center = getCanvasCenter();
             const gap = 36;
-            const columns = expectedCount === 9 || expectedCount === 6 ? 3 : Math.min(expectedCount, 4);
+            const columns = gridColumnsForCount(expectedCount, spec.width, spec.height);
             const rows = Math.ceil(expectedCount / columns);
-            const preferredOrigin = sources.length
-                ? { x: Math.max(...sources.map((node) => node.position.x + node.width)) + 72, y: Math.min(...sources.map((node) => node.position.y)) }
-                : { x: center.x - (columns * spec.width + (columns - 1) * gap) / 2, y: center.y - (rows * spec.height + (rows - 1) * gap) / 2 };
-            // 新的一组占位整体避开已有节点；续生成时沿用已有占位的位置。
-            const origin = existing.length ? existing[0].position : findFreeSlot({ ...preferredOrigin, width: columns * spec.width + (columns - 1) * gap, height: rows * spec.height + (rows - 1) * gap }, nodesRef.current.map(nodeRect), "right");
+            // 新的一组占位按阶段分列、同阶段纵向对齐；续生成时沿用已有占位的位置。
+            const origin = existing.length
+                ? existing[0].position
+                : computeAgentMediaOrigin({
+                      type,
+                      model,
+                      isComposed: Boolean(composeSpec),
+                      runId,
+                      sourceNodeIds,
+                      blockWidth: columns * spec.width + (columns - 1) * gap,
+                      blockHeight: rows * spec.height + (rows - 1) * gap,
+                      nodes: nodesRef.current.map(toAgentLayoutNode),
+                      viewportCenter: center,
+                      rowGap: gap,
+                  });
             // 服务端执行的生成会预先分配节点编号，占位节点直接使用，页面离线后回来也能对上。
             const freeNodeIds = (nodeIds || []).filter((id) => !nodesRef.current.some((node) => node.id === id));
             const created = Array.from({ length: Math.max(0, expectedCount - existing.length) }, (_, offset) => {
@@ -3990,6 +4047,7 @@ function InfiniteCanvasPage() {
                     height: spec.height,
                     metadata: {
                         prompt,
+                        model,
                         status: NODE_STATUS_LOADING,
                         generationMode: type,
                         generationRecordId,
@@ -4063,7 +4121,8 @@ function InfiniteCanvasPage() {
                 images.map(async (image) => {
                     const storedImage = await storeGeneratedImage(image);
                     const meta = storedImage;
-                    return { image, storedImage, meta, size: fitNodeSize(meta.width, meta.height) };
+                    const maxEdge = image.model === "frame-extract" ? VIDEO_NODE_MAX_WIDTH : 640;
+                    return { image, storedImage, meta, size: fitNodeSize(meta.width, meta.height, maxEdge, maxEdge) };
                 }),
             );
             signal?.throwIfAborted();
@@ -4075,19 +4134,30 @@ function InfiniteCanvasPage() {
                 : [];
             const center = getCanvasCenter();
             const gap = 36;
-            // 多张图片按实际尺寸重新排成无重叠网格，避免放大后以占位中心落位而互相压住。
+            // 多张图片按实际尺寸重新排成无重叠二维网格，优先同列向下避让而非继续向右拉长。
             const multiPositions = (() => {
                 if (stored.length <= 1) return null;
-                const columns = stored.length === 9 || stored.length === 6 ? 3 : Math.min(stored.length, 4);
+                const columns = gridColumnsForCount(stored.length, stored[0].size.width, stored[0].size.height);
                 const rows = Math.ceil(stored.length / columns);
                 const colWidths = Array.from({ length: columns }, (_, col) => Math.max(...stored.filter((_, idx) => idx % columns === col).map((item) => item.size.width), 0));
                 const rowHeights = Array.from({ length: rows }, (_, row) => Math.max(...stored.slice(row * columns, (row + 1) * columns).map((item) => item.size.height), 0));
                 const totalW = colWidths.reduce((sum, w) => sum + w, 0) + Math.max(0, columns - 1) * gap;
                 const totalH = rowHeights.reduce((sum, h) => sum + h, 0) + Math.max(0, rows - 1) * gap;
                 const placeholderIds = new Set(placeholders.map((node) => node.id));
-                const otherRects = nodesRef.current.filter((node) => !placeholderIds.has(node.id)).map(nodeRect);
-                const anchor = placeholders[0] ? { x: placeholders[0].position.x, y: placeholders[0].position.y } : { x: center.x - totalW / 2, y: center.y - totalH / 2 };
-                const origin = findFreeSlot({ x: anchor.x, y: anchor.y, width: totalW, height: totalH }, otherRects, "right");
+                const otherNodes = nodesRef.current.filter((node) => !placeholderIds.has(node.id));
+                const origin = placeholders[0]
+                    ? findFreeSlot({ x: placeholders[0].position.x, y: placeholders[0].position.y, width: totalW, height: totalH }, otherNodes.map(nodeRect), "down", gap)
+                    : computeAgentMediaOrigin({
+                          type: "image",
+                          model: agentImage?.model,
+                          runId: agentImage?.agentRunId,
+                          sourceNodeIds: agentImage?.sourceNodeIds || [],
+                          blockWidth: totalW,
+                          blockHeight: totalH,
+                          nodes: otherNodes.map(toAgentLayoutNode),
+                          viewportCenter: center,
+                          rowGap: gap,
+                      });
                 const colX: number[] = [];
                 colWidths.reduce((acc, w, idx) => {
                     colX[idx] = acc;
@@ -4101,13 +4171,23 @@ function InfiniteCanvasPage() {
                 return stored.map((_, idx) => ({ x: colX[idx % columns], y: rowY[Math.floor(idx / columns)] }));
             })();
             const resolved = stored.map(({ image, storedImage, meta, size: nodeSize }, index) => {
-                // 带节点编号的结果按编号对上占位节点，其余按顺序对应。
+                // 带节点编号的结果按编号对上占位节点，其余按顺序对应；单图锚定左上角避免竖图向上阶梯跳动。
                 const placeholder = image.nodeId ? placeholders.find((node) => node.id === image.nodeId) : placeholders[index];
                 const position = multiPositions
                     ? multiPositions[index]
                     : placeholder
-                      ? { x: placeholder.position.x + placeholder.width / 2 - nodeSize.width / 2, y: placeholder.position.y + placeholder.height / 2 - nodeSize.height / 2 }
-                      : { x: center.x - nodeSize.width / 2, y: center.y - nodeSize.height / 2 };
+                      ? { x: placeholder.position.x, y: placeholder.position.y }
+                      : computeAgentMediaOrigin({
+                            type: "image",
+                            model: image.model,
+                            runId: image.agentRunId,
+                            sourceNodeIds: image.sourceNodeIds || [],
+                            blockWidth: nodeSize.width,
+                            blockHeight: nodeSize.height,
+                            nodes: nodesRef.current.map(toAgentLayoutNode),
+                            viewportCenter: center,
+                            rowGap: gap,
+                        });
                 const node: CanvasNodeData = {
                     id: placeholder?.id || image.nodeId || nanoid(),
                     type: CanvasNodeType.Image,
@@ -4119,6 +4199,7 @@ function InfiniteCanvasPage() {
                         ...placeholder?.metadata,
                         ...imageMetadata({ ...storedImage, width: meta.width, height: meta.height }),
                         errorDetails: undefined,
+                        model: image.model ?? placeholder?.metadata?.model,
                         prompt: image.prompt,
                         agentRunId: image.agentRunId,
                         agentToolCallId: image.agentToolCallId,
@@ -4131,10 +4212,13 @@ function InfiniteCanvasPage() {
             const resolvedById = new Map(resolved.map((node) => [node.id, node]));
             const unresolvedIds = new Set(placeholders.filter((node) => !resolvedById.has(node.id) && !node.metadata?.content).map((node) => node.id));
             const existingIds = new Set(nodesRef.current.map((node) => node.id));
-            const nextNodes = [
+            let nextNodes = [
                 ...nodesRef.current.map((node) => resolvedById.get(node.id) || (unresolvedIds.has(node.id) ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_ERROR, errorDetails: "图片未生成成功" } } : node)),
                 ...resolved.filter((node) => !existingIds.has(node.id)),
             ];
+            if (resolved.length === 1) {
+                nextNodes = resolveVerticalResizeOverlaps(resolved[0].id, nextNodes, gap);
+            }
             const existingConnections = new Set(connectionsRef.current.map((connection) => `${connection.fromNodeId}:${connection.toNodeId}`));
             const createdConnections = resolved.flatMap((node, index) =>
                 (stored[index].image.sourceNodeIds || []).flatMap((sourceNodeId) => {
@@ -4154,7 +4238,11 @@ function InfiniteCanvasPage() {
             setSelectedConnectionId(null);
             if (resolved[0]) setDialogNodeId(resolved[0].id);
             markGrowingConnections(createdConnections.map((connection) => connection.id));
-            focusAssistantNodes(resolved, true, agentImage?.agentRunId);
+            focusAssistantNodes(
+                nextNodes.filter((item) => resolvedById.has(item.id)),
+                true,
+                agentImage?.agentRunId,
+            );
             return resolved.map((node, index) => ({ nodeId: node.id, storageKey: stored[index].storedImage.storageKey }));
         },
         [focusAssistantNodes, markAssistantHistory, markGrowingConnections, getCanvasCenter, screenToCanvas, size.height, size.width],
@@ -4165,16 +4253,22 @@ function InfiniteCanvasPage() {
             signal?.throwIfAborted();
             if (!video.storageKey) throw new Error("视频尚未保存到工作区");
             const center = getCanvasCenter();
-            const selected = nodesRef.current.filter((node) => video.sourceNodeIds?.includes(node.id));
             const nodeSize = fitNodeSize(video.width || 1280, video.height || 720, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
             const placeholder =
                 nodesRef.current.find((node) => node.type === CanvasNodeType.Video && node.metadata?.agentRunId === video.agentRunId && node.metadata?.agentToolCallId === video.agentToolCallId) ||
                 (video.nodeId ? nodesRef.current.find((node) => node.type === CanvasNodeType.Video && node.id === video.nodeId) : undefined);
             const position = placeholder
-                ? { x: placeholder.position.x + placeholder.width / 2 - nodeSize.width / 2, y: placeholder.position.y + placeholder.height / 2 - nodeSize.height / 2 }
-                : selected.length
-                  ? { x: Math.max(...selected.map((node) => node.position.x + node.width)) + 40, y: Math.min(...selected.map((node) => node.position.y)) }
-                  : { x: center.x - nodeSize.width / 2, y: center.y - nodeSize.height / 2 };
+                ? { x: placeholder.position.x, y: placeholder.position.y }
+                : computeAgentMediaOrigin({
+                      type: "video",
+                      isComposed: Boolean(video.composeSpec),
+                      runId: video.agentRunId,
+                      sourceNodeIds: video.sourceNodeIds || [],
+                      blockWidth: nodeSize.width,
+                      blockHeight: nodeSize.height,
+                      nodes: nodesRef.current.map(toAgentLayoutNode),
+                      viewportCenter: center,
+                  });
             const node: CanvasNodeData = {
                 id: placeholder?.id || video.nodeId || nanoid(),
                 type: CanvasNodeType.Video,
@@ -4195,7 +4289,7 @@ function InfiniteCanvasPage() {
                     sourceNodeIds: video.sourceNodeIds,
                 },
             };
-            const nextNodes = placeholder ? nodesRef.current.map((item) => (item.id === placeholder.id ? node : item)) : [...nodesRef.current, node];
+            const nextNodes = resolveVerticalResizeOverlaps(node.id, placeholder ? nodesRef.current.map((item) => (item.id === placeholder.id ? node : item)) : [...nodesRef.current, node], 36);
             const sourceSet = new Set(video.sourceNodeIds || []);
             const baseConnections = video.composeSpec ? connectionsRef.current.filter((connection) => connection.toNodeId !== node.id || sourceSet.has(connection.fromNodeId)) : connectionsRef.current;
             const existingConnections = new Set(baseConnections.map((connection) => `${connection.fromNodeId}:${connection.toNodeId}`));
@@ -4215,7 +4309,8 @@ function InfiniteCanvasPage() {
             setSelectedConnectionId(null);
             setDialogNodeId(video.composeSpec ? null : node.id);
             markGrowingConnections(createdConnections.map((connection) => connection.id));
-            focusAssistantNodes([node], true, video.agentRunId);
+            const finalNode = nextNodes.find((item) => item.id === node.id) || node;
+            focusAssistantNodes([finalNode], true, video.agentRunId);
             return { nodeId: node.id, storageKey: video.storageKey };
         },
         [focusAssistantNodes, markAssistantHistory, markGrowingConnections, getCanvasCenter, screenToCanvas, size.height, size.width],
@@ -4227,10 +4322,18 @@ function InfiniteCanvasPage() {
             if (!audio.storageKey) throw new Error("音频尚未保存到工作区");
             const center = getCanvasCenter();
             const spec = NODE_DEFAULT_SIZE[CanvasNodeType.Audio];
-            const selected = nodesRef.current.filter((node) => audio.sourceNodeIds?.includes(node.id));
             const placeholder = nodesRef.current.find((node) => node.type === CanvasNodeType.Audio && node.metadata?.agentRunId === audio.agentRunId && node.metadata?.agentToolCallId === audio.agentToolCallId);
-            const preferred = selected.length ? { x: Math.max(...selected.map((node) => node.position.x + node.width)) + 56, y: Math.min(...selected.map((node) => node.position.y)) } : { x: center.x - spec.width / 2, y: center.y - spec.height / 2 };
-            const position = placeholder ? placeholder.position : findFreeSlot({ ...preferred, width: spec.width, height: spec.height }, nodesRef.current.map(nodeRect), "right");
+            const position = placeholder
+                ? placeholder.position
+                : computeAgentMediaOrigin({
+                      type: "audio",
+                      runId: audio.agentRunId,
+                      sourceNodeIds: audio.sourceNodeIds || [],
+                      blockWidth: spec.width,
+                      blockHeight: spec.height,
+                      nodes: nodesRef.current.map(toAgentLayoutNode),
+                      viewportCenter: center,
+                  });
             const node: CanvasNodeData = {
                 id: placeholder?.id || audio.nodeId || nanoid(),
                 type: CanvasNodeType.Audio,
@@ -4274,7 +4377,7 @@ function InfiniteCanvasPage() {
     );
 
     const arrangeAssistantNodes = useCallback(
-        (nodeIds: string[], mode: "horizontal" | "vertical" | "grid", gap: number, agentMeta?: { runId: string; callId: string; authorizedNodeIds: string[] }) => {
+        (nodeIds: string[], mode: ArrangeMode, gap: number, agentMeta?: { runId: string; callId: string; authorizedNodeIds: string[] }) => {
             const requested = new Set(nodeIds);
             const byId = new Map(nodesRef.current.map((node) => [node.id, node]));
             const resolved = nodeIds.map((id) => {
@@ -4288,7 +4391,7 @@ function InfiniteCanvasPage() {
                 if (nodeIds.some((id) => !authorized.has(id))) throw new Error("只能排列本轮授权或新生成的节点");
             }
 
-            const arranged = arrangeRects(resolved.map(nodeRect), mode, gap);
+            const arranged = mode === "flow" ? arrangeFlowRects(resolved.map(toAgentLayoutNode), connectionsRef.current, gap) : arrangeRects(resolved.map(nodeRect), mode, gap);
             const positions = arranged.map(({ x, y }, i) => ({ nodeId: resolved[i].id, x, y }));
             const arrangedBounds = boundsOfRects(arranged);
             if (arrangedBounds) {
@@ -4391,17 +4494,17 @@ function InfiniteCanvasPage() {
             const selected = nodesRef.current.filter((node) => agentMeta?.sourceNodeIds?.includes(node.id) || selectedNodeIdsRef.current.has(node.id));
             const textSpec = getNodeSpec(CanvasNodeType.Text);
             const position = resolveAgentPlacement(placement, selected, textSpec, center);
-            const node = placeNodeWithoutOverlap(
-                placeAssistantNode(
-                    {
-                        ...createCanvasNode(CanvasNodeType.Text, position, { content: text, status: NODE_STATUS_SUCCESS, agentRunId: agentMeta?.runId, agentToolCallId: agentMeta?.callId, sourceNodeIds: agentMeta?.sourceNodeIds }),
-                        title: text.slice(0, 32) || "Assistant Text",
-                    },
-                    agentMeta,
-                ),
-                nodesRef.current,
-                placement === "below_selection" && !agentMeta?.position ? "down" : "right",
+            const candidate = placeAssistantNode(
+                {
+                    ...createCanvasNode(CanvasNodeType.Text, position, { content: text, status: NODE_STATUS_SUCCESS, agentRunId: agentMeta?.runId, agentToolCallId: agentMeta?.callId, sourceNodeIds: agentMeta?.sourceNodeIds }),
+                    title: text.slice(0, 32) || "Assistant Text",
+                },
+                agentMeta,
             );
+            const node =
+                !agentMeta?.position && (placement === "center" || placement === "viewport")
+                    ? { ...candidate, position: findBalancedFreeSlot(nodeRect(candidate), nodesRef.current.map(nodeRect)) }
+                    : placeNodeWithoutOverlap(candidate, nodesRef.current, "down");
 
             const nextNodes = [...nodesRef.current, node];
             const existingConnections = new Set(connectionsRef.current.map((connection) => `${connection.fromNodeId}:${connection.toNodeId}`));
@@ -4448,7 +4551,11 @@ function InfiniteCanvasPage() {
                 agentToolCallId: agentMeta?.callId,
                 sourceNodeIds: agentMeta?.sourceNodeIds,
             });
-            const node = placeNodeWithoutOverlap(placeAssistantNode(created, agentMeta), nodesRef.current, placement === "below_selection" && !agentMeta?.position ? "down" : "right");
+            const candidate = placeAssistantNode(created, agentMeta);
+            const node =
+                !agentMeta?.position && (placement === "center" || placement === "viewport")
+                    ? { ...candidate, position: findBalancedFreeSlot(nodeRect(candidate), nodesRef.current.map(nodeRect)) }
+                    : placeNodeWithoutOverlap(candidate, nodesRef.current, "down");
             const nextNodes = [...nodesRef.current, node];
             const existingConnections = new Set(connectionsRef.current.map((connection) => `${connection.fromNodeId}:${connection.toNodeId}`));
             const createdConnections = (agentMeta?.sourceNodeIds || []).flatMap((sourceNodeId) => {
@@ -4625,7 +4732,9 @@ function InfiniteCanvasPage() {
             return;
         }
         const nodeIds = targets.map((node) => node.id);
-        arrangeAssistantNodes(nodeIds, targets.length > 4 ? "grid" : "horizontal", 40);
+        const targetSet = new Set(nodeIds);
+        const hasInternalEdges = connectionsRef.current.some((connection) => targetSet.has(connection.fromNodeId) && targetSet.has(connection.toNodeId));
+        arrangeAssistantNodes(nodeIds, hasInternalEdges ? "flow" : targets.length > 3 ? "grid" : "horizontal", 40);
         flashAssistantNodes(nodeIds);
         void message.success(selectedNodes.length >= 2 ? "已整理选中节点" : "已整理画布");
     }, [arrangeAssistantNodes, flashAssistantNodes, message]);
@@ -4679,7 +4788,7 @@ function InfiniteCanvasPage() {
                 prompt: item.prompt,
                 composerContent: item.prompt,
             });
-            const node = placeNodeWithoutOverlap(created, nodesRef.current, "right");
+            const node = placeNodeWithoutOverlap(created, nodesRef.current, "down");
             const nextNodes = [...nodesRef.current, node];
             nodesRef.current = nextNodes;
             setNodes(nextNodes);

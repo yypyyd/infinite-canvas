@@ -5,6 +5,20 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## 智能体驱动二维泳道排版与一键拓扑流整理（修复只会向右铺开和向上阶梯偏移）
+
+- **智能体媒体二维分列与同阶段纵向对齐（`web/src/app/(user)/canvas/utils/canvas-layout.ts`、`web/src/app/(user)/canvas/[id]/canvas-client-page.tsx`、`web/src/app/(user)/canvas/components/canvas-agent-media-tools.ts`、`web/src/app/(user)/canvas/types.ts`）**：
+  - 修复智能体生成图片/视频/音频/文本/配置时所有碰撞一律强制向 `"right"` 推移的问题：改为按「不同阶段从左到右分列、同阶段同轮兄弟节点纵向向下对齐」落位；无上游引用的角色设定图自动落在剧本右侧同一列并竖排（超过 3 张自动二维换列）；多张批量生图与 `2×2` 分镜切分按 `2×2`/`3×2`/`3×3` 紧凑网格排布，不再把 4 张图拉成 `1×4` 长条。
+  - 配音音频节点默认落位在对应上游或当前运行下方独立音频区并纵向叠放，不再横插在首帧与视频之间把视频推向远右侧；`video_extract_frame` 抽帧节点贴在来源视频正下方、续拍视频沿同一视频列纵向接续，最终成片 `video_compose` 落在最右侧并垂直居中；无关联的新运行按画布宽高比自动平衡向下或向右扩展。
+- **消除竖图/竖视频占位尺寸不匹配导致的斜向上阶梯偏移（`web/src/app/(user)/canvas/[id]/canvas-client-page.tsx`、`web/src/app/(user)/canvas/utils/canvas-layout.ts`）**：
+  - 生成占位节点直接依据服务端下发的 `size` / `resolution` / 参考源比例预估真实节点尺寸（如 `9:16` 竖图 `360×640`、竖视频 `236×420`），不再统一用横版默认框；真实媒体加载完成后固定锚定占位左上角并自动向下顺移重叠同列节点，彻底消除每次加载向上跳 100–200px 造成的斜向上楼梯排版。
+- **新增 `flow` 拓扑泳道整理模式（`service/agent.go`、`service/agent_prompt.go`、`service/agent_skills/canvas-workflow.md`、`web/src/services/api/agent.ts`、`web/src/app/(user)/canvas/components/canvas-assistant-panel.tsx`）**：
+  - `canvas_arrange` 新增 `mode: "flow"`（单次上限放宽至 60 个节点），按连线拓扑分层从左到右分列、同层纵向对齐、成片列垂直居中；画布底部工具栏「整理画布」在存在节点连线时自动启用 `flow` 拓扑排布。
+- **回归测试（`web/tests/canvas-regressions.pbt.test.ts`）**：补充二维阶段落位、`arrangeFlowRects` 无重叠属性测试与 `resolveVerticalResizeOverlaps` 纵向避让测试。
+- **待人工验收**：
+  - 在空白画布用智能体新跑一条多镜 9:16「一句话成片」，观察剧本 → 角色定妆图（同列竖排）→ 分镜首帧（同列竖排）→ 视频片段（与首帧同行/抽帧续拍同列竖排）→ 最终成片（最右垂直居中），确认不再一路向右拉长或斜向上飘移，配音节点不阻塞视频列。
+  - 打开已有横拉较散的画布，点击底部工具栏「整理画布」或让助手整理画布，确认自动按连线重排为整洁二维泳道且无节点重叠。
+
 ## 成片音画字幕对齐、防盲裁台词与跨镜视觉/音色连贯性增强
 
 - **视频验收新增音频发声区间探测（`service/agent_inspect.go`）**：`video_inspect` 抽帧时同步通过 FFmpeg `silencedetect` 探测原声音轨的活跃发声区间，并注入视觉验收上下文与验收摘要（如「总长 8.0s，音频发声区间 0.9–2.1s、3.7–6.2s」），让裁切避开截断半句台词，并为合片字幕提供准确对时依据。

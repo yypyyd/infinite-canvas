@@ -146,7 +146,7 @@ export type AgentToolArguments =
     | { text: string; model?: string; voice?: string; speed?: string; format?: string; instructions?: string; sourceNodeIds?: string[] }
     | CanvasComposeSpec
     | { nodeId: string; criteria: string }
-    | { nodeIds: string[]; mode: "horizontal" | "vertical" | "grid"; gap: number }
+    | { nodeIds: string[]; mode: "horizontal" | "vertical" | "grid" | "flow"; gap: number }
     | { text: string; placement: AgentCanvasPlacement; sourceNodeIds?: string[] }
     | (AgentMediaOptions & { placement: AgentCanvasPlacement; sourceNodeIds?: string[]; prompt?: string })
     | { fromNodeId: string; toNodeId: string }

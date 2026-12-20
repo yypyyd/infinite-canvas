@@ -6,6 +6,18 @@ export type LayoutViewport = { x: number; y: number; k: number };
 export type SafeArea = { left: number; top: number; right: number; bottom: number };
 export type SlotDirection = "right" | "down" | "left" | "up";
 export type SafeAreaInsets = { left?: number; top?: number; right?: number; bottom?: number };
+export type ArrangeMode = "horizontal" | "vertical" | "grid" | "flow";
+
+export type AgentLayoutNode = LayoutRect & {
+    id: string;
+    type: string;
+    runId?: string;
+    sourceNodeIds?: string[];
+    isComposed?: boolean;
+    model?: string;
+};
+
+export type FlowLayoutEdge = { fromNodeId: string; toNodeId: string };
 
 export const CANVAS_TOP_BAR_HEIGHT = 64;
 export const CANVAS_BOTTOM_TOOLBAR_HEIGHT = 80;
@@ -136,4 +148,304 @@ export function prefersReducedMotion(): boolean {
 /** 画布顶部被遮挡的高度：顶栏，跟随助手时还要加上跟随提示条。 */
 export function canvasTopInset(following: boolean): number {
     return following ? Math.max(CANVAS_TOP_BAR_HEIGHT, CANVAS_FOLLOW_BANNER_BOTTOM) : CANVAS_TOP_BAR_HEIGHT;
+}
+
+/** 按数量与单张卡片宽高比选择紧凑的二维网格列数，避免 4 张图拉成 1×4 长条。 */
+export function gridColumnsForCount(count: number, itemWidth: number, itemHeight: number): number {
+    if (count <= 1) return 1;
+    if (count === 2) return itemHeight >= itemWidth ? 2 : 1;
+    if (count === 3) return itemHeight > itemWidth * 1.1 ? 3 : 2;
+    if (count === 4) return 2;
+    if (count <= 9) return 3;
+    return Math.ceil(Math.sqrt(count));
+}
+
+/** 无明确列锚点时的二维平衡落位：已有内容偏宽时向下开新行，偏高时向右展开。 */
+export function findBalancedFreeSlot(rect: LayoutRect, obstacles: LayoutRect[], gap = DEFAULT_SLOT_GAP): LayoutPoint {
+    if (!obstacles.some((obstacle) => rectsOverlap(rect, obstacle))) {
+        return { x: rect.x, y: rect.y };
+    }
+    const bounds = boundsOfRects(obstacles);
+    const direction: SlotDirection = bounds && bounds.width > bounds.height * 1.1 ? "down" : "right";
+    return findFreeSlot(rect, obstacles, direction, gap);
+}
+
+/**
+ * 智能体生成媒体的二维泳道落位：
+ * - 不同阶段从左到右分列，同阶段同轮兄弟节点纵向向下对齐（绝不一路向右堆叠）；
+ * - 音频节点默认落在上游或当前运行下方独立行，不抢占视频列；
+ * - 抽帧节点紧贴来源视频下方，续拍视频沿同一视频列纵向接续；
+ * - 最终成片落在所有入片素材右侧并垂直居中。
+ */
+export function computeAgentMediaOrigin({
+    type,
+    model,
+    isComposed,
+    runId,
+    sourceNodeIds,
+    blockWidth,
+    blockHeight,
+    nodes,
+    viewportCenter,
+    columnGap = 96,
+    rowGap = 36,
+}: {
+    type: "image" | "video" | "audio";
+    model?: string;
+    isComposed?: boolean;
+    runId?: string;
+    sourceNodeIds: string[];
+    blockWidth: number;
+    blockHeight: number;
+    nodes: AgentLayoutNode[];
+    viewportCenter: LayoutPoint;
+    columnGap?: number;
+    rowGap?: number;
+}): LayoutPoint {
+    const obstacles: LayoutRect[] = nodes;
+    const sourceSet = new Set(sourceNodeIds);
+    const sources = nodes.filter((node) => sourceSet.has(node.id));
+    const runNodes = runId ? nodes.filter((node) => node.runId === runId) : [];
+    const fallbackRect: LayoutRect = {
+        x: viewportCenter.x - blockWidth / 2,
+        y: viewportCenter.y - blockHeight / 2,
+        width: blockWidth,
+        height: blockHeight,
+    };
+
+    if (isComposed || model === "ffmpeg-compose") {
+        const anchors = sources.length ? sources : runNodes;
+        if (!anchors.length) return findBalancedFreeSlot(fallbackRect, obstacles, rowGap);
+        const x = Math.max(...anchors.map((node) => node.x + node.width)) + columnGap;
+        const minY = Math.min(...anchors.map((node) => node.y));
+        const maxBottom = Math.max(...anchors.map((node) => node.y + node.height));
+        const y = (minY + maxBottom) / 2 - blockHeight / 2;
+        return findFreeSlot({ x, y, width: blockWidth, height: blockHeight }, obstacles, "down", rowGap);
+    }
+
+    if (type === "audio") {
+        const runAudios = runNodes.filter((node) => node.type === "audio");
+        if (runAudios.length) {
+            const baseX = runAudios[0].x;
+            const baseY = runAudios[0].y;
+            const slot = findFreeSlot({ x: baseX, y: baseY, width: blockWidth, height: blockHeight }, obstacles, "down", rowGap);
+            if (slot.y - baseY > 5 * (blockHeight + rowGap)) {
+                const nextX = Math.max(...runAudios.map((node) => node.x + node.width)) + rowGap;
+                return findFreeSlot({ x: nextX, y: baseY, width: blockWidth, height: blockHeight }, obstacles, "down", rowGap);
+            }
+            return slot;
+        }
+        const anchors = sources.length ? sources : runNodes;
+        if (!anchors.length) return findBalancedFreeSlot(fallbackRect, obstacles, rowGap);
+        const x = Math.min(...anchors.map((node) => node.x));
+        const y = Math.max(...anchors.map((node) => node.y + node.height)) + rowGap + 12;
+        return findFreeSlot({ x, y, width: blockWidth, height: blockHeight }, obstacles, "down", rowGap);
+    }
+
+    if (model === "frame-extract" && sources.length) {
+        const source = sources[0];
+        return findFreeSlot({ x: source.x, y: source.y + source.height + rowGap, width: blockWidth, height: blockHeight }, obstacles, "down", rowGap);
+    }
+
+    if (type === "video") {
+        const runVideos = runNodes.filter((node) => node.type === "video" && !node.isComposed);
+        if (runVideos.length) {
+            const colX = runVideos[0].x;
+            const farRightSource = sources.some((source) => source.x + source.width > colX + blockWidth + columnGap);
+            const x = farRightSource ? Math.max(...sources.map((node) => node.x + node.width)) + columnGap : colX;
+            const sameColSources = sources.filter((source) => Math.abs(source.x - x) < Math.max(blockWidth, source.width) * 0.6);
+            const y = sameColSources.length ? Math.max(...sameColSources.map((node) => node.y + node.height)) + rowGap : sources.length ? Math.min(...sources.map((node) => node.y)) : runVideos[0].y;
+            return findFreeSlot({ x, y, width: blockWidth, height: blockHeight }, obstacles, "down", rowGap);
+        }
+        const anchors = sources.length ? sources : runNodes;
+        if (!anchors.length) return findBalancedFreeSlot(fallbackRect, obstacles, rowGap);
+        const x = Math.max(...anchors.map((node) => node.x + node.width)) + columnGap;
+        const y = Math.min(...anchors.map((node) => node.y));
+        return findFreeSlot({ x, y, width: blockWidth, height: blockHeight }, obstacles, "down", rowGap);
+    }
+
+    // 图片：有上游引用时落到上游右侧列并同列向下叠放；无上游引用时与同轮设定图纵向对齐并在超长时自动换列。
+    if (sources.length) {
+        const minRight = Math.max(...sources.map((node) => node.x + node.width));
+        const preferredX = minRight + columnGap;
+        const sibling = runNodes.find((node) => node.type === "image" && node.model !== "frame-extract" && (node.sourceNodeIds?.length || 0) > 0 && node.x >= minRight + 40 && Math.abs(node.x - preferredX) <= 240);
+        const x = sibling ? sibling.x : preferredX;
+        const y = Math.min(...sources.map((node) => node.y));
+        return findFreeSlot({ x, y, width: blockWidth, height: blockHeight }, obstacles, "down", rowGap);
+    }
+
+    const runRootImages = runNodes.filter((node) => node.type === "image" && node.model !== "frame-extract" && (node.sourceNodeIds?.length || 0) === 0);
+    if (runRootImages.length) {
+        const baseX = runRootImages[0].x;
+        const baseY = runRootImages[0].y;
+        const maxColSpan = Math.max(1500, blockHeight * 3 + rowGap * 2);
+        const slot = findFreeSlot({ x: baseX, y: baseY, width: blockWidth, height: blockHeight }, obstacles, "down", rowGap);
+        if (slot.y + blockHeight - baseY > maxColSpan) {
+            const nextX = Math.max(...runRootImages.map((node) => node.x + node.width)) + rowGap;
+            return findFreeSlot({ x: nextX, y: baseY, width: blockWidth, height: blockHeight }, obstacles, "down", rowGap);
+        }
+        return slot;
+    }
+
+    if (runNodes.length) {
+        const x = Math.max(...runNodes.map((node) => node.x + node.width)) + columnGap;
+        const y = Math.min(...runNodes.map((node) => node.y));
+        return findFreeSlot({ x, y, width: blockWidth, height: blockHeight }, obstacles, "down", rowGap);
+    }
+
+    return findBalancedFreeSlot(fallbackRect, obstacles, rowGap);
+}
+
+/** 占位节点加载真实尺寸变大后，顺移与之重叠的下方同列节点（或右侧邻列），保持左上角不跳动且零重叠。 */
+export function resolveVerticalResizeOverlaps<T extends { id: string; position: LayoutPoint; width: number; height: number }>(resizedId: string, nodes: T[], gap = DEFAULT_SLOT_GAP): T[] {
+    const rects = new Map<string, LayoutRect>(nodes.map((node) => [node.id, { x: node.position.x, y: node.position.y, width: node.width, height: node.height }]));
+    const primary = rects.get(resizedId);
+    if (!primary) return nodes;
+
+    // 若上方已有节点重叠，先让自身下移避让上方节点。
+    const above = nodes.filter((node) => node.id !== resizedId && node.position.y < primary.y - 1).map((node) => rects.get(node.id)!);
+    if (above.some((other) => rectsOverlap(primary, other))) {
+        const cleared = findFreeSlot(primary, above, "down", gap);
+        primary.x = cleared.x;
+        primary.y = cleared.y;
+    }
+
+    const queue = [resizedId];
+    const maxPasses = Math.max(nodes.length * 3, 12);
+    let passes = 0;
+    while (queue.length && passes < maxPasses) {
+        passes += 1;
+        const blockerId = queue.shift()!;
+        const blocker = rects.get(blockerId)!;
+        for (const node of nodes) {
+            if (node.id === blockerId || node.id === resizedId) continue;
+            const candidate = rects.get(node.id)!;
+            if (!rectsOverlap(blocker, candidate)) continue;
+            if (candidate.x >= blocker.x + blocker.width * 0.5 && candidate.y < blocker.y + blocker.height) {
+                candidate.x = blocker.x + blocker.width + gap;
+            } else {
+                candidate.y = blocker.y + blocker.height + gap;
+            }
+            if (!queue.includes(node.id)) queue.push(node.id);
+        }
+    }
+
+    let changed = false;
+    const next = nodes.map((node) => {
+        const rect = rects.get(node.id)!;
+        if (rect.x === node.position.x && rect.y === node.position.y) return node;
+        changed = true;
+        return { ...node, position: { x: rect.x, y: rect.y } };
+    });
+    return changed ? next : nodes;
+}
+
+/** 按连线拓扑分层从左到右分列、同层纵向对齐排布工作流节点；终态成片列自动居中，超长叶列自动二维折行。 */
+export function arrangeFlowRects(items: AgentLayoutNode[], edges: FlowLayoutEdge[], gap: number): LayoutRect[] {
+    if (!items.length) return [];
+    const colGap = Math.max(gap, 80);
+    const byId = new Map(items.map((item, index) => [item.id, { item, index }]));
+    const parents = new Map<string, string[]>(items.map((item) => [item.id, []]));
+    const children = new Map<string, string[]>(items.map((item) => [item.id, []]));
+    for (const edge of edges) {
+        if (edge.fromNodeId === edge.toNodeId || !byId.has(edge.fromNodeId) || !byId.has(edge.toNodeId)) continue;
+        parents.get(edge.toNodeId)!.push(edge.fromNodeId);
+        children.get(edge.fromNodeId)!.push(edge.toNodeId);
+    }
+
+    const depthCache = new Map<string, number>();
+    const visiting = new Set<string>();
+    const depthOf = (id: string): number => {
+        const cached = depthCache.get(id);
+        if (cached !== undefined) return cached;
+        if (visiting.has(id)) return 0;
+        visiting.add(id);
+        const list = parents.get(id) || [];
+        const depth = list.length ? Math.max(...list.map(depthOf)) + 1 : 0;
+        visiting.delete(id);
+        depthCache.set(id, depth);
+        return depth;
+    };
+    items.forEach((item) => depthOf(item.id));
+
+    // 若第 0 列同时存在孤立剧本/配置节点与起点素材节点，把起点素材自动推到第 1 列，剧本自然居左领跑。
+    const hasIsolatedRootText = items.some((item) => depthOf(item.id) === 0 && (item.type === "text" || item.type === "config") && (children.get(item.id)?.length || 0) === 0);
+    const hasRootMedia = items.some((item) => depthOf(item.id) === 0 && item.type !== "text" && item.type !== "config" && item.type !== "audio");
+    if (hasIsolatedRootText && hasRootMedia) {
+        for (const item of items) {
+            if (item.type !== "text" && item.type !== "config" && !(item.type === "audio" && (parents.get(item.id)?.length || 0) === 0)) {
+                depthCache.set(item.id, depthOf(item.id) + 1);
+            }
+        }
+    }
+
+    const maxDepth = Math.max(...items.map((item) => depthOf(item.id)), 0);
+    for (const item of items) {
+        if (item.isComposed) depthCache.set(item.id, Math.max(maxDepth, depthOf(item.id)));
+    }
+
+    const columns = new Map<number, AgentLayoutNode[]>();
+    for (const item of items) {
+        const col = depthCache.get(item.id) || 0;
+        const bucket = columns.get(col) || [];
+        bucket.push(item);
+        columns.set(col, bucket);
+    }
+
+    const typeRank = (type: string) => (type === "text" ? 0 : type === "config" ? 1 : type === "image" ? 2 : type === "video" ? 3 : type === "audio" ? 4 : 5);
+    const sortedCols = [...columns.entries()]
+        .sort(([a], [b]) => a - b)
+        .map(([, list]) =>
+            list.sort((a, b) => {
+                const rankDiff = typeRank(a.type) - typeRank(b.type);
+                if (rankDiff !== 0) return rankDiff;
+                if (a.y !== b.y) return a.y - b.y;
+                return a.x - b.x;
+            }),
+        );
+
+    const left = Math.min(...items.map((item) => item.x));
+    const top = Math.min(...items.map((item) => item.y));
+    const result = new Array<LayoutRect>(items.length);
+
+    // 预计算每列布局（超过 4 个纯叶节点时自动在列内二维折行），再按最大高度居中对齐单节点成片列。
+    const laidOutCols = sortedCols.map((colItems) => {
+        const isLeafOnly = colItems.every((item) => (children.get(item.id)?.length || 0) === 0);
+        if (isLeafOnly && colItems.length > 4) {
+            const sub = arrangeRects(colItems, "grid", gap);
+            const bounds = boundsOfRects(sub) || { x: 0, y: 0, width: 0, height: 0 };
+            return {
+                items: colItems.map((item, idx) => ({ id: item.id, relX: sub[idx].x - bounds.x, relY: sub[idx].y - bounds.y, width: item.width, height: item.height })),
+                width: bounds.width,
+                height: bounds.height,
+                centerVertically: false,
+            };
+        }
+        let cursorY = 0;
+        let maxW = 0;
+        const placed = colItems.map((item) => {
+            const entry = { id: item.id, relX: 0, relY: cursorY, width: item.width, height: item.height };
+            cursorY += item.height + gap;
+            maxW = Math.max(maxW, item.width);
+            return entry;
+        });
+        return {
+            items: placed,
+            width: maxW,
+            height: Math.max(0, cursorY - gap),
+            centerVertically: colItems.length === 1 && Boolean(colItems[0].isComposed),
+        };
+    });
+
+    const maxHeight = Math.max(...laidOutCols.map((col) => col.height), 0);
+    let cursorX = left;
+    for (const col of laidOutCols) {
+        const baseY = col.centerVertically ? top + (maxHeight - col.height) / 2 : top;
+        for (const entry of col.items) {
+            const slot = byId.get(entry.id)!;
+            result[slot.index] = { x: cursorX + entry.relX, y: baseY + entry.relY, width: entry.width, height: entry.height };
+        }
+        cursorX += col.width + colGap;
+    }
+    return result;
 }

@@ -3,7 +3,19 @@ import fc from "fast-check";
 import { CanvasNodeType as Kind, type CanvasNodeData, type CanvasConnection, type CanvasAssistantMessage } from "../src/app/(user)/canvas/types";
 import { indexCanvasResources } from "../src/app/(user)/canvas/utils/canvas-resource-references";
 import { buildNodeGenerationContext, buildNodeGenerationInputs, filterNodeGenerationInputs } from "../src/app/(user)/canvas/components/canvas-node-generation";
-import { arrangeRects, computeSafeArea, findFreeSlot, fitRectInSafeArea, rectsOverlap, viewportAnimationDuration } from "../src/app/(user)/canvas/utils/canvas-layout";
+import {
+    arrangeFlowRects,
+    arrangeRects,
+    computeAgentMediaOrigin,
+    computeSafeArea,
+    findFreeSlot,
+    fitRectInSafeArea,
+    gridColumnsForCount,
+    rectsOverlap,
+    resolveVerticalResizeOverlaps,
+    viewportAnimationDuration,
+    type AgentLayoutNode,
+} from "../src/app/(user)/canvas/utils/canvas-layout";
 import { createAgentPatch, revertAgentPatches } from "../src/app/(user)/canvas/utils/canvas-agent-undo";
 import { connectionBounds } from "../src/app/(user)/canvas/utils/canvas-connection-bounds";
 import type { AgentSessionTimeline } from "../src/services/api/agent";
@@ -260,4 +272,85 @@ test("terminal timeline replay drops stale loading state and preserves ordered u
             expect(reply.text).toBe(content);
         }),
     );
+});
+
+test("agent 2D stage layout stacks siblings vertically, keeps audio below, and aligns continuation videos", () => {
+    const runId = "run-1";
+    const nodes: AgentLayoutNode[] = [{ id: "script", type: "text", x: 0, y: 0, width: 340, height: 480, runId }];
+    const push = (next: AgentLayoutNode) => {
+        nodes.push(next);
+        return next;
+    };
+
+    const char1Pos = computeAgentMediaOrigin({ type: "image", runId, sourceNodeIds: [], blockWidth: 360, blockHeight: 640, nodes, viewportCenter: { x: 400, y: 300 } });
+    const char1 = push({ id: "char1", type: "image", ...char1Pos, width: 360, height: 640, runId, sourceNodeIds: [] });
+
+    const char2Pos = computeAgentMediaOrigin({ type: "image", runId, sourceNodeIds: [], blockWidth: 360, blockHeight: 640, nodes, viewportCenter: { x: 400, y: 300 } });
+    const char2 = push({ id: "char2", type: "image", ...char2Pos, width: 360, height: 640, runId, sourceNodeIds: [] });
+    expect(char2.x).toBe(char1.x);
+    expect(char2.y).toBeGreaterThanOrEqual(char1.y + char1.height);
+
+    const kf1Pos = computeAgentMediaOrigin({ type: "image", runId, sourceNodeIds: ["char1"], blockWidth: 360, blockHeight: 640, nodes, viewportCenter: { x: 400, y: 300 } });
+    const kf1 = push({ id: "kf1", type: "image", ...kf1Pos, width: 360, height: 640, runId, sourceNodeIds: ["char1"] });
+    const kf2Pos = computeAgentMediaOrigin({ type: "image", runId, sourceNodeIds: ["char1", "char2"], blockWidth: 360, blockHeight: 640, nodes, viewportCenter: { x: 400, y: 300 } });
+    const kf2 = push({ id: "kf2", type: "image", ...kf2Pos, width: 360, height: 640, runId, sourceNodeIds: ["char1", "char2"] });
+    expect(kf2.x).toBe(kf1.x);
+    expect(kf2.y).toBeGreaterThanOrEqual(kf1.y + kf1.height);
+
+    const audio1Pos = computeAgentMediaOrigin({ type: "audio", runId, sourceNodeIds: ["script"], blockWidth: 340, blockHeight: 120, nodes, viewportCenter: { x: 400, y: 300 } });
+    const audio1 = push({ id: "audio1", type: "audio", ...audio1Pos, width: 340, height: 120, runId, sourceNodeIds: ["script"] });
+    expect(audio1.x).toBe(0);
+    expect(audio1.y).toBeGreaterThanOrEqual(480);
+
+    const vid1Pos = computeAgentMediaOrigin({ type: "video", runId, sourceNodeIds: ["kf1", "char1"], blockWidth: 236, blockHeight: 420, nodes, viewportCenter: { x: 400, y: 300 } });
+    const vid1 = push({ id: "vid1", type: "video", ...vid1Pos, width: 236, height: 420, runId, sourceNodeIds: ["kf1", "char1"] });
+    const ext1Pos = computeAgentMediaOrigin({ type: "image", model: "frame-extract", runId, sourceNodeIds: ["vid1"], blockWidth: 236, blockHeight: 420, nodes, viewportCenter: { x: 400, y: 300 } });
+    const ext1 = push({ id: "ext1", type: "image", model: "frame-extract", ...ext1Pos, width: 236, height: 420, runId, sourceNodeIds: ["vid1"] });
+    const vid2Pos = computeAgentMediaOrigin({ type: "video", runId, sourceNodeIds: ["ext1", "char1"], blockWidth: 236, blockHeight: 420, nodes, viewportCenter: { x: 400, y: 300 } });
+    const vid2 = push({ id: "vid2", type: "video", ...vid2Pos, width: 236, height: 420, runId, sourceNodeIds: ["ext1", "char1"] });
+    expect(ext1.x).toBe(vid1.x);
+    expect(vid2.x).toBe(vid1.x);
+    expect(vid2.y).toBeGreaterThanOrEqual(ext1.y + ext1.height);
+
+    const composedPos = computeAgentMediaOrigin({ type: "video", isComposed: true, runId, sourceNodeIds: ["vid1", "vid2", "audio1"], blockWidth: 236, blockHeight: 420, nodes, viewportCenter: { x: 400, y: 300 } });
+    expect(composedPos.x).toBeGreaterThan(vid1.x + vid1.width);
+    expect(gridColumnsForCount(4, 360, 640)).toBe(2);
+});
+
+test("arrangeFlowRects separates all pairs and resolveVerticalResizeOverlaps clears downward growth", () => {
+    fc.assert(
+        fc.property(graph, gap, ({ nodes, connections }, spacing) => {
+            const items: AgentLayoutNode[] = nodes.map((item, idx) => ({
+                id: item.id,
+                type: item.type,
+                x: idx * 50,
+                y: 0,
+                width: 120 + (idx % 3) * 40,
+                height: 100 + (idx % 4) * 30,
+                isComposed: idx === nodes.length - 1 && item.type === Kind.Video,
+            }));
+            const validEdges = connections.filter((e) => +e.fromNodeId < items.length && +e.toNodeId < items.length);
+            const placed = arrangeFlowRects(items, validEdges, spacing);
+            expect(placed.map(({ width, height }) => [width, height])).toEqual(items.map(({ width, height }) => [width, height]));
+            for (const [i, a] of placed.entries()) {
+                for (const b of placed.slice(i + 1)) {
+                    expect(a.x + a.width + spacing <= b.x || b.x + b.width + spacing <= a.x || a.y + a.height + spacing <= b.y || b.y + b.height + spacing <= a.y).toBe(true);
+                }
+            }
+        }),
+        { numRuns: 120 },
+    );
+
+    const resized = resolveVerticalResizeOverlaps(
+        "a",
+        [
+            { id: "a", position: { x: 100, y: 0 }, width: 360, height: 640 },
+            { id: "b", position: { x: 100, y: 280 }, width: 360, height: 240 },
+            { id: "c", position: { x: 100, y: 560 }, width: 360, height: 240 },
+        ],
+        36,
+    );
+    expect(resized[0].position).toEqual({ x: 100, y: 0 });
+    expect(resized[1].position.y).toBe(676);
+    expect(resized[2].position.y).toBe(952);
 });

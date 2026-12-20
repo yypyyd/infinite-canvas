@@ -45,6 +45,9 @@ function startPlaceholders(presenter: AgentMediaPresenter, runId: string, callId
         count: media.nodeIds.length,
         prompt: media.prompt,
         sourceNodeIds: media.sourceNodeIds,
+        model: media.model,
+        size: media.size,
+        resolution: media.resolution,
         generationRecordId,
         composeSpec: media.composeSpec,
         nodeIds: media.nodeIds,
@@ -104,7 +107,7 @@ export async function finishAgentMediaPresentation(presenter: AgentMediaPresente
         result = { callId, status: "success", audio: { ...audio, durationMs: output.audio.durationMs } };
         audios = [{ ...shared, url: stored.url, storageKey: stored.storageKey, nodeId: audio.nodeId, durationMs: output.audio.durationMs }];
     } else {
-        const generated = await Promise.all((output.images || []).map(async (item) => ({ ...shared, id: item.nodeId, nodeId: item.nodeId, dataUrl: await resolveImageUrl(item.storageKey), storageKey: item.storageKey })));
+        const generated = await Promise.all((output.images || []).map(async (item) => ({ ...shared, id: item.nodeId, nodeId: item.nodeId, model: media.model, dataUrl: await resolveImageUrl(item.storageKey), storageKey: item.storageKey })));
         const inserted = await presenter.onInsertImages(generated);
         if (generationRecordId && shouldRecordHistory(media)) await saveMediaRecord(presenter, media, { id: generationRecordId, storageKeys: inserted.map((item) => item.storageKey), durationMs });
         result = { callId, status: "success", images: inserted };

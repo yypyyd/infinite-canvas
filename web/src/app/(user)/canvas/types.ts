@@ -115,6 +115,7 @@ export type CanvasAssistantImage = {
     storageKey?: string;
     prompt: string;
     nodeId?: string;
+    model?: string;
     agentRunId?: string;
     agentToolCallId?: string;
     sourceNodeIds?: string[];
@@ -150,6 +151,9 @@ export type CanvasAssistantGenerationPlaceholder = {
     count: number;
     prompt: string;
     sourceNodeIds: string[];
+    model?: string;
+    size?: string;
+    resolution?: string;
     generationRecordId?: string;
     composeSpec?: CanvasComposeSpec;
     /** 服务端为本次生成预先分配的节点编号，占位节点按顺序使用。 */

@@ -12,7 +12,7 @@ import { OrganizationSwitcher } from "@/components/layout/organization-switcher"
 import { UserStatusActions } from "@/components/layout/user-status-actions";
 import { cn } from "@/lib/utils";
 
-const navOrder: NavigationToolSlug[] = ["image", "video", "canvas", "prompts", "assets", "api-docs", "commerce", "newapi"];
+const navOrder: NavigationToolSlug[] = ["image", "video", "drama", "canvas", "prompts", "assets", "api-docs", "commerce", "newapi"];
 
 export function AppTopNav() {
     const pathname = usePathname();

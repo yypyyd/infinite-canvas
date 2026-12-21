@@ -4,10 +4,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
-import { Home, ImageIcon, Images, List, Menu, MessageSquare, Music2, Plus, Redo2, Save, Settings2, Sparkles, Trash2, Undo2, Upload, Video } from "lucide-react";
+import { Clapperboard, Home, ImageIcon, Images, List, Menu, MessageSquare, Music2, Plus, Redo2, Save, Settings2, Sparkles, Trash2, Undo2, Upload, Video } from "lucide-react";
 import { saveAs } from "file-saver";
 
 import { requestEdit, requestGeneration, requestImageQuestion } from "@/services/api/image";
+import { syncDramaShotFromCanvas } from "@/services/api/drama";
 import { fetchGenerationTaskRecovery } from "@/services/api/generation-task";
 import { requestAudioGeneration, storeGeneratedAudio } from "@/services/api/audio";
 import { isVideoPrompt, type Prompt } from "@/services/api/prompts";
@@ -5408,6 +5409,33 @@ function CanvasTopBar({
         return () => document.removeEventListener("pointerdown", close, true);
     }, [accountOpen]);
 
+    const { message: topBarMessage } = App.useApp();
+    const topBarRouter = useRouter();
+    const [dramaContext, setDramaContext] = useState<{ shotId: string; projectId: string } | null>(null);
+    const [syncingDrama, setSyncingDrama] = useState(false);
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+        const params = new URLSearchParams(window.location.search);
+        const shotId = params.get("dramaShotId")?.trim() || "";
+        const projectId = params.get("dramaProjectId")?.trim() || "";
+        setDramaContext(shotId ? { shotId, projectId } : null);
+    }, []);
+    const handleSyncBackToDrama = async () => {
+        if (!dramaContext || syncingDrama) return;
+        setSyncingDrama(true);
+        try {
+            onSaveCanvas();
+            await flushActiveWorkspaceChanges().catch(() => undefined);
+            await syncDramaShotFromCanvas(dramaContext.shotId);
+            topBarMessage.success("已将画布最新视频回写至漫剧分镜");
+            if (dramaContext.projectId) topBarRouter.push(`/drama/${encodeURIComponent(dramaContext.projectId)}`);
+        } catch (error) {
+            topBarMessage.error(error instanceof Error ? error.message : "回写分镜失败，请先在画布生成新视频");
+        } finally {
+            setSyncingDrama(false);
+        }
+    };
+
     return (
         <>
             <div className="pointer-events-none absolute left-0 right-0 top-0 z-50 flex h-16 items-center justify-between px-4">
@@ -5491,6 +5519,17 @@ function CanvasTopBar({
                             setAccountOpen(false);
                         }}
                     />
+                    {dramaContext ? (
+                        <Button
+                            type="text"
+                            loading={syncingDrama}
+                            className="!h-8 !rounded-full !px-2.5 !text-xs !font-medium !text-primary opacity-90 transition hover:opacity-100"
+                            icon={<Clapperboard className="size-4" />}
+                            onClick={() => void handleSyncBackToDrama()}
+                        >
+                            回写漫剧分镜
+                        </Button>
+                    ) : null}
                     <Button type="text" className="!h-8 !rounded-full !px-2.5 !text-xs !font-medium opacity-80 transition hover:opacity-100" style={{ color: theme.node.text }} icon={<Sparkles className="size-4" />} onClick={onOpenPromptLibrary}>
                         灵感模板
                     </Button>

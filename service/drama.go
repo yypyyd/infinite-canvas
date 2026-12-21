@@ -1,0 +1,1754 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/yypyyd/infinite-canvas/model"
+	"github.com/yypyyd/infinite-canvas/repository"
+)
+
+type SaveDramaProjectInput struct {
+	Title           string `json:"title"`
+	Description     string `json:"description"`
+	AspectRatio     string `json:"aspectRatio"`
+	Resolution      string `json:"resolution"`
+	StyleKey        string `json:"styleKey"`
+	StylePrompt     string `json:"stylePrompt"`
+	WorldSummary    string `json:"worldSummary"`
+	VoiceMode       string `json:"voiceMode"`
+	TextModel       string `json:"textModel"`
+	ImageModel      string `json:"imageModel"`
+	VideoModel      string `json:"videoModel"`
+	AudioModel      string `json:"audioModel"`
+	CoverStorageKey string `json:"coverStorageKey"`
+}
+
+type SaveDramaAssetInput struct {
+	ID                 string               `json:"id"`
+	Kind               model.DramaAssetKind `json:"kind"`
+	Name               string               `json:"name"`
+	Description        string               `json:"description"`
+	LockPrompt         string               `json:"lockPrompt"`
+	ImageStorageKey    string               `json:"imageStorageKey"`
+	VoiceID            string               `json:"voiceId"`
+	VoiceInstructions  string               `json:"voiceInstructions"`
+	RefAudioStorageKey string               `json:"refAudioStorageKey"`
+	Locked             *bool                `json:"locked"`
+}
+
+type SaveDramaEpisodeInput struct {
+	Title         string   `json:"title"`
+	EpisodeNo     *int     `json:"episodeNo"`
+	Script        *string  `json:"script"`
+	Summary       *string  `json:"summary"`
+	BGMStorageKey *string  `json:"bgmStorageKey"`
+	BGMVolume     *float64 `json:"bgmVolume"`
+	Transition    *string  `json:"transition"`
+}
+
+type SaveDramaShotInput struct {
+	Title             *string                   `json:"title"`
+	SceneAssetID      *string                   `json:"sceneAssetId"`
+	CharacterAssetIDs *[]string                 `json:"characterAssetIds"`
+	PropAssetIDs      *[]string                 `json:"propAssetIds"`
+	SpeakerAssetID    *string                   `json:"speakerAssetId"`
+	ContinueFromPrev  *bool                     `json:"continueFromPrev"`
+	DurationSec       *int                      `json:"durationSec"`
+	CameraMove        *string                   `json:"cameraMove"`
+	VisualPrompt      *string                   `json:"visualPrompt"`
+	Dialogue          *string                   `json:"dialogue"`
+	AudioMode         *string                   `json:"audioMode"`
+	VideoModel        *string                   `json:"videoModel"`
+	KeyframeStorageKey *string                  `json:"keyframeStorageKey"`
+	AudioStorageKey   *string                   `json:"audioStorageKey"`
+	TrimStartSec      *float64                  `json:"trimStartSec"`
+	TrimEndSec        *float64                  `json:"trimEndSec"`
+	ClearTrim         bool                      `json:"clearTrim"`
+	Subtitles         *[]model.DramaSubtitleLine `json:"subtitles"`
+	Locked            *bool                     `json:"locked"`
+}
+
+func ListDramaProjects(user model.AuthUser) ([]model.DramaProject, error) {
+	if _, _, err := EnsureOrganization(user); err != nil {
+		return nil, err
+	}
+	return repository.ListDramaProjects(user.OrganizationID)
+}
+
+func GetDramaProjectDetail(user model.AuthUser, projectID string) (model.DramaProjectDetail, error) {
+	if _, _, err := EnsureOrganization(user); err != nil {
+		return model.DramaProjectDetail{}, err
+	}
+	project, ok, err := repository.GetDramaProject(user.OrganizationID, strings.TrimSpace(projectID))
+	if err != nil {
+		return model.DramaProjectDetail{}, err
+	}
+	if !ok {
+		return model.DramaProjectDetail{}, safeMessageError{message: "剧目不存在"}
+	}
+	assets, err := repository.ListDramaAssets(user.OrganizationID, project.ID)
+	if err != nil {
+		return model.DramaProjectDetail{}, err
+	}
+	episodes, err := repository.ListDramaEpisodes(user.OrganizationID, project.ID)
+	if err != nil {
+		return model.DramaProjectDetail{}, err
+	}
+	project.AssetCount = len(assets)
+	project.EpisodeCount = len(episodes)
+	return model.DramaProjectDetail{Project: project, Assets: assets, Episodes: episodes}, nil
+}
+
+func CreateDramaProject(user model.AuthUser, input SaveDramaProjectInput) (model.DramaProjectDetail, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return model.DramaProjectDetail{}, err
+	}
+	title := strings.TrimSpace(input.Title)
+	if title == "" {
+		return model.DramaProjectDetail{}, safeMessageError{message: "请填写剧目名称"}
+	}
+	aspectRatio := normalizeDramaAspectRatio(input.AspectRatio)
+	resolution := normalizeDramaResolution(input.Resolution)
+	styleKey, stylePrompt := resolveDramaStylePrompt(input.StyleKey, input.StylePrompt)
+	voiceMode := normalizeDramaVoiceMode(input.VoiceMode)
+	timestamp := now()
+	project := model.DramaProject{
+		ID:              newID("drp"),
+		OrganizationID:  user.OrganizationID,
+		UserID:          user.ID,
+		Title:           truncateAgentRunes(title, 80),
+		Description:     truncateAgentRunes(strings.TrimSpace(input.Description), 1000),
+		AspectRatio:     aspectRatio,
+		Resolution:      resolution,
+		StyleKey:        styleKey,
+		StylePrompt:     truncateAgentRunes(stylePrompt, 2000),
+		WorldSummary:    truncateAgentRunes(strings.TrimSpace(input.WorldSummary), 2000),
+		VoiceMode:       voiceMode,
+		TextModel:       strings.TrimSpace(input.TextModel),
+		ImageModel:      strings.TrimSpace(input.ImageModel),
+		VideoModel:      strings.TrimSpace(input.VideoModel),
+		AudioModel:      strings.TrimSpace(input.AudioModel),
+		CoverStorageKey: strings.TrimSpace(input.CoverStorageKey),
+		CreatedAt:       timestamp,
+		UpdatedAt:       timestamp,
+	}
+	if err := repository.SaveDramaProject(project); err != nil {
+		return model.DramaProjectDetail{}, err
+	}
+	// Automatically create Episode 1 so the user lands directly on an actionable workspace.
+	ep1 := model.DramaEpisode{
+		ID:             newID("dre"),
+		OrganizationID: user.OrganizationID,
+		ProjectID:      project.ID,
+		UserID:         user.ID,
+		EpisodeNo:      1,
+		Title:          "第 1 集",
+		Status:         model.DramaEpisodeStatusDraft,
+		PipelineStage:  model.DramaPipelineStageIdle,
+		BGMVolume:      0.22,
+		Transition:     "cut",
+		CreatedAt:      timestamp,
+		UpdatedAt:      timestamp,
+	}
+	if err := repository.SaveDramaEpisode(ep1, timestamp); err != nil {
+		return model.DramaProjectDetail{}, err
+	}
+	project.EpisodeCount = 1
+	return model.DramaProjectDetail{Project: project, Assets: []model.DramaAsset{}, Episodes: []model.DramaEpisode{ep1}}, nil
+}
+
+func UpdateDramaProject(user model.AuthUser, projectID string, input SaveDramaProjectInput) (model.DramaProject, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return model.DramaProject{}, err
+	}
+	project, ok, err := repository.GetDramaProject(user.OrganizationID, strings.TrimSpace(projectID))
+	if err != nil {
+		return model.DramaProject{}, err
+	}
+	if !ok {
+		return model.DramaProject{}, safeMessageError{message: "剧目不存在"}
+	}
+	if title := strings.TrimSpace(input.Title); title != "" {
+		project.Title = truncateAgentRunes(title, 80)
+	}
+	project.Description = truncateAgentRunes(strings.TrimSpace(input.Description), 1000)
+	if input.AspectRatio != "" {
+		project.AspectRatio = normalizeDramaAspectRatio(input.AspectRatio)
+	}
+	if input.Resolution != "" {
+		project.Resolution = normalizeDramaResolution(input.Resolution)
+	}
+	if input.StyleKey != "" || input.StylePrompt != "" {
+		project.StyleKey, project.StylePrompt = resolveDramaStylePrompt(firstPricingNonEmpty(input.StyleKey, project.StyleKey), input.StylePrompt)
+	}
+	project.WorldSummary = truncateAgentRunes(strings.TrimSpace(input.WorldSummary), 2000)
+	if input.VoiceMode != "" {
+		project.VoiceMode = normalizeDramaVoiceMode(input.VoiceMode)
+	}
+	project.TextModel = strings.TrimSpace(input.TextModel)
+	project.ImageModel = strings.TrimSpace(input.ImageModel)
+	project.VideoModel = strings.TrimSpace(input.VideoModel)
+	project.AudioModel = strings.TrimSpace(input.AudioModel)
+	if input.CoverStorageKey != "" {
+		project.CoverStorageKey = strings.TrimSpace(input.CoverStorageKey)
+	}
+	project.UpdatedAt = now()
+	if err := repository.SaveDramaProject(project); err != nil {
+		return model.DramaProject{}, err
+	}
+	return project, nil
+}
+
+func DeleteDramaProject(user model.AuthUser, projectID string) error {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return err
+	}
+	return repository.DeleteDramaProject(user.OrganizationID, strings.TrimSpace(projectID), now())
+}
+
+func SaveDramaAsset(user model.AuthUser, projectID string, input SaveDramaAssetInput) (model.DramaAsset, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return model.DramaAsset{}, err
+	}
+	project, ok, err := repository.GetDramaProject(user.OrganizationID, strings.TrimSpace(projectID))
+	if err != nil {
+		return model.DramaAsset{}, err
+	}
+	if !ok {
+		return model.DramaAsset{}, safeMessageError{message: "剧目不存在"}
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		return model.DramaAsset{}, safeMessageError{message: "请填写设定名称"}
+	}
+	kind := input.Kind
+	if kind != model.DramaAssetKindCharacter && kind != model.DramaAssetKindScene && kind != model.DramaAssetKindProp {
+		kind = model.DramaAssetKindCharacter
+	}
+	timestamp := now()
+	var asset model.DramaAsset
+	if id := strings.TrimSpace(input.ID); id != "" {
+		existing, found, err := repository.GetDramaAsset(user.OrganizationID, id)
+		if err != nil {
+			return model.DramaAsset{}, err
+		}
+		if !found || existing.ProjectID != project.ID {
+			return model.DramaAsset{}, safeMessageError{message: "设定资产不存在"}
+		}
+		asset = existing
+	} else {
+		asset = model.DramaAsset{
+			ID:             newID("dra"),
+			OrganizationID: user.OrganizationID,
+			ProjectID:      project.ID,
+			Status:         "idle",
+			CreatedAt:      timestamp,
+		}
+	}
+	asset.Kind = kind
+	asset.Name = truncateAgentRunes(name, 60)
+	asset.Description = truncateAgentRunes(strings.TrimSpace(input.Description), 1000)
+	asset.LockPrompt = truncateAgentRunes(strings.TrimSpace(input.LockPrompt), 2000)
+	asset.ImageStorageKey = strings.TrimSpace(input.ImageStorageKey)
+	asset.VoiceID = strings.TrimSpace(input.VoiceID)
+	asset.VoiceInstructions = truncateAgentRunes(strings.TrimSpace(input.VoiceInstructions), 500)
+	asset.RefAudioStorageKey = strings.TrimSpace(input.RefAudioStorageKey)
+	if input.Locked != nil {
+		asset.Locked = *input.Locked
+	}
+	if asset.ImageStorageKey != "" {
+		asset.Status = "ready"
+		asset.ErrorMessage = ""
+	}
+	asset.UpdatedAt = timestamp
+	if err := repository.SaveDramaAsset(asset, timestamp); err != nil {
+		return model.DramaAsset{}, err
+	}
+	return asset, nil
+}
+
+func DeleteDramaAsset(user model.AuthUser, assetID string) error {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return err
+	}
+	return repository.DeleteDramaAsset(user.OrganizationID, strings.TrimSpace(assetID), now())
+}
+
+func CreateDramaEpisode(user model.AuthUser, projectID string, input SaveDramaEpisodeInput) (model.DramaEpisode, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return model.DramaEpisode{}, err
+	}
+	project, ok, err := repository.GetDramaProject(user.OrganizationID, strings.TrimSpace(projectID))
+	if err != nil {
+		return model.DramaEpisode{}, err
+	}
+	if !ok {
+		return model.DramaEpisode{}, safeMessageError{message: "剧目不存在"}
+	}
+	existing, err := repository.ListDramaEpisodes(user.OrganizationID, project.ID)
+	if err != nil {
+		return model.DramaEpisode{}, err
+	}
+	nextNo := 1
+	for _, ep := range existing {
+		if ep.EpisodeNo >= nextNo {
+			nextNo = ep.EpisodeNo + 1
+		}
+	}
+	if input.EpisodeNo != nil && *input.EpisodeNo > 0 {
+		nextNo = *input.EpisodeNo
+	}
+	title := strings.TrimSpace(input.Title)
+	if title == "" {
+		title = fmt.Sprintf("第 %d 集", nextNo)
+	}
+	timestamp := now()
+	ep := model.DramaEpisode{
+		ID:             newID("dre"),
+		OrganizationID: user.OrganizationID,
+		ProjectID:      project.ID,
+		UserID:         user.ID,
+		EpisodeNo:      nextNo,
+		Title:          truncateAgentRunes(title, 80),
+		Status:         model.DramaEpisodeStatusDraft,
+		PipelineStage:  model.DramaPipelineStageIdle,
+		BGMVolume:      0.22,
+		Transition:     "cut",
+		CreatedAt:      timestamp,
+		UpdatedAt:      timestamp,
+	}
+	if input.Script != nil {
+		ep.Script = strings.TrimSpace(*input.Script)
+	}
+	if err := repository.SaveDramaEpisode(ep, timestamp); err != nil {
+		return model.DramaEpisode{}, err
+	}
+	return ep, nil
+}
+
+func GetDramaEpisodeDetail(user model.AuthUser, episodeID string) (model.DramaEpisodeDetail, error) {
+	if _, _, err := EnsureOrganization(user); err != nil {
+		return model.DramaEpisodeDetail{}, err
+	}
+	ep, ok, err := repository.GetDramaEpisode(user.OrganizationID, strings.TrimSpace(episodeID))
+	if err != nil {
+		return model.DramaEpisodeDetail{}, err
+	}
+	if !ok {
+		return model.DramaEpisodeDetail{}, safeMessageError{message: "分集不存在"}
+	}
+	project, ok, err := repository.GetDramaProject(user.OrganizationID, ep.ProjectID)
+	if err != nil || !ok {
+		return model.DramaEpisodeDetail{}, safeMessageError{message: "剧目不存在"}
+	}
+	assets, err := repository.ListDramaAssets(user.OrganizationID, project.ID)
+	if err != nil {
+		return model.DramaEpisodeDetail{}, err
+	}
+	shots, err := repository.ListDramaShots(user.OrganizationID, ep.ID)
+	if err != nil {
+		return model.DramaEpisodeDetail{}, err
+	}
+	ep.ShotCount = len(shots)
+	for _, s := range shots {
+		if s.VideoStorageKey != "" {
+			ep.ReadyShotCount++
+		}
+	}
+	return model.DramaEpisodeDetail{Project: project, Episode: ep, Assets: assets, Shots: shots}, nil
+}
+
+func UpdateDramaEpisode(user model.AuthUser, episodeID string, input SaveDramaEpisodeInput) (model.DramaEpisode, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return model.DramaEpisode{}, err
+	}
+	ep, ok, err := repository.GetDramaEpisode(user.OrganizationID, strings.TrimSpace(episodeID))
+	if err != nil {
+		return model.DramaEpisode{}, err
+	}
+	if !ok {
+		return model.DramaEpisode{}, safeMessageError{message: "分集不存在"}
+	}
+	if title := strings.TrimSpace(input.Title); title != "" {
+		ep.Title = truncateAgentRunes(title, 80)
+	}
+	if input.EpisodeNo != nil && *input.EpisodeNo > 0 {
+		ep.EpisodeNo = *input.EpisodeNo
+	}
+	if input.Script != nil {
+		ep.Script = *input.Script
+	}
+	if input.Summary != nil {
+		ep.Summary = truncateAgentRunes(strings.TrimSpace(*input.Summary), 2000)
+	}
+	if input.BGMStorageKey != nil {
+		ep.BGMStorageKey = strings.TrimSpace(*input.BGMStorageKey)
+	}
+	if input.BGMVolume != nil {
+		ep.BGMVolume = min(max(*input.BGMVolume, 0), 1)
+	}
+	if input.Transition != nil {
+		t := strings.ToLower(strings.TrimSpace(*input.Transition))
+		if t != "fade" {
+			t = "cut"
+		}
+		ep.Transition = t
+	}
+	ep.UpdatedAt = now()
+	if err := repository.SaveDramaEpisode(ep, ep.UpdatedAt); err != nil {
+		return model.DramaEpisode{}, err
+	}
+	return ep, nil
+}
+
+func DeleteDramaEpisode(user model.AuthUser, episodeID string) error {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return err
+	}
+	return repository.DeleteDramaEpisode(user.OrganizationID, strings.TrimSpace(episodeID), now())
+}
+
+func CreateDramaShot(user model.AuthUser, episodeID string, input SaveDramaShotInput) (model.DramaShot, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return model.DramaShot{}, err
+	}
+	ep, ok, err := repository.GetDramaEpisode(user.OrganizationID, strings.TrimSpace(episodeID))
+	if err != nil {
+		return model.DramaShot{}, err
+	}
+	if !ok {
+		return model.DramaShot{}, safeMessageError{message: "分集不存在"}
+	}
+	existing, err := repository.ListDramaShots(user.OrganizationID, ep.ID)
+	if err != nil {
+		return model.DramaShot{}, err
+	}
+	nextOrder := len(existing) + 1
+	timestamp := now()
+	shot := model.DramaShot{
+		ID:                newID("drs"),
+		OrganizationID:    user.OrganizationID,
+		ProjectID:         ep.ProjectID,
+		EpisodeID:         ep.ID,
+		SortOrder:         nextOrder,
+		Title:             fmt.Sprintf("镜 %d", nextOrder),
+		CharacterAssetIDs: []string{},
+		PropAssetIDs:      []string{},
+		DurationSec:       10,
+		Subtitles:         []model.DramaSubtitleLine{},
+		Status:            "pending",
+		Takes:             []model.DramaShotTake{},
+		CreatedAt:         timestamp,
+		UpdatedAt:         timestamp,
+	}
+	applyDramaShotPatch(&shot, input)
+	if err := repository.SaveDramaShot(shot, timestamp); err != nil {
+		return model.DramaShot{}, err
+	}
+	return shot, nil
+}
+
+func UpdateDramaShot(user model.AuthUser, shotID string, input SaveDramaShotInput) (model.DramaShot, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return model.DramaShot{}, err
+	}
+	shot, ok, err := repository.GetDramaShot(user.OrganizationID, strings.TrimSpace(shotID))
+	if err != nil {
+		return model.DramaShot{}, err
+	}
+	if !ok {
+		return model.DramaShot{}, safeMessageError{message: "分镜不存在"}
+	}
+	applyDramaShotPatch(&shot, input)
+	shot.UpdatedAt = now()
+	if err := repository.SaveDramaShot(shot, shot.UpdatedAt); err != nil {
+		return model.DramaShot{}, err
+	}
+	return shot, nil
+}
+
+func applyDramaShotPatch(shot *model.DramaShot, input SaveDramaShotInput) {
+	if input.Title != nil {
+		shot.Title = truncateAgentRunes(strings.TrimSpace(*input.Title), 80)
+	}
+	if input.SceneAssetID != nil {
+		shot.SceneAssetID = strings.TrimSpace(*input.SceneAssetID)
+	}
+	if input.CharacterAssetIDs != nil {
+		shot.CharacterAssetIDs = compactNonEmptyIDs(*input.CharacterAssetIDs)
+	}
+	if input.PropAssetIDs != nil {
+		shot.PropAssetIDs = compactNonEmptyIDs(*input.PropAssetIDs)
+	}
+	if input.SpeakerAssetID != nil {
+		shot.SpeakerAssetID = strings.TrimSpace(*input.SpeakerAssetID)
+	}
+	if input.ContinueFromPrev != nil {
+		shot.ContinueFromPrev = *input.ContinueFromPrev
+	}
+	if input.DurationSec != nil && *input.DurationSec > 0 {
+		shot.DurationSec = min(max(*input.DurationSec, 3), 30)
+	}
+	if input.CameraMove != nil {
+		shot.CameraMove = truncateAgentRunes(strings.TrimSpace(*input.CameraMove), 120)
+	}
+	if input.VisualPrompt != nil {
+		shot.VisualPrompt = truncateAgentRunes(strings.TrimSpace(*input.VisualPrompt), 4000)
+	}
+	if input.Dialogue != nil {
+		shot.Dialogue = truncateAgentRunes(strings.TrimSpace(*input.Dialogue), 1000)
+	}
+	if input.AudioMode != nil {
+		m := strings.ToLower(strings.TrimSpace(*input.AudioMode))
+		if m != "native" && m != "tts" {
+			m = ""
+		}
+		shot.AudioMode = m
+	}
+	if input.VideoModel != nil {
+		shot.VideoModel = strings.TrimSpace(*input.VideoModel)
+	}
+	if input.KeyframeStorageKey != nil {
+		shot.KeyframeStorageKey = strings.TrimSpace(*input.KeyframeStorageKey)
+	}
+	if input.AudioStorageKey != nil {
+		shot.AudioStorageKey = strings.TrimSpace(*input.AudioStorageKey)
+	}
+	if input.ClearTrim {
+		shot.TrimStartSec = nil
+		shot.TrimEndSec = nil
+	} else {
+		if input.TrimStartSec != nil {
+			v := max(0.0, *input.TrimStartSec)
+			shot.TrimStartSec = &v
+		}
+		if input.TrimEndSec != nil {
+			v := max(0.0, *input.TrimEndSec)
+			shot.TrimEndSec = &v
+		}
+	}
+	if input.Subtitles != nil {
+		lines := make([]model.DramaSubtitleLine, 0, min(len(*input.Subtitles), 12))
+		for _, line := range *input.Subtitles {
+			text := strings.TrimSpace(line.Text)
+			if text == "" {
+				continue
+			}
+			lines = append(lines, model.DramaSubtitleLine{
+				Text:     truncateAgentRunes(text, 80),
+				StartSec: max(0, line.StartSec),
+				EndSec:   max(line.StartSec+0.2, line.EndSec),
+			})
+			if len(lines) >= 12 {
+				break
+			}
+		}
+		shot.Subtitles = lines
+	}
+	if input.Locked != nil {
+		shot.Locked = *input.Locked
+	}
+}
+
+func DeleteDramaShot(user model.AuthUser, shotID string) error {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return err
+	}
+	return repository.DeleteDramaShot(user.OrganizationID, strings.TrimSpace(shotID), now())
+}
+
+func ReorderDramaShots(user model.AuthUser, episodeID string, shotIDs []string) ([]model.DramaShot, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return nil, err
+	}
+	if err := repository.ReorderDramaShots(user.OrganizationID, strings.TrimSpace(episodeID), shotIDs, now()); err != nil {
+		return nil, err
+	}
+	return repository.ListDramaShots(user.OrganizationID, strings.TrimSpace(episodeID))
+}
+
+func SelectDramaShotTake(user model.AuthUser, shotID, takeID string) (model.DramaShot, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return model.DramaShot{}, err
+	}
+	shot, ok, err := repository.GetDramaShot(user.OrganizationID, strings.TrimSpace(shotID))
+	if err != nil {
+		return model.DramaShot{}, err
+	}
+	if !ok {
+		return model.DramaShot{}, safeMessageError{message: "分镜不存在"}
+	}
+	var chosen *model.DramaShotTake
+	for i := range shot.Takes {
+		if shot.Takes[i].ID == strings.TrimSpace(takeID) && shot.Takes[i].Status == "success" && shot.Takes[i].StorageKey != "" {
+			chosen = &shot.Takes[i]
+			break
+		}
+	}
+	if chosen == nil {
+		return model.DramaShot{}, safeMessageError{message: "未找到可选的候选版本"}
+	}
+	switch chosen.Kind {
+	case "keyframe":
+		shot.KeyframeStorageKey = chosen.StorageKey
+	case "audio":
+		shot.AudioStorageKey = chosen.StorageKey
+		shot.AudioDurationMS = chosen.DurationMS
+	default:
+		shot.SelectedTakeID = chosen.ID
+		shot.VideoStorageKey = chosen.StorageKey
+		shot.VideoDurationMS = chosen.DurationMS
+		shot.Status = "ready"
+		shot.ErrorMessage = ""
+		if chosen.InspectVerdict != "" {
+			shot.InspectVerdict = chosen.InspectVerdict
+			shot.InspectSummary = chosen.InspectSummary
+		}
+	}
+	shot.UpdatedAt = now()
+	if err := repository.SaveDramaShot(shot, shot.UpdatedAt); err != nil {
+		return model.DramaShot{}, err
+	}
+	return shot, nil
+}
+
+// runDramaMediaGeneration 复用与画布 Agent 完全一致的进程内 /api/v1 生成主路径、幂等键、扣费归档与终态订阅。
+func runDramaMediaGeneration(ctx context.Context, user model.AuthUser, requestID string, spec agentMediaSpec) (string, []string, error) {
+	if AgentAIRequester == nil {
+		return "", nil, safeMessageError{message: "生成服务尚未初始化"}
+	}
+	_, responded, err := repository.GetGenerationTaskByRequest(user.OrganizationID, user.ID, requestID)
+	if err != nil {
+		return "", nil, err
+	}
+	var response <-chan []byte
+	if !responded {
+		body, contentType, err := spec.body(ctx, user.OrganizationID)
+		if err != nil {
+			return "", nil, err
+		}
+		response = requestAgentAI(ctx, user, spec.Path, contentType, requestID, body)
+	}
+	taskNotify, unsubscribeTask := subscribeGenerationTask(requestID)
+	defer unsubscribeTask()
+	ticker := time.NewTicker(agentGenerationPollInterval)
+	defer ticker.Stop()
+	message := ""
+	for {
+		task, exists, err := repository.GetGenerationTaskByRequest(user.OrganizationID, user.ID, requestID)
+		if err != nil {
+			return "", nil, err
+		}
+		switch {
+		case exists && task.Status == model.GenerationTaskStatusSuccess:
+			if len(task.StorageKeys) == 0 {
+				return task.ID, nil, safeMessageError{message: "生成结果未能保存到工作区"}
+			}
+			return task.ID, task.StorageKeys, nil
+		case exists && task.Status == model.GenerationTaskStatusFailed:
+			return task.ID, nil, safeMessageError{message: firstPricingNonEmpty(task.ErrorMessage, message, "生成失败")}
+		case !exists && responded:
+			return "", nil, safeMessageError{message: firstPricingNonEmpty(message, "生成请求失败")}
+		}
+		select {
+		case <-ctx.Done():
+			return "", nil, ctx.Err()
+		case body := <-response:
+			message, responded, response = agentAIResponseError(body), true, nil
+		case <-taskNotify:
+		case <-ticker.C:
+		}
+	}
+}
+
+func buildDramaImageSpec(settings model.PublicSetting, imageModel, prompt, aspectRatio string, refStorageKeys []string) (agentMediaSpec, error) {
+	modelID := strings.TrimSpace(imageModel)
+	if modelID == "" {
+		return agentMediaSpec{}, safeMessageError{message: "请先在剧目设置或模型配置中选择图片模型"}
+	}
+	def, known := agentModelDefinition(settings.ModelChannel.Models, modelID)
+	files := make([]agentMediaFile, 0, len(refStorageKeys))
+	if len(refStorageKeys) > 0 && (!known || slices.Contains(def.Operations, "edit")) {
+		limit := len(refStorageKeys)
+		if known && def.MaxReferenceImages > 0 && limit > def.MaxReferenceImages {
+			limit = def.MaxReferenceImages
+		}
+		for _, key := range refStorageKeys[:limit] {
+			files = append(files, agentMediaFile{Field: "image", StorageKey: key, Limit: agentReferenceImageBytes})
+		}
+	}
+	ratio := aspectRatio
+	if known && len(def.AspectRatios) > 0 {
+		ratio = agentSnapImageSize(ratio, def.AspectRatios)
+	}
+	size, err := agentImageRequestSize(ratio)
+	if err != nil {
+		size = ""
+	}
+	reqPrompt, path := prompt, "/images/generations"
+	if len(files) > 0 {
+		labels := make([]string, len(files))
+		for i := range files {
+			labels[i] = fmt.Sprintf("图片%d", i+1)
+		}
+		reqPrompt = "参考图片编号：" + strings.Join(labels, "、") + "。请按这些编号理解提示词中的图片引用。\n\n" + prompt
+		path = "/images/edits"
+	}
+	if sys := strings.TrimSpace(settings.ModelChannel.SystemPrompt); sys != "" {
+		reqPrompt = sys + "\n\n" + reqPrompt
+	}
+	fields := map[string]string{
+		"model":           modelID,
+		"prompt":          reqPrompt,
+		"response_format": "b64_json",
+		"output_format":   "png",
+	}
+	if size != "" {
+		fields["size"] = size
+	}
+	return agentMediaSpec{
+		Path:   path,
+		Fields: fields,
+		Count:  1,
+		Files:  files,
+		Media:  agentMediaPresentation{Type: "image", Model: modelID},
+	}, nil
+}
+
+func GenerateDramaAssetImage(ctx context.Context, user model.AuthUser, assetID string, requestID string) (model.DramaAsset, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return model.DramaAsset{}, err
+	}
+	asset, ok, err := repository.GetDramaAsset(user.OrganizationID, strings.TrimSpace(assetID))
+	if err != nil {
+		return model.DramaAsset{}, err
+	}
+	if !ok {
+		return model.DramaAsset{}, safeMessageError{message: "设定资产不存在"}
+	}
+	project, ok, err := repository.GetDramaProject(user.OrganizationID, asset.ProjectID)
+	if err != nil || !ok {
+		return model.DramaAsset{}, safeMessageError{message: "剧目不存在"}
+	}
+	models, err := resolveDramaModels(user, project)
+	if err != nil {
+		return model.DramaAsset{}, err
+	}
+	asset.Status = "generating"
+	asset.ErrorMessage = ""
+	asset.UpdatedAt = now()
+	_ = repository.SaveDramaAsset(asset, asset.UpdatedAt)
+
+	ratio := project.AspectRatio
+	if asset.Kind == model.DramaAssetKindCharacter {
+		ratio = "3:4"
+	} else if asset.Kind == model.DramaAssetKindProp {
+		ratio = "1:1"
+	}
+	prompt := compileDramaAssetImagePrompt(project, asset)
+	spec, err := buildDramaImageSpec(models.Settings, models.ImageModel, prompt, ratio, nil)
+	if err != nil {
+		asset.Status = "failed"
+		asset.ErrorMessage = dramaErrMessage(err)
+		asset.UpdatedAt = now()
+		_ = repository.SaveDramaAsset(asset, asset.UpdatedAt)
+		return asset, err
+	}
+	if strings.TrimSpace(requestID) == "" {
+		requestID = "drama-asset:" + asset.ID + ":" + newID("a")
+	}
+	_, keys, err := runDramaMediaGeneration(ctx, user, requestID, spec)
+	if err != nil {
+		asset.Status = "failed"
+		asset.ErrorMessage = dramaErrMessage(err)
+		asset.UpdatedAt = now()
+		_ = repository.SaveDramaAsset(asset, asset.UpdatedAt)
+		return asset, err
+	}
+	asset.ImageStorageKey = keys[0]
+	asset.Status = "ready"
+	asset.ErrorMessage = ""
+	asset.UpdatedAt = now()
+	if err := repository.SaveDramaAsset(asset, asset.UpdatedAt); err != nil {
+		return asset, err
+	}
+	return asset, nil
+}
+
+func generateDramaTTSAudio(ctx context.Context, user model.AuthUser, audioModel, voice, instructions, text, requestID string) (string, int, error) {
+	if AgentAIRequester == nil {
+		return "", 0, safeMessageError{message: "音频服务尚未初始化"}
+	}
+	modelID := strings.TrimSpace(audioModel)
+	if modelID == "" {
+		return "", 0, safeMessageError{message: "当前未配置可用的音频/配音模型，请先在「模型配置」中配置"}
+	}
+	cleanText := cleanDramaDialogueText(text)
+	if cleanText == "" {
+		return "", 0, safeMessageError{message: "配音台词为空"}
+	}
+	payload := map[string]any{
+		"model":           modelID,
+		"input":           cleanText,
+		"voice":           firstPricingNonEmpty(strings.TrimSpace(voice), "alloy"),
+		"response_format": "mp3",
+		"speed":           1.0,
+	}
+	if strings.TrimSpace(instructions) != "" {
+		payload["instructions"] = strings.TrimSpace(instructions)
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return "", 0, err
+	}
+	select {
+	case <-ctx.Done():
+		return "", 0, ctx.Err()
+	case resp := <-requestAgentAI(ctx, user, "/audio/speech", "application/json", requestID, body):
+		if len(resp) == 0 {
+			return "", 0, safeMessageError{message: "音频生成无响应，请重试"}
+		}
+		if errMsg := agentAudioErrorMessage(resp); errMsg != "" {
+			return "", 0, safeMessageError{message: errMsg}
+		}
+		file, err := ArchiveGeneratedFile(ctx, user, "drama-audio-"+newID("da"), "audio", 0, "audio/mpeg", int64(len(resp)), bytes.NewReader(resp))
+		if err != nil {
+			return "", 0, err
+		}
+		durationMS := 0
+		if src, srcErr := agentMediaReadableSource(user.OrganizationID, file.StorageKey); srcErr == nil {
+			if info, probeErr := probeFFmpegMedia(ctx, src); probeErr == nil && info.duration > 0 {
+				durationMS = int(math.Round(info.duration * 1000))
+			}
+		}
+		return file.StorageKey, durationMS, nil
+	}
+}
+
+func GenerateDramaAssetVoiceSample(ctx context.Context, user model.AuthUser, assetID string) (model.DramaAsset, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return model.DramaAsset{}, err
+	}
+	asset, ok, err := repository.GetDramaAsset(user.OrganizationID, strings.TrimSpace(assetID))
+	if err != nil || !ok {
+		return model.DramaAsset{}, safeMessageError{message: "设定资产不存在"}
+	}
+	project, ok, err := repository.GetDramaProject(user.OrganizationID, asset.ProjectID)
+	if err != nil || !ok {
+		return model.DramaAsset{}, safeMessageError{message: "剧目不存在"}
+	}
+	models, err := resolveDramaModels(user, project)
+	if err != nil {
+		return model.DramaAsset{}, err
+	}
+	sampleText := fmt.Sprintf("我是%s，接下来的每一步，都不会再有人能拦住我。", asset.Name)
+	storageKey, _, err := generateDramaTTSAudio(ctx, user, models.AudioModel, firstPricingNonEmpty(asset.VoiceID, models.AudioVoice), asset.VoiceInstructions, sampleText, "drama-voice:"+asset.ID+":"+newID("v"))
+	if err != nil {
+		return asset, err
+	}
+	asset.RefAudioStorageKey = storageKey
+	asset.UpdatedAt = now()
+	if err := repository.SaveDramaAsset(asset, asset.UpdatedAt); err != nil {
+		return asset, err
+	}
+	return asset, nil
+}
+
+func GenerateDramaShotKeyframe(ctx context.Context, user model.AuthUser, shotID, source, requestID string) (model.DramaShot, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return model.DramaShot{}, err
+	}
+	shot, ok, err := repository.GetDramaShot(user.OrganizationID, strings.TrimSpace(shotID))
+	if err != nil || !ok {
+		return model.DramaShot{}, safeMessageError{message: "分镜不存在"}
+	}
+	project, ok, err := repository.GetDramaProject(user.OrganizationID, shot.ProjectID)
+	if err != nil || !ok {
+		return model.DramaShot{}, safeMessageError{message: "剧目不存在"}
+	}
+	models, err := resolveDramaModels(user, project)
+	if err != nil {
+		return model.DramaShot{}, err
+	}
+	assetsMap, err := loadDramaAssetsMap(user.OrganizationID, project.ID)
+	if err != nil {
+		return model.DramaShot{}, err
+	}
+	shot.Status = "keyframe_running"
+	shot.ErrorMessage = ""
+	shot.UpdatedAt = now()
+	_ = repository.SaveDramaShot(shot, shot.UpdatedAt)
+
+	def, known := agentModelDefinition(models.Settings.ModelChannel.Models, models.ImageModel)
+	maxRefs := 4
+	if known && def.MaxReferenceImages > 0 {
+		maxRefs = def.MaxReferenceImages
+	}
+	refs := collectDramaShotImageRefs(shot, assetsMap, false, maxRefs)
+	refKeys := make([]string, len(refs))
+	for i, r := range refs {
+		refKeys[i] = r.StorageKey
+	}
+	prompt := compileDramaKeyframePrompt(project, shot, assetsMap, refs)
+	spec, err := buildDramaImageSpec(models.Settings, models.ImageModel, prompt, project.AspectRatio, refKeys)
+	if err != nil {
+		shot.Status = "failed"
+		shot.ErrorMessage = dramaErrMessage(err)
+		shot.UpdatedAt = now()
+		_ = repository.SaveDramaShot(shot, shot.UpdatedAt)
+		return shot, err
+	}
+	if strings.TrimSpace(requestID) == "" {
+		requestID = "drama-kf:" + shot.ID + ":" + newID("k")
+	}
+	taskID, keys, err := runDramaMediaGeneration(ctx, user, requestID, spec)
+	if err != nil {
+		shot.Status = "failed"
+		shot.ErrorMessage = dramaErrMessage(err)
+		shot.UpdatedAt = now()
+		_ = repository.SaveDramaShot(shot, shot.UpdatedAt)
+		return shot, err
+	}
+	timestamp := now()
+	shot.KeyframeStorageKey = keys[0]
+	if shot.VideoStorageKey != "" {
+		shot.Status = "ready"
+	} else {
+		shot.Status = "pending"
+	}
+	shot.ErrorMessage = ""
+	shot.UpdatedAt = timestamp
+	take := model.DramaShotTake{
+		ID:               newID("drt"),
+		OrganizationID:   user.OrganizationID,
+		ProjectID:        shot.ProjectID,
+		EpisodeID:        shot.EpisodeID,
+		ShotID:           shot.ID,
+		Kind:             "keyframe",
+		Model:            models.ImageModel,
+		CompiledPrompt:   prompt,
+		StorageKey:       keys[0],
+		GenerationTaskID: taskID,
+		Status:           "success",
+		Source:           firstPricingNonEmpty(source, "manual"),
+		CreatedAt:        timestamp,
+	}
+	if err := repository.SaveDramaShotTake(take, &shot, timestamp); err != nil {
+		return shot, err
+	}
+	refreshed, _, _ := repository.GetDramaShot(user.OrganizationID, shot.ID)
+	return refreshed, nil
+}
+
+func GenerateDramaShotAudio(ctx context.Context, user model.AuthUser, shotID, source, requestID string) (model.DramaShot, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return model.DramaShot{}, err
+	}
+	shot, ok, err := repository.GetDramaShot(user.OrganizationID, strings.TrimSpace(shotID))
+	if err != nil || !ok {
+		return model.DramaShot{}, safeMessageError{message: "分镜不存在"}
+	}
+	project, ok, err := repository.GetDramaProject(user.OrganizationID, shot.ProjectID)
+	if err != nil || !ok {
+		return model.DramaShot{}, safeMessageError{message: "剧目不存在"}
+	}
+	models, err := resolveDramaModels(user, project)
+	if err != nil {
+		return model.DramaShot{}, err
+	}
+	assetsMap, err := loadDramaAssetsMap(user.OrganizationID, project.ID)
+	if err != nil {
+		return model.DramaShot{}, err
+	}
+	voice := models.AudioVoice
+	instructions := ""
+	if sp, ok := assetsMap[shot.SpeakerAssetID]; ok {
+		voice = firstPricingNonEmpty(sp.VoiceID, voice)
+		instructions = sp.VoiceInstructions
+	} else if len(shot.CharacterAssetIDs) > 0 {
+		if sp, ok := assetsMap[shot.CharacterAssetIDs[0]]; ok {
+			voice = firstPricingNonEmpty(sp.VoiceID, voice)
+			instructions = sp.VoiceInstructions
+		}
+	}
+	if strings.TrimSpace(requestID) == "" {
+		requestID = "drama-tts:" + shot.ID + ":" + newID("t")
+	}
+	storageKey, durMS, err := generateDramaTTSAudio(ctx, user, models.AudioModel, voice, instructions, shot.Dialogue, requestID)
+	if err != nil {
+		return shot, err
+	}
+	timestamp := now()
+	shot.AudioStorageKey = storageKey
+	shot.AudioDurationMS = durMS
+	if len(shot.Subtitles) == 0 && cleanDramaDialogueText(shot.Dialogue) != "" && durMS > 0 {
+		shot.Subtitles = buildDramaShotSubtitles(shot.Dialogue, float64(durMS)/1000.0, nil)
+	}
+	shot.UpdatedAt = timestamp
+	take := model.DramaShotTake{
+		ID:             newID("drt"),
+		OrganizationID: user.OrganizationID,
+		ProjectID:      shot.ProjectID,
+		EpisodeID:      shot.EpisodeID,
+		ShotID:         shot.ID,
+		Kind:           "audio",
+		Model:          models.AudioModel,
+		CompiledPrompt: cleanDramaDialogueText(shot.Dialogue),
+		StorageKey:     storageKey,
+		DurationMS:     durMS,
+		Status:         "success",
+		Source:         firstPricingNonEmpty(source, "manual"),
+		CreatedAt:      timestamp,
+	}
+	if err := repository.SaveDramaShotTake(take, &shot, timestamp); err != nil {
+		return shot, err
+	}
+	refreshed, _, _ := repository.GetDramaShot(user.OrganizationID, shot.ID)
+	return refreshed, nil
+}
+
+func GenerateDramaShotVideo(ctx context.Context, user model.AuthUser, shotID, source, requestID, overridePrompt string) (model.DramaShot, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return model.DramaShot{}, err
+	}
+	shot, ok, err := repository.GetDramaShot(user.OrganizationID, strings.TrimSpace(shotID))
+	if err != nil || !ok {
+		return model.DramaShot{}, safeMessageError{message: "分镜不存在"}
+	}
+	project, ok, err := repository.GetDramaProject(user.OrganizationID, shot.ProjectID)
+	if err != nil || !ok {
+		return model.DramaShot{}, safeMessageError{message: "剧目不存在"}
+	}
+	models, err := resolveDramaModels(user, project)
+	if err != nil {
+		return model.DramaShot{}, err
+	}
+	videoModel := firstPricingNonEmpty(strings.TrimSpace(shot.VideoModel), models.VideoModel)
+	if videoModel == "" {
+		return shot, safeMessageError{message: "请先在剧目设置或模型配置中选择视频模型"}
+	}
+	assetsMap, err := loadDramaAssetsMap(user.OrganizationID, project.ID)
+	if err != nil {
+		return shot, err
+	}
+	// If continueFromPrev is enabled and previous shot already has a video, extract its real tail frame as keyframe!
+	if shot.ContinueFromPrev && shot.KeyframeStorageKey == "" {
+		if epShots, listErr := repository.ListDramaShots(user.OrganizationID, shot.EpisodeID); listErr == nil {
+			for i := range epShots {
+				if epShots[i].ID == shot.ID && i > 0 && epShots[i-1].VideoStorageKey != "" {
+					if extracted, extErr := ExtractCanvasVideoFrame(ctx, user, "drama-tail-"+shot.ID, epShots[i-1].VideoStorageKey, "last", nil); extErr == nil && extracted != nil && extracted.StorageKey != "" {
+						shot.KeyframeStorageKey = extracted.StorageKey
+					}
+					break
+				}
+			}
+		}
+	}
+
+	shot.Status = "video_running"
+	shot.ErrorMessage = ""
+	shot.UpdatedAt = now()
+	_ = repository.SaveDramaShot(shot, shot.UpdatedAt)
+
+	def, known := agentModelDefinition(models.Settings.ModelChannel.Models, videoModel)
+	maxImg := 4
+	if known && def.MaxReferenceImages >= 0 {
+		maxImg = def.MaxReferenceImages
+	}
+	imgRefs := collectDramaShotImageRefs(shot, assetsMap, true, maxImg)
+
+	audioMode := firstPricingNonEmpty(shot.AudioMode, project.VoiceMode, "native")
+	generateAudio := audioMode == "native" && (!known || def.SupportsAudioOutput)
+
+	// Attach speaker reference audio for Seedance 2.0 native voice locking if supported!
+	audioRefs := []dramaRefEntry{}
+	if generateAudio && known && def.MaxReferenceAudios > 0 {
+		speakerID := shot.SpeakerAssetID
+		if speakerID == "" && len(shot.CharacterAssetIDs) > 0 {
+			speakerID = shot.CharacterAssetIDs[0]
+		}
+		if sp, ok := assetsMap[speakerID]; ok && sp.RefAudioStorageKey != "" {
+			audioRefs = append(audioRefs, dramaRefEntry{StorageKey: sp.RefAudioStorageKey, Role: "角色参考音色", Name: sp.Name})
+		}
+	}
+
+	ratio := firstPricingNonEmpty(project.AspectRatio, "9:16")
+	if len(def.AspectRatios) > 0 {
+		ratio = agentSupportedValue(def.AspectRatios, agentVideoRatio(ratio))
+	}
+	resolution := firstPricingNonEmpty(project.Resolution, "720p")
+	if len(def.ResolutionTiers) > 0 {
+		resolution = agentSupportedValue(def.ResolutionTiers, agentVideoResolution(resolution))
+	}
+	seconds := dramaSnapDuration(def, shot.DurationSec)
+
+	compiledPrompt := strings.TrimSpace(overridePrompt)
+	if compiledPrompt == "" {
+		compiledPrompt = compileDramaVideoPrompt(project, shot, videoModel, assetsMap, imgRefs, audioRefs, seconds, generateAudio)
+	}
+
+	files := make([]agentMediaFile, 0, len(imgRefs)+len(audioRefs))
+	if def.ReferenceMode == "mixed" && len(imgRefs) > 0 && shot.KeyframeStorageKey != "" && imgRefs[0].StorageKey == shot.KeyframeStorageKey {
+		// Kling 4.0 mixed mode: keyframe goes to keyframes, character/scene mothers go to input_reference
+		files = append(files, agentMediaFile{Field: "keyframes", StorageKey: imgRefs[0].StorageKey, Limit: agentReferenceImageBytes})
+		for _, r := range imgRefs[1:] {
+			files = append(files, agentMediaFile{Field: "input_reference", StorageKey: r.StorageKey, Limit: agentReferenceImageBytes})
+		}
+	} else {
+		for _, r := range imgRefs {
+			files = append(files, agentMediaFile{Field: "input_reference", StorageKey: r.StorageKey, Limit: agentReferenceImageBytes})
+		}
+	}
+	for _, r := range audioRefs {
+		files = append(files, agentMediaFile{Field: "reference_audios", StorageKey: r.StorageKey, Limit: agentReferenceAudioBytes})
+	}
+
+	spec := agentMediaSpec{
+		Path: "/videos",
+		Fields: map[string]string{
+			"model":          videoModel,
+			"prompt":         compiledPrompt,
+			"seconds":        strconv.Itoa(seconds),
+			"resolution":     resolution,
+			"size":           agentVideoOutputSize(resolution, ratio),
+			"generate_audio": strconv.FormatBool(generateAudio),
+		},
+		Count: 1,
+		Files: files,
+		Media: agentMediaPresentation{Type: "video", Model: videoModel, Size: ratio, Resolution: resolution, Seconds: seconds},
+	}
+
+	if strings.TrimSpace(requestID) == "" {
+		requestID = "drama-vid:" + shot.ID + ":" + newID("v")
+	}
+	taskID, keys, err := runDramaMediaGeneration(ctx, user, requestID, spec)
+	if err != nil {
+		shot.Status = "failed"
+		shot.ErrorMessage = dramaErrMessage(err)
+		shot.UpdatedAt = now()
+		_ = repository.SaveDramaShot(shot, shot.UpdatedAt)
+		return shot, err
+	}
+	storageKey := keys[0]
+	durationMS := seconds * 1000
+	if src, srcErr := agentMediaReadableSource(user.OrganizationID, storageKey); srcErr == nil {
+		if info, probeErr := probeFFmpegMedia(ctx, src); probeErr == nil && info.duration > 0 {
+			durationMS = int(math.Round(info.duration * 1000))
+		}
+	}
+	timestamp := now()
+	take := model.DramaShotTake{
+		ID:               newID("drt"),
+		OrganizationID:   user.OrganizationID,
+		ProjectID:        shot.ProjectID,
+		EpisodeID:        shot.EpisodeID,
+		ShotID:           shot.ID,
+		Kind:             "video",
+		Model:            videoModel,
+		CompiledPrompt:   compiledPrompt,
+		StorageKey:       storageKey,
+		DurationMS:       durationMS,
+		GenerationTaskID: taskID,
+		Status:           "success",
+		Source:           firstPricingNonEmpty(source, "manual"),
+		CreatedAt:        timestamp,
+	}
+	shot.SelectedTakeID = take.ID
+	shot.VideoStorageKey = storageKey
+	shot.VideoDurationMS = durationMS
+	shot.TrimStartSec = nil
+	shot.TrimEndSec = nil
+	shot.Status = "ready"
+	shot.ErrorMessage = ""
+	if len(shot.Subtitles) == 0 && cleanDramaDialogueText(shot.Dialogue) != "" {
+		shot.Subtitles = buildDramaShotSubtitles(shot.Dialogue, float64(durationMS)/1000.0, nil)
+	}
+	shot.UpdatedAt = timestamp
+	if err := repository.SaveDramaShotTake(take, &shot, timestamp); err != nil {
+		return shot, err
+	}
+	refreshed, _, _ := repository.GetDramaShot(user.OrganizationID, shot.ID)
+	return refreshed, nil
+}
+
+// InspectDramaShot 抽取关键帧与音频发声区间，调用视觉模型质检并自动对时字幕与推荐裁切点。
+func InspectDramaShot(ctx context.Context, user model.AuthUser, shotID string) (model.DramaShot, AgentToolInspection, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return model.DramaShot{}, AgentToolInspection{}, err
+	}
+	shot, ok, err := repository.GetDramaShot(user.OrganizationID, strings.TrimSpace(shotID))
+	if err != nil || !ok {
+		return model.DramaShot{}, AgentToolInspection{}, safeMessageError{message: "分镜不存在"}
+	}
+	if shot.VideoStorageKey == "" {
+		return shot, AgentToolInspection{}, safeMessageError{message: "该分镜尚未生成视频"}
+	}
+	project, ok, err := repository.GetDramaProject(user.OrganizationID, shot.ProjectID)
+	if err != nil || !ok {
+		return shot, AgentToolInspection{}, safeMessageError{message: "剧目不存在"}
+	}
+	models, err := resolveDramaModels(user, project)
+	if err != nil {
+		return shot, AgentToolInspection{}, err
+	}
+	shot.Status = "inspecting"
+	shot.UpdatedAt = now()
+	_ = repository.SaveDramaShot(shot, shot.UpdatedAt)
+
+	// Extract frames & silencedetect speech segments
+	source, duration, hasAudio, err := agentVideoSourceAndDuration(ctx, user.OrganizationID, shot.VideoStorageKey)
+	if err != nil {
+		shot.Status = "ready"
+		shot.InspectStatus = "unavailable"
+		shot.InspectSummary = "视频读取失败，已跳过自动质检"
+		shot.UpdatedAt = now()
+		_ = repository.SaveDramaShot(shot, shot.UpdatedAt)
+		return shot, agentUnavailableInspection(shot.InspectSummary), nil
+	}
+	var speechSegments []string
+	if hasAudio {
+		speechSegments = agentVideoAudioSegments(ctx, source, duration)
+	}
+	speechRanges := parseDramaSpeechSegments(speechSegments, duration)
+	if cleanDramaDialogueText(shot.Dialogue) != "" {
+		audioMode := firstPricingNonEmpty(shot.AudioMode, project.VoiceMode, "native")
+		if audioMode == "native" || shot.AudioStorageKey == "" {
+			shot.Subtitles = buildDramaShotSubtitles(shot.Dialogue, duration, speechRanges)
+		} else if shot.AudioDurationMS > 0 {
+			shot.Subtitles = buildDramaShotSubtitles(shot.Dialogue, float64(shot.AudioDurationMS)/1000.0, nil)
+		}
+	}
+
+	frames, _, audioNote, frameErr := agentVideoKeyFrames(ctx, user.OrganizationID, shot.VideoStorageKey)
+	var inspection AgentToolInspection
+	if frameErr != nil || models.TextModel == "" {
+		inspection = agentUnavailableInspection("已探测音频对时，视觉验收模型不可用")
+	} else {
+		criteria := fmt.Sprintf("分镜标题：%s\n目标画面与动作：%s\n画风要求：%s", shot.Title, shot.VisualPrompt, project.StylePrompt)
+		if cleanDramaDialogueText(shot.Dialogue) != "" {
+			criteria += "\n台词：" + cleanDramaDialogueText(shot.Dialogue)
+		}
+		sourceDesc := fmt.Sprintf("按时间顺序提取的 %d 张视频关键帧（总时长约 %.1f 秒）", len(frames), duration)
+		if audioNote != "" {
+			sourceDesc += "；" + audioNote
+		}
+		dummyRun := model.AgentRun{ID: "drama-inspect-" + shot.ID, OrganizationID: user.OrganizationID, UserID: user.ID, Model: models.TextModel}
+		inspection = requestAgentVisualInspection(ctx, user, dummyRun, newID("ins"), criteria, sourceDesc, true, duration, frames)
+		if audioNote != "" && inspection.Status != "unavailable" {
+			inspection.Summary = truncateAgentRunes(strings.TrimSpace(inspection.Summary)+"（"+audioNote+"）", 1000)
+		}
+	}
+
+	shot.InspectStatus = inspection.Status
+	shot.InspectVerdict = inspection.Verdict
+	shot.InspectSummary = inspection.Summary
+	if inspection.Status == "passed" && inspection.Verdict == "trim" && inspection.TrimStartSec != nil && inspection.TrimEndSec != nil {
+		// Guard: never slice across detected active speech intervals!
+		ts, te := *inspection.TrimStartSec, *inspection.TrimEndSec
+		for _, r := range speechRanges {
+			if ts > r.Start && ts < r.End {
+				ts = max(0, r.Start-0.1)
+			}
+			if te > r.Start && te < r.End {
+				te = min(duration, r.End+0.15)
+			}
+		}
+		if te > ts+0.4 {
+			shot.TrimStartSec = &ts
+			shot.TrimEndSec = &te
+		}
+	}
+	shot.Status = "ready"
+	shot.VideoDurationMS = int(math.Round(duration * 1000))
+	shot.UpdatedAt = now()
+	_ = repository.SaveDramaShot(shot, shot.UpdatedAt)
+	refreshed, _, _ := repository.GetDramaShot(user.OrganizationID, shot.ID)
+	return refreshed, inspection, nil
+}
+
+// ComposeDramaEpisode 0 算力调用 FFmpeg 合成整集带分时字幕、响度均衡与 BGM 的成片 MP4。
+func ComposeDramaEpisode(ctx context.Context, user model.AuthUser, episodeID string) (model.DramaEpisode, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return model.DramaEpisode{}, err
+	}
+	ep, ok, err := repository.GetDramaEpisode(user.OrganizationID, strings.TrimSpace(episodeID))
+	if err != nil || !ok {
+		return model.DramaEpisode{}, safeMessageError{message: "分集不存在"}
+	}
+	project, ok, err := repository.GetDramaProject(user.OrganizationID, ep.ProjectID)
+	if err != nil || !ok {
+		return model.DramaEpisode{}, safeMessageError{message: "剧目不存在"}
+	}
+	shots, err := repository.ListDramaShots(user.OrganizationID, ep.ID)
+	if err != nil {
+		return model.DramaEpisode{}, err
+	}
+	clips := make([]CanvasComposeClip, 0, len(shots))
+	for _, shot := range shots {
+		if shot.VideoStorageKey == "" {
+			continue
+		}
+		audioMode := firstPricingNonEmpty(shot.AudioMode, project.VoiceMode, "native")
+		clip := CanvasComposeClip{
+			NodeID:       shot.ID,
+			StorageKey:   shot.VideoStorageKey,
+			Kind:         "video",
+			TrimStartSec: shot.TrimStartSec,
+			TrimEndSec:   shot.TrimEndSec,
+		}
+		if audioMode == "tts" && shot.AudioStorageKey != "" {
+			clip.MuteOriginal = true
+			clip.VoiceStorageKey = shot.AudioStorageKey
+		}
+		if len(shot.Subtitles) > 0 {
+			subs := make([]CanvasComposeSubtitle, 0, len(shot.Subtitles))
+			for _, s := range shot.Subtitles {
+				if strings.TrimSpace(s.Text) != "" {
+					subs = append(subs, CanvasComposeSubtitle{Text: s.Text, StartSec: s.StartSec, EndSec: s.EndSec})
+				}
+			}
+			clip.Subtitles = subs
+		} else if clean := cleanDramaDialogueText(shot.Dialogue); clean != "" {
+			dur := float64(max(shot.VideoDurationMS, shot.DurationSec*1000)) / 1000.0
+			autoSubs := buildDramaShotSubtitles(clean, dur, nil)
+			subs := make([]CanvasComposeSubtitle, 0, len(autoSubs))
+			for _, s := range autoSubs {
+				subs = append(subs, CanvasComposeSubtitle{Text: s.Text, StartSec: s.StartSec, EndSec: s.EndSec})
+			}
+			clip.Subtitles = subs
+		}
+		clips = append(clips, clip)
+	}
+	if len(clips) == 0 {
+		return ep, safeMessageError{message: "本集还没有已生成的视频分镜，请先生成分镜视频"}
+	}
+	if len(clips) > agentComposeMaxClips {
+		clips = clips[:agentComposeMaxClips]
+	}
+	bgmVol := ep.BGMVolume
+	if bgmVol <= 0 {
+		bgmVol = 0.22
+	}
+	spec := CanvasComposeSpec{
+		Title:         project.Title + " · " + ep.Title,
+		Clips:         clips,
+		AspectRatio:   firstPricingNonEmpty(project.AspectRatio, "9:16"),
+		Resolution:    firstPricingNonEmpty(project.Resolution, "720p"),
+		BGMStorageKey: ep.BGMStorageKey,
+		BGMVolume:     &bgmVol,
+		Transition:    firstPricingNonEmpty(ep.Transition, "cut"),
+	}
+	result, err := ComposeCanvasVideo(ctx, user, "drama-compose-"+ep.ID+"-"+newID("c"), spec)
+	if err != nil {
+		return ep, err
+	}
+	ep.ComposedStorageKey = result.StorageKey
+	ep.ComposedDurationMS = result.DurationMS
+	if ep.Status != model.DramaEpisodeStatusRunning {
+		ep.Status = model.DramaEpisodeStatusCompleted
+		ep.PipelineStage = model.DramaPipelineStageDone
+		ep.PipelineMessage = "整集 MP4 已合成完成"
+		ep.PipelineError = ""
+	}
+	ep.UpdatedAt = now()
+	if err := repository.SaveDramaEpisode(ep, ep.UpdatedAt); err != nil {
+		return ep, err
+	}
+	return ep, nil
+}
+
+// ParseDramaEpisodeScript 使用文本模型把剧本拆解为新角色/场景资产（复用已有老资产）+ 5~8 个 8~15s 镜组。
+func ParseDramaEpisodeScript(ctx context.Context, user model.AuthUser, episodeID string, replaceUnlocked bool) (model.DramaEpisodeDetail, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return model.DramaEpisodeDetail{}, err
+	}
+	ep, ok, err := repository.GetDramaEpisode(user.OrganizationID, strings.TrimSpace(episodeID))
+	if err != nil || !ok {
+		return model.DramaEpisodeDetail{}, safeMessageError{message: "分集不存在"}
+	}
+	if strings.TrimSpace(ep.Script) == "" {
+		return model.DramaEpisodeDetail{}, safeMessageError{message: "请先输入或粘贴本集剧本/故事文本"}
+	}
+	project, ok, err := repository.GetDramaProject(user.OrganizationID, ep.ProjectID)
+	if err != nil || !ok {
+		return model.DramaEpisodeDetail{}, safeMessageError{message: "剧目不存在"}
+	}
+	models, err := resolveDramaModels(user, project)
+	if err != nil {
+		return model.DramaEpisodeDetail{}, err
+	}
+	if models.TextModel == "" {
+		return model.DramaEpisodeDetail{}, safeMessageError{message: "请先在剧目设置或模型配置中选择文本模型"}
+	}
+	assets, err := repository.ListDramaAssets(user.OrganizationID, project.ID)
+	if err != nil {
+		return model.DramaEpisodeDetail{}, err
+	}
+	episodes, err := repository.ListDramaEpisodes(user.OrganizationID, project.ID)
+	if err != nil {
+		return model.DramaEpisodeDetail{}, err
+	}
+	// Gather previous episodes' summaries for cross-episode continuity
+	prevSummaries := []string{}
+	for _, item := range episodes {
+		if item.EpisodeNo < ep.EpisodeNo && strings.TrimSpace(item.Summary) != "" {
+			prevSummaries = append(prevSummaries, fmt.Sprintf("第%d集(%s)：%s", item.EpisodeNo, item.Title, item.Summary))
+		}
+	}
+	existingAssetLines := []string{}
+	for _, a := range assets {
+		existingAssetLines = append(existingAssetLines, fmt.Sprintf("- id=%s | kind=%s | name=%s | lock=%s", a.ID, a.Kind, a.Name, firstPricingNonEmpty(a.LockPrompt, a.Description)))
+	}
+	vidDef, _ := agentModelDefinition(models.Settings.ModelChannel.Models, models.VideoModel)
+	minDur, maxDur := dramaModelDurationRange(vidDef)
+
+	sysPrompt := `你是资深全 AI 动态短剧导演与分镜统筹师。请把用户提供的单集剧本拆解为高密度、强爽感、画面连贯的影视分镜 JSON。
+
+严格遵守以下工业规则：
+1. 【跨集资产复用】：如果已有设定集里已经存在同名角色/场景/道具，必须直接复用它的 id 或 name，绝不要在 newAssets 里重复新建！只为本集新登场的角色、场景、关键道具创建 newAssets。
+2. 【镜组时长规划】：全 AI 动态短剧优先使用 6–15 秒高密度镜组（严格落在模型允许区间 ` + fmt.Sprintf("%d–%d 秒", minDur, maxDur) + ` 内），一集通常拆成 4–8 个镜组，把同角色同一轮对话或连贯动作放进同一镜组，避免切太碎导致变声跳戏。
+3. 【同场景连续镜标记】：如果镜 N 与镜 N-1 在同一场景且动作时间紧接着延续，必须把 continueFromPrev 设为 true（系统会自动抽取上一镜尾帧接力续拍）；若切换了地点或时间跳跃，设为 false。
+4. 【视觉锁词】：newAssets 的 lockPrompt 必须用简洁精准的中文写清五官、发型、标志性服装配色（角色）或建筑空间、光线色调（场景），方便跨镜锁脸锁景。
+5. 【台词纯粹】：dialogue 字段只写本镜人物要说出的纯台词或旁白，不带「男主：」「旁白：」前缀，长度要能在 durationSec 内自然说完（约每秒 3.5–4.5 字）。
+6. 只输出一个合法 JSON 对象，禁止 Markdown 代码块或额外解释文字。
+
+JSON 结构：
+{
+  "summary": "100字以内本集剧情摘要，供下一集续写保持记忆",
+  "newAssets": [
+    {
+      "kind": "character|scene|prop",
+      "name": "名称",
+      "description": "简短定位",
+      "lockPrompt": "外貌服装或空间环境锁定描述",
+      "voiceId": "alloy|echo|fable|onyx|nova|shimmer",
+      "voiceInstructions": "语气温柔/冷峻/热血等配音提示"
+    }
+  ],
+  "shots": [
+    {
+      "title": "镜1·简短场次标题",
+      "sceneName": "场景名称（必须对应已有资产或 newAssets 中的 scene）",
+      "characterNames": ["出场角色名1"],
+      "propNames": [],
+      "speakerName": "主说话角色名（无台词可空）",
+      "continueFromPrev": false,
+      "durationSec": 10,
+      "cameraMove": "景别与运镜（如：中近景缓慢推进切特写）",
+      "visualPrompt": "详细中文画面动作、表情、走位与光影描写，聚焦动作变化与戏剧冲突",
+      "dialogue": "纯台词文本（无对白则空字符串）"
+    }
+  ]
+}`
+
+	userPromptParts := []string{
+		fmt.Sprintf("剧目：%s\n画幅：%s\n画风：%s", project.Title, project.AspectRatio, project.StylePrompt),
+	}
+	if project.WorldSummary != "" {
+		userPromptParts = append(userPromptParts, "世界观设定："+project.WorldSummary)
+	}
+	if len(prevSummaries) > 0 {
+		userPromptParts = append(userPromptParts, "前情提要：\n"+strings.Join(prevSummaries, "\n"))
+	}
+	if len(existingAssetLines) > 0 {
+		userPromptParts = append(userPromptParts, "剧目已有设定集（请直接复用，勿重复创建）：\n"+strings.Join(existingAssetLines, "\n"))
+	}
+	userPromptParts = append(userPromptParts, fmt.Sprintf("当前分集：第%d集《%s》\n剧本原文：\n%s", ep.EpisodeNo, ep.Title, ep.Script))
+
+	content, err := callDramaTextLLM(ctx, user, models.TextModel, sysPrompt, strings.Join(userPromptParts, "\n\n"), "drama-parse:"+ep.ID+":"+newID("p"))
+	if err != nil {
+		return model.DramaEpisodeDetail{}, err
+	}
+	parsed, err := decodeDramaScriptPlan(content)
+	if err != nil {
+		return model.DramaEpisodeDetail{}, err
+	}
+
+	timestamp := now()
+	// Build lookup map by name (case-insensitive)
+	assetByName := map[string]model.DramaAsset{}
+	for _, a := range assets {
+		assetByName[strings.ToLower(strings.TrimSpace(a.Name))] = a
+	}
+	for _, na := range parsed.NewAssets {
+		name := strings.TrimSpace(na.Name)
+		if name == "" {
+			continue
+		}
+		if _, exists := assetByName[strings.ToLower(name)]; exists {
+			continue
+		}
+		kind := model.DramaAssetKind(strings.ToLower(strings.TrimSpace(na.Kind)))
+		if kind != model.DramaAssetKindCharacter && kind != model.DramaAssetKindScene && kind != model.DramaAssetKindProp {
+			kind = model.DramaAssetKindCharacter
+		}
+		item := model.DramaAsset{
+			ID:                newID("dra"),
+			OrganizationID:    user.OrganizationID,
+			ProjectID:         project.ID,
+			Kind:              kind,
+			Name:              truncateAgentRunes(name, 60),
+			Description:       truncateAgentRunes(strings.TrimSpace(na.Description), 1000),
+			LockPrompt:        truncateAgentRunes(strings.TrimSpace(na.LockPrompt), 2000),
+			VoiceID:           strings.TrimSpace(na.VoiceID),
+			VoiceInstructions: truncateAgentRunes(strings.TrimSpace(na.VoiceInstructions), 500),
+			Status:            "idle",
+			CreatedAt:         timestamp,
+			UpdatedAt:         timestamp,
+		}
+		if err := repository.SaveDramaAsset(item, timestamp); err != nil {
+			return model.DramaEpisodeDetail{}, err
+		}
+		assetByName[strings.ToLower(name)] = item
+	}
+
+	if replaceUnlocked {
+		if err := repository.DeleteUnlockedDramaShots(user.OrganizationID, ep.ID, timestamp); err != nil {
+			return model.DramaEpisodeDetail{}, err
+		}
+	}
+	existingShots, err := repository.ListDramaShots(user.OrganizationID, ep.ID)
+	if err != nil {
+		return model.DramaEpisodeDetail{}, err
+	}
+	startOrder := len(existingShots)
+	for i, s := range parsed.Shots {
+		sceneID := ""
+		if a, ok := assetByName[strings.ToLower(strings.TrimSpace(s.SceneName))]; ok {
+			sceneID = a.ID
+		}
+		charIDs := []string{}
+		for _, cname := range s.CharacterNames {
+			if a, ok := assetByName[strings.ToLower(strings.TrimSpace(cname))]; ok && !slices.Contains(charIDs, a.ID) {
+				charIDs = append(charIDs, a.ID)
+			}
+		}
+		propIDs := []string{}
+		for _, pname := range s.PropNames {
+			if a, ok := assetByName[strings.ToLower(strings.TrimSpace(pname))]; ok && !slices.Contains(propIDs, a.ID) {
+				propIDs = append(propIDs, a.ID)
+			}
+		}
+		speakerID := ""
+		if a, ok := assetByName[strings.ToLower(strings.TrimSpace(s.SpeakerName))]; ok {
+			speakerID = a.ID
+		} else if len(charIDs) > 0 {
+			speakerID = charIDs[0]
+		}
+		dur := dramaSnapDuration(vidDef, s.DurationSec)
+		continuePrev := s.ContinueFromPrev && (startOrder+i > 0)
+		title := strings.TrimSpace(s.Title)
+		if title == "" {
+			title = fmt.Sprintf("镜 %d", startOrder+i+1)
+		}
+		dialogue := cleanDramaDialogueText(s.Dialogue)
+		shot := model.DramaShot{
+			ID:                newID("drs"),
+			OrganizationID:    user.OrganizationID,
+			ProjectID:         project.ID,
+			EpisodeID:         ep.ID,
+			SortOrder:         startOrder + i + 1,
+			Title:             truncateAgentRunes(title, 80),
+			SceneAssetID:      sceneID,
+			CharacterAssetIDs: charIDs,
+			PropAssetIDs:      propIDs,
+			SpeakerAssetID:    speakerID,
+			ContinueFromPrev:  continuePrev,
+			DurationSec:       dur,
+			CameraMove:        truncateAgentRunes(strings.TrimSpace(s.CameraMove), 120),
+			VisualPrompt:      truncateAgentRunes(strings.TrimSpace(s.VisualPrompt), 4000),
+			Dialogue:          truncateAgentRunes(dialogue, 1000),
+			Subtitles:         buildDramaShotSubtitles(dialogue, float64(dur), nil),
+			Status:            "pending",
+			CreatedAt:         timestamp,
+			UpdatedAt:         timestamp,
+		}
+		if err := repository.SaveDramaShot(shot, timestamp); err != nil {
+			return model.DramaEpisodeDetail{}, err
+		}
+	}
+
+	if strings.TrimSpace(parsed.Summary) != "" {
+		ep.Summary = truncateAgentRunes(strings.TrimSpace(parsed.Summary), 2000)
+		ep.UpdatedAt = timestamp
+		_ = repository.SaveDramaEpisode(ep, timestamp)
+	}
+	return GetDramaEpisodeDetail(user, ep.ID)
+}
+
+type dramaScriptPlan struct {
+	Summary   string `json:"summary"`
+	NewAssets []struct {
+		Kind              string `json:"kind"`
+		Name              string `json:"name"`
+		Description       string `json:"description"`
+		LockPrompt        string `json:"lockPrompt"`
+		VoiceID           string `json:"voiceId"`
+		VoiceInstructions string `json:"voiceInstructions"`
+	} `json:"newAssets"`
+	Shots []struct {
+		Title            string   `json:"title"`
+		SceneName        string   `json:"sceneName"`
+		CharacterNames   []string `json:"characterNames"`
+		PropNames        []string `json:"propNames"`
+		SpeakerName      string   `json:"speakerName"`
+		ContinueFromPrev bool     `json:"continueFromPrev"`
+		DurationSec      int      `json:"durationSec"`
+		CameraMove       string   `json:"cameraMove"`
+		VisualPrompt     string   `json:"visualPrompt"`
+		Dialogue         string   `json:"dialogue"`
+	} `json:"shots"`
+}
+
+func decodeDramaScriptPlan(raw string) (dramaScriptPlan, error) {
+	start, end := strings.Index(raw, "{"), strings.LastIndex(raw, "}")
+	if start < 0 || end <= start {
+		return dramaScriptPlan{}, safeMessageError{message: "剧本拆解返回格式异常，请重试"}
+	}
+	var plan dramaScriptPlan
+	if err := json.Unmarshal([]byte(raw[start:end+1]), &plan); err != nil {
+		return dramaScriptPlan{}, safeMessageError{message: "剧本拆解 JSON 解析失败，请重试"}
+	}
+	if len(plan.Shots) == 0 {
+		return dramaScriptPlan{}, safeMessageError{message: "模型未拆解出有效分镜，请补充剧本内容后重试"}
+	}
+	if len(plan.Shots) > 20 {
+		plan.Shots = plan.Shots[:20]
+	}
+	return plan, nil
+}
+
+func callDramaTextLLM(ctx context.Context, user model.AuthUser, textModel, systemPrompt, userPrompt, requestID string) (string, error) {
+	if AgentAIRequester == nil {
+		return "", safeMessageError{message: "文本服务尚未初始化"}
+	}
+	cfg := UserTextModelSettings(user.ID)
+	messages := []map[string]any{
+		{"role": "system", "content": systemPrompt},
+		{"role": "user", "content": userPrompt},
+	}
+	payload := map[string]any{
+		"model":      textModel,
+		"messages":   messages,
+		"max_tokens": cfg.MaxOutputTokens,
+	}
+	if cfg.ReasoningEffort != "" {
+		payload["reasoning_effort"] = cfg.ReasoningEffort
+	}
+	if cfg.Temperature != nil {
+		payload["temperature"] = *cfg.Temperature
+	}
+	tryOnce := func(req map[string]any, reqID string) (string, string, error) {
+		body, err := json.Marshal(req)
+		if err != nil {
+			return "", "", err
+		}
+		select {
+		case <-ctx.Done():
+			return "", "", ctx.Err()
+		case resp := <-requestAgentAI(ctx, user, "/chat/completions", "application/json", reqID, body):
+			if errMsg := agentAIResponseError(resp); errMsg != "" {
+				return "", errMsg, nil
+			}
+			msg, err := parseAgentCompletionJSON(resp)
+			if err != nil {
+				return "", "", err
+			}
+			return strings.TrimSpace(msg.Content), "", nil
+		}
+	}
+	content, errMsg, err := tryOnce(payload, requestID)
+	if err == nil && errMsg == "" && content != "" {
+		return content, nil
+	}
+	// Fallback without optional parameters if upstream rejected reasoning_effort / max_tokens
+	minimal := map[string]any{"model": textModel, "messages": messages}
+	content2, errMsg2, err2 := tryOnce(minimal, requestID+":fb")
+	if err2 == nil && errMsg2 == "" && content2 != "" {
+		return content2, nil
+	}
+	if errMsg2 != "" {
+		return "", safeMessageError{message: errMsg2}
+	}
+	if errMsg != "" {
+		return "", safeMessageError{message: errMsg}
+	}
+	if err2 != nil {
+		return "", safeMessageError{message: "文本模型调用失败，请检查模型配置后重试"}
+	}
+	return "", safeMessageError{message: "文本模型返回空内容，请重试"}
+}
+
+func loadDramaAssetsMap(organizationID, projectID string) (map[string]model.DramaAsset, error) {
+	items, err := repository.ListDramaAssets(organizationID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]model.DramaAsset, len(items))
+	for _, item := range items {
+		out[item.ID] = item
+	}
+	return out, nil
+}
+
+func normalizeDramaAspectRatio(v string) string {
+	switch strings.TrimSpace(v) {
+	case "16:9", "9:16", "4:3", "3:4", "1:1":
+		return strings.TrimSpace(v)
+	default:
+		return "9:16"
+	}
+}
+
+func normalizeDramaResolution(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "480p", "720p", "1080p":
+		return strings.ToLower(strings.TrimSpace(v))
+	default:
+		return "720p"
+	}
+}
+
+func normalizeDramaVoiceMode(v string) string {
+	if strings.EqualFold(strings.TrimSpace(v), "tts") {
+		return "tts"
+	}
+	return "native"
+}
+
+func compactNonEmptyIDs(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id != "" && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func dramaErrMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+	var safe safeMessageError
+	if errors.As(err, &safe) {
+		return safe.message
+	}
+	if errors.Is(err, context.Canceled) {
+		return "任务已取消"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "任务执行超时"
+	}
+	return truncateAgentRunes(err.Error(), 300)
+}

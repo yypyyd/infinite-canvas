@@ -33,7 +33,7 @@ const (
 )
 
 // Files used by enterprise records are kept regardless of the maximum file age.
-var enterpriseFileReferenceDomains = []string{"brand", "sku", "batch_input", "batch_result", "video_project_draft", "video_project_version"}
+var enterpriseFileReferenceDomains = []string{"brand", "sku", "batch_input", "batch_result", "video_project_draft", "video_project_version", "drama_asset", "drama_episode", "drama_shot"}
 
 func allowsExpiredFileReferences(domain string) bool {
 	return domain == "canvas_project" || domain == "asset" || domain == "generation_record"

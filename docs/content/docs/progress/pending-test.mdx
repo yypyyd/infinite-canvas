@@ -5,6 +5,24 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## 新增「漫剧工坊」全 AI 动态短剧全自动工作台（`/drama`）
+
+- **全剧数据模型与企业文件耐久引用（`model/drama.go`、`repository/drama.go`、`repository/db.go`、`repository/user_workspace.go`）**：
+  - 新增 `drama_projects`、`drama_assets`、`drama_episodes`、`drama_shots`、`drama_shot_takes` 5 张按企业隔离的表；将 `drama_asset`、`drama_episode`、`drama_shot` 加入 `enterpriseFileReferenceDomains`，防止工作区文件 GC 误删短剧设定图、分镜视频与整集成片。
+- **分模型提示词编译与三锚定一致性装配（`service/drama_compile.go`、`service/drama.go`）**：
+  - 内置 6 套画风预设（国漫燃系、日系赛璐璐、电影写实短剧、3D 电影动画、古风水墨仙侠、赛博霓虹科幻）；开拍视频时自动按「首帧/上镜尾帧 + 出场角色定妆母图 + 场景锚点图」组装参考图并受模型 `MaxReferenceImages` 钳制，支持 Seedance 2.0 原生 `@图片N`/`@音频1` 角色音色锁定、Kling 4.0 混合关键帧与四段式英文提示词、Muse 连续多拍提示词自动编译，同时支持按角色绑定固定 TTS 配音切换。
+- **6 阶段后台全自动流水线与重启续跑（`service/drama_pipeline.go`、`main.go`、`handler/drama.go`、`router/router.go`）**：
+  - 粘贴剧本一键启动后台状态机：`①剧本拆解（跨集复用已有角色/场景并注入前情摘要） → ②设定集定妆与参考音生成 → ③跳切镜并行首帧 → ④分镜开拍（跳切并行、同场景 `continueFromPrev` 串行自动抽上一镜尾帧接力 + 可选 TTS 配音） → ⑤视觉质检与 FFmpeg `silencedetect` 音频对时（自动算 Trim 裁切点与分时字幕，硬伤自动重拍最多 1 次） → ⑥ 0 算力 FFmpeg 合成整集 MP4`。
+  - 接入 90 秒租约与 `StartDramaPipelineWorker()` 断电/发版恢复，并支持随时停止、单镜锁定（跳过全自动重跑）与断点重试未完成镜头。
+- **无限画布精修双向打通（`service/drama_canvas.go`、`web/src/app/(user)/canvas/[id]/canvas-client-page.tsx`）**：
+  - 单镜支持「送画布精修」，服务端自动生成含剧本、角色/场景母图、首帧、预填视频配置与当前视频节点的无限画布；在画布精修出新视频后，点击画布顶栏「回写漫剧分镜」或分镜卡片「回写画布」即可写入该分镜的新 Take 并 0 算力重新合片。
+- **漫剧工坊前端三栏工作台与顶栏入口（`web/src/constant/navigation-tools.ts`、`web/src/components/layout/app-top-nav.tsx`、`web/src/app/(user)/layout.tsx`、`web/src/app/robots.ts`、`web/src/services/api/drama.ts`、`web/src/app/(user)/drama/`）**：
+  - 在顶栏「AI 视频」旁新增「漫剧工坊」（`/drama`）入口并加入登录鉴权与 `robots.txt` 禁止索引；提供剧目墙 `/drama` 与左中右三栏工作台 `/drama/[id]`（分集目录 + 跨集设定集、剧本卡 + 实时 6 步流水线状态 + 分镜横排卡片流、右侧整集 MP4 播放器/BGM/0 算力合片与单镜精调/多 Take 切换/Trim/分时字幕面板）。
+- **待人工验收**：
+  - 在顶栏点击「漫剧工坊」进入 `/drama`，新建一部 `9:16` 短剧，粘贴一段 300–600 字剧本，点击「一键全自动生成全集」，观察 6 步状态条实时推进、关闭刷新页面后后台继续执行并产出可播放/下载的整集 MP4。
+  - 验证新建第 2 集并拆镜时自动复用第 1 集已定妆的角色/场景资产（不重复建档）、同场景续拍镜自动抽取上一镜尾帧接力、单镜重拍后多 Take 候选切换与首尾裁切/分时字幕 0 算力重新合片。
+  - 验证对某一镜点击「画布精修」自动打开预填节点的无限画布，在画布生成新视频后点击顶栏「回写漫剧分镜」自动回写该分镜并跳转回工作台。
+
 ## 修复注册页卡片底部被裁剪导致提交按钮不可见
 
 - **解除 Flex 收缩裁剪并恢复页面滚动（`web/src/app/(user)/login/page.tsx`）**：为登录/注册主卡片与顶部栏补上 `shrink-0`，修复 `<main className="flex h-full flex-col overflow-y-auto">` 在注册表单较高时把带 `overflow-hidden` 的卡片强行压扁、切掉「确认密码」下半截与整个「创建账号」按钮且无法滚动的问题。

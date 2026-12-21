@@ -181,7 +181,13 @@ export function DramaAssetModal({ open, projectId, initial, defaultKind = "chara
                             { label: "道具", value: "prop" },
                         ]}
                     />
-                    <Input className="min-w-[200px] flex-1" value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === "character" ? "角色名（如：林渊）" : kind === "scene" ? "场景名（如：雨夜天台）" : "道具名（如：玉佩）"} maxLength={60} />
+                    <Input
+                        className="min-w-[200px] flex-1"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder={kind === "character" ? "角色名（如：林渊）" : kind === "scene" ? "场景名（如：雨夜天台）" : "道具名（如：玉佩）"}
+                        maxLength={60}
+                    />
                 </div>
 
                 <div className="flex flex-col gap-1.5">
@@ -224,11 +230,7 @@ export function DramaAssetModal({ open, projectId, initial, defaultKind = "chara
                     </div>
                     {imageStorageKey ? (
                         <div className="flex items-center gap-3">
-                            <img
-                                src={workspaceFileUrl(imageStorageKey, userId, organizationId, "preview")}
-                                alt={name || "设定底图"}
-                                className="h-36 w-28 rounded-lg border border-border object-cover"
-                            />
+                            <img src={workspaceFileUrl(imageStorageKey, userId, organizationId, "preview")} alt={name || "设定底图"} className="h-36 w-28 rounded-lg border border-border object-cover" />
                             <div className="flex flex-col gap-1.5 text-xs text-muted-foreground">
                                 <span>已绑定全剧锚点图，所有引用该设定的分镜会自动注入此图锁定一致性。</span>
                                 <Button size="small" danger type="link" className="!w-fit !px-0" onClick={() => setImageStorageKey("")}>
@@ -237,9 +239,7 @@ export function DramaAssetModal({ open, projectId, initial, defaultKind = "chara
                             </div>
                         </div>
                     ) : (
-                        <div className="flex h-20 items-center justify-center rounded-lg border border-dashed border-border text-xs text-muted-foreground">
-                            尚未设置锚点图（全自动跑片时将自动按锁定词生成）
-                        </div>
+                        <div className="flex h-20 items-center justify-center rounded-lg border border-dashed border-border text-xs text-muted-foreground">尚未设置锚点图（全自动跑片时将自动按锁定词生成）</div>
                     )}
                 </div>
 

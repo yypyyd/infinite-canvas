@@ -462,11 +462,7 @@ export default function DramaStudioPage() {
                                     <span
                                         className={cn(
                                             "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition",
-                                            active
-                                                ? "bg-primary text-primary-foreground"
-                                                : done
-                                                  ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                                                  : "bg-muted text-muted-foreground",
+                                            active ? "bg-primary text-primary-foreground" : done ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" : "bg-muted text-muted-foreground",
                                         )}
                                     >
                                         {active ? <Loader2 className="size-3 animate-spin" /> : done ? <CheckCircle2 className="size-3" /> : null}
@@ -488,11 +484,7 @@ export default function DramaStudioPage() {
                             </Button>
                         ) : (
                             <Button type="primary" icon={<Play className="size-3.5" />} loading={busyKey === "pipeline:run"} onClick={() => void handleRunPipeline(false)}>
-                                {episode.status === "failed" || episode.status === "cancelled"
-                                    ? "继续 / 重试未完成"
-                                    : shots.length > 0
-                                      ? "一键补全并合片"
-                                      : "一键全自动生成全集"}
+                                {episode.status === "failed" || episode.status === "cancelled" ? "继续 / 重试未完成" : shots.length > 0 ? "一键补全并合片" : "一键全自动生成全集"}
                             </Button>
                         )
                     ) : null}
@@ -523,10 +515,7 @@ export default function DramaStudioPage() {
                                             setPanelTab("compose");
                                             void loadEpisode(ep.id);
                                         }}
-                                        className={cn(
-                                            "group flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 transition",
-                                            active ? "bg-primary/12 text-primary" : "text-foreground hover:bg-muted",
-                                        )}
+                                        className={cn("group flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 transition", active ? "bg-primary/12 text-primary" : "text-foreground hover:bg-muted")}
                                     >
                                         <div className="flex min-w-0 items-center gap-2">
                                             {ep.status === "running" ? (
@@ -575,9 +564,7 @@ export default function DramaStudioPage() {
                         </div>
                         <div className="thin-scrollbar flex flex-1 flex-col gap-2 overflow-y-auto pr-0.5">
                             {assets.length === 0 ? (
-                                <div className="rounded-xl border border-dashed border-border p-4 text-center text-[11px] leading-relaxed text-muted-foreground">
-                                    粘贴剧本点击「一键全自动生成」将自动提取并建立跨集角色与场景资产库
-                                </div>
+                                <div className="rounded-xl border border-dashed border-border p-4 text-center text-[11px] leading-relaxed text-muted-foreground">粘贴剧本点击「一键全自动生成」将自动提取并建立跨集角色与场景资产库</div>
                             ) : (
                                 assets.map((asset) => {
                                     const KindIcon = asset.kind === "character" ? User : asset.kind === "scene" ? MapPin : Box;
@@ -724,10 +711,7 @@ export default function DramaStudioPage() {
                                                     setSelectedShotId(shot.id);
                                                     setPanelTab("shot");
                                                 }}
-                                                className={cn(
-                                                    "flex cursor-pointer flex-col gap-3 rounded-2xl border bg-card p-3.5 transition sm:flex-row",
-                                                    isSelected ? "border-primary ring-1 ring-primary/25" : "border-border hover:border-primary/40",
-                                                )}
+                                                className={cn("flex cursor-pointer flex-col gap-3 rounded-2xl border bg-card p-3.5 transition sm:flex-row", isSelected ? "border-primary ring-1 ring-primary/25" : "border-border hover:border-primary/40")}
                                             >
                                                 {/* Media Strip: Keyframe + Video */}
                                                 <div className="flex shrink-0 gap-2.5">
@@ -756,13 +740,7 @@ export default function DramaStudioPage() {
 
                                                     <div className="relative h-36 w-24 overflow-hidden rounded-xl border border-border bg-black/90" onClick={(e) => e.stopPropagation()}>
                                                         {shot.videoStorageKey ? (
-                                                            <video
-                                                                key={shot.videoStorageKey}
-                                                                controls
-                                                                preload="metadata"
-                                                                src={workspaceFileUrl(shot.videoStorageKey, userId, organizationId)}
-                                                                className="h-full w-full object-cover"
-                                                            />
+                                                            <video key={shot.videoStorageKey} controls preload="metadata" src={workspaceFileUrl(shot.videoStorageKey, userId, organizationId)} className="h-full w-full object-cover" />
                                                         ) : (
                                                             <div className="flex h-full w-full flex-col items-center justify-center gap-1 p-1 text-center text-[10px] text-white/60">
                                                                 {shot.status === "video_running" ? (
@@ -831,24 +809,41 @@ export default function DramaStudioPage() {
                                                                 {c.name}
                                                             </span>
                                                         ))}
-                                                        <span className="text-[11px] text-muted-foreground">{shot.durationSec}s{shot.cameraMove ? ` · ${shot.cameraMove}` : ""}</span>
+                                                        <span className="text-[11px] text-muted-foreground">
+                                                            {shot.durationSec}s{shot.cameraMove ? ` · ${shot.cameraMove}` : ""}
+                                                        </span>
                                                     </div>
 
                                                     <p className="m-0 line-clamp-2 text-xs leading-relaxed text-muted-foreground">{shot.visualPrompt || "未填写画面动作描写"}</p>
-                                                    {shot.dialogue ? (
-                                                        <p className="m-0 line-clamp-1 rounded-md bg-muted/40 px-2 py-1 text-xs text-foreground">「{shot.dialogue}」</p>
-                                                    ) : null}
+                                                    {shot.dialogue ? <p className="m-0 line-clamp-1 rounded-md bg-muted/40 px-2 py-1 text-xs text-foreground">「{shot.dialogue}」</p> : null}
                                                     {shot.errorMessage ? <p className="m-0 text-xs text-destructive">{shot.errorMessage}</p> : null}
 
                                                     {/* Bottom Action Bar */}
                                                     <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-1" onClick={(e) => e.stopPropagation()}>
-                                                        <Button size="small" icon={<ImagePlus className="size-3" />} loading={busyKey === `kf:${shot.id}`} onClick={() => void runShotAction(`kf:${shot.id}`, () => generateDramaShotKeyframe(shot.id), "首帧已生成")}>
+                                                        <Button
+                                                            size="small"
+                                                            icon={<ImagePlus className="size-3" />}
+                                                            loading={busyKey === `kf:${shot.id}`}
+                                                            onClick={() => void runShotAction(`kf:${shot.id}`, () => generateDramaShotKeyframe(shot.id), "首帧已生成")}
+                                                        >
                                                             首帧
                                                         </Button>
-                                                        <Button size="small" type="primary" ghost icon={<Video className="size-3" />} loading={busyKey === `vid:${shot.id}`} onClick={() => void runShotAction(`vid:${shot.id}`, () => generateDramaShotVideo(shot.id), "分镜视频已生成")}>
+                                                        <Button
+                                                            size="small"
+                                                            type="primary"
+                                                            ghost
+                                                            icon={<Video className="size-3" />}
+                                                            loading={busyKey === `vid:${shot.id}`}
+                                                            onClick={() => void runShotAction(`vid:${shot.id}`, () => generateDramaShotVideo(shot.id), "分镜视频已生成")}
+                                                        >
                                                             {shot.videoStorageKey ? "重拍" : "拍视频"}
                                                         </Button>
-                                                        <Button size="small" icon={<Mic className="size-3" />} loading={busyKey === `aud:${shot.id}`} onClick={() => void runShotAction(`aud:${shot.id}`, () => generateDramaShotAudio(shot.id), "角色配音已生成")}>
+                                                        <Button
+                                                            size="small"
+                                                            icon={<Mic className="size-3" />}
+                                                            loading={busyKey === `aud:${shot.id}`}
+                                                            onClick={() => void runShotAction(`aud:${shot.id}`, () => generateDramaShotAudio(shot.id), "角色配音已生成")}
+                                                        >
                                                             配音
                                                         </Button>
                                                         <Button
@@ -856,13 +851,7 @@ export default function DramaStudioPage() {
                                                             icon={<ShieldCheck className="size-3" />}
                                                             loading={busyKey === `ins:${shot.id}`}
                                                             disabled={!shot.videoStorageKey}
-                                                            onClick={() =>
-                                                                void runShotAction(
-                                                                    `ins:${shot.id}`,
-                                                                    async () => (await inspectDramaShot(shot.id)).shot,
-                                                                    "质检与对时已完成",
-                                                                )
-                                                            }
+                                                            onClick={() => void runShotAction(`ins:${shot.id}`, async () => (await inspectDramaShot(shot.id)).shot, "质检与对时已完成")}
                                                         >
                                                             质检
                                                         </Button>
@@ -909,23 +898,14 @@ export default function DramaStudioPage() {
                         onGenerateKeyframe={(shotId) => runShotAction(`kf:${shotId}`, () => generateDramaShotKeyframe(shotId), "首帧已生成")}
                         onGenerateVideo={(shotId) => runShotAction(`vid:${shotId}`, () => generateDramaShotVideo(shotId), "分镜视频已生成")}
                         onGenerateAudio={(shotId) => runShotAction(`aud:${shotId}`, () => generateDramaShotAudio(shotId), "角色配音已生成")}
-                        onInspectShot={(shotId) =>
-                            runShotAction(`ins:${shotId}`, async () => (await inspectDramaShot(shotId)).shot, "质检与对时已完成")
-                        }
+                        onInspectShot={(shotId) => runShotAction(`ins:${shotId}`, async () => (await inspectDramaShot(shotId)).shot, "质检与对时已完成")}
                         onSendToCanvas={handleSendToCanvas}
                         onSyncFromCanvas={handleSyncFromCanvas}
                     />
                 ) : null}
             </div>
 
-            <DramaProjectModal
-                open={projectModalOpen}
-                presets={presets}
-                initial={project}
-                submitting={busyKey === "project:save"}
-                onCancel={() => setProjectModalOpen(false)}
-                onSubmit={handleUpdateProject}
-            />
+            <DramaProjectModal open={projectModalOpen} presets={presets} initial={project} submitting={busyKey === "project:save"} onCancel={() => setProjectModalOpen(false)} onSubmit={handleUpdateProject} />
 
             <DramaAssetModal
                 open={assetModalOpen}

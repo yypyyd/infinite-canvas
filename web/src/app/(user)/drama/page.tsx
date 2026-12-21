@@ -6,16 +6,7 @@ import { App, Button, Empty, Popconfirm, Spin, Tag } from "antd";
 import { Clapperboard, Film, Layers, Plus, Settings2, Sparkles, Trash2 } from "lucide-react";
 
 import { DramaProjectModal } from "./components/drama-project-modal";
-import {
-    createDramaProject,
-    deleteDramaProject,
-    fetchDramaPresets,
-    fetchDramaProjects,
-    updateDramaProject,
-    type DramaProject,
-    type DramaStylePreset,
-    type SaveDramaProjectPayload,
-} from "@/services/api/drama";
+import { createDramaProject, deleteDramaProject, fetchDramaPresets, fetchDramaProjects, updateDramaProject, type DramaProject, type DramaStylePreset, type SaveDramaProjectPayload } from "@/services/api/drama";
 import { workspaceFileUrl } from "@/services/api/workspace";
 import { useUserStore } from "@/stores/use-user-store";
 
@@ -138,11 +129,7 @@ export default function DramaProjectsPage() {
                             >
                                 <div className="relative h-44 w-full overflow-hidden bg-muted/50">
                                     {project.coverStorageKey ? (
-                                        <img
-                                            src={workspaceFileUrl(project.coverStorageKey, userId, organizationId, "cover")}
-                                            alt={project.title}
-                                            className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                                        />
+                                        <img src={workspaceFileUrl(project.coverStorageKey, userId, organizationId, "cover")} alt={project.title} className="h-full w-full object-cover transition duration-300 group-hover:scale-105" />
                                     ) : (
                                         <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-primary/15 via-muted to-background text-muted-foreground">
                                             <Clapperboard className="size-9 opacity-45" />

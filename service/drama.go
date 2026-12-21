@@ -56,25 +56,25 @@ type SaveDramaEpisodeInput struct {
 }
 
 type SaveDramaShotInput struct {
-	Title             *string                   `json:"title"`
-	SceneAssetID      *string                   `json:"sceneAssetId"`
-	CharacterAssetIDs *[]string                 `json:"characterAssetIds"`
-	PropAssetIDs      *[]string                 `json:"propAssetIds"`
-	SpeakerAssetID    *string                   `json:"speakerAssetId"`
-	ContinueFromPrev  *bool                     `json:"continueFromPrev"`
-	DurationSec       *int                      `json:"durationSec"`
-	CameraMove        *string                   `json:"cameraMove"`
-	VisualPrompt      *string                   `json:"visualPrompt"`
-	Dialogue          *string                   `json:"dialogue"`
-	AudioMode         *string                   `json:"audioMode"`
-	VideoModel        *string                   `json:"videoModel"`
-	KeyframeStorageKey *string                  `json:"keyframeStorageKey"`
-	AudioStorageKey   *string                   `json:"audioStorageKey"`
-	TrimStartSec      *float64                  `json:"trimStartSec"`
-	TrimEndSec        *float64                  `json:"trimEndSec"`
-	ClearTrim         bool                      `json:"clearTrim"`
-	Subtitles         *[]model.DramaSubtitleLine `json:"subtitles"`
-	Locked            *bool                     `json:"locked"`
+	Title              *string                    `json:"title"`
+	SceneAssetID       *string                    `json:"sceneAssetId"`
+	CharacterAssetIDs  *[]string                  `json:"characterAssetIds"`
+	PropAssetIDs       *[]string                  `json:"propAssetIds"`
+	SpeakerAssetID     *string                    `json:"speakerAssetId"`
+	ContinueFromPrev   *bool                      `json:"continueFromPrev"`
+	DurationSec        *int                       `json:"durationSec"`
+	CameraMove         *string                    `json:"cameraMove"`
+	VisualPrompt       *string                    `json:"visualPrompt"`
+	Dialogue           *string                    `json:"dialogue"`
+	AudioMode          *string                    `json:"audioMode"`
+	VideoModel         *string                    `json:"videoModel"`
+	KeyframeStorageKey *string                    `json:"keyframeStorageKey"`
+	AudioStorageKey    *string                    `json:"audioStorageKey"`
+	TrimStartSec       *float64                   `json:"trimStartSec"`
+	TrimEndSec         *float64                   `json:"trimEndSec"`
+	ClearTrim          bool                       `json:"clearTrim"`
+	Subtitles          *[]model.DramaSubtitleLine `json:"subtitles"`
+	Locked             *bool                      `json:"locked"`
 }
 
 func ListDramaProjects(user model.AuthUser) ([]model.DramaProject, error) {

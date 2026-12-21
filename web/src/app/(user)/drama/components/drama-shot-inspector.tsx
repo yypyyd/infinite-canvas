@@ -183,13 +183,7 @@ export function DramaShotInspector({
                             </div>
                         )}
                         <div className="flex items-center gap-2">
-                            <Button
-                                type="primary"
-                                block
-                                icon={<RefreshCw className="size-3.5" />}
-                                loading={busyKey === `compose:${episode.id}`}
-                                onClick={() => void onComposeEpisode()}
-                            >
+                            <Button type="primary" block icon={<RefreshCw className="size-3.5" />} loading={busyKey === `compose:${episode.id}`} onClick={() => void onComposeEpisode()}>
                                 0 算力合成整集 MP4
                             </Button>
                             {composedUrl ? (
@@ -250,15 +244,7 @@ export function DramaShotInspector({
                                 <audio controls preload="metadata" src={workspaceFileUrl(episode.bgmStorageKey, userId, organizationId)} className="h-8 w-full" />
                                 <div className="flex items-center gap-3">
                                     <span className="shrink-0 text-xs text-muted-foreground">音量 {Math.round(bgmVolume * 100)}%</span>
-                                    <Slider
-                                        className="flex-1"
-                                        min={0}
-                                        max={1}
-                                        step={0.02}
-                                        value={bgmVolume}
-                                        onChange={setBgmVolume}
-                                        onChangeComplete={(v) => void onUpdateEpisode({ bgmVolume: v })}
-                                    />
+                                    <Slider className="flex-1" min={0} max={1} step={0.02} value={bgmVolume} onChange={setBgmVolume} onChangeComplete={(v) => void onUpdateEpisode({ bgmVolume: v })} />
                                 </div>
                             </>
                         ) : null}
@@ -297,13 +283,7 @@ export function DramaShotInspector({
                     {shot.videoStorageKey ? (
                         <div className="flex flex-col gap-2">
                             <div className="overflow-hidden rounded-xl border border-border bg-black">
-                                <video
-                                    key={shot.videoStorageKey}
-                                    controls
-                                    preload="metadata"
-                                    src={workspaceFileUrl(shot.videoStorageKey, userId, organizationId)}
-                                    className="max-h-[240px] w-full object-contain"
-                                />
+                                <video key={shot.videoStorageKey} controls preload="metadata" src={workspaceFileUrl(shot.videoStorageKey, userId, organizationId)} className="max-h-[240px] w-full object-contain" />
                             </div>
                             {videoTakes.length > 1 ? (
                                 <div className="flex flex-wrap items-center gap-1.5">
@@ -317,9 +297,7 @@ export function DramaShotInspector({
                                                 onClick={() => void onSelectTake(shot.id, take.id)}
                                                 className={`cursor-pointer rounded-md border px-2 py-0.5 transition ${active ? "border-primary bg-primary/15 text-primary" : "border-border bg-card text-muted-foreground hover:text-foreground"}`}
                                             >
-                                                <span className="text-[11px] leading-none">
-                                                    {take.source === "canvas" ? `画布 v${videoTakes.length - idx}` : `v${videoTakes.length - idx}`}
-                                                </span>
+                                                <span className="text-[11px] leading-none">{take.source === "canvas" ? `画布 v${videoTakes.length - idx}` : `v${videoTakes.length - idx}`}</span>
                                             </button>
                                         );
                                     })}
@@ -354,9 +332,7 @@ export function DramaShotInspector({
                         <div className="rounded-lg border border-border bg-muted/30 p-2.5 text-xs text-muted-foreground">
                             <div className="mb-1 flex items-center gap-1.5 font-medium text-foreground">
                                 <span>AI 质检结论：</span>
-                                <Tag color={shot.inspectStatus === "passed" ? "green" : shot.inspectStatus === "needs_revision" ? "orange" : "default"}>
-                                    {shot.inspectVerdict || shot.inspectStatus}
-                                </Tag>
+                                <Tag color={shot.inspectStatus === "passed" ? "green" : shot.inspectStatus === "needs_revision" ? "orange" : "default"}>{shot.inspectVerdict || shot.inspectStatus}</Tag>
                             </div>
                             <p className="m-0 leading-relaxed">{shot.inspectSummary}</p>
                         </div>
@@ -367,37 +343,16 @@ export function DramaShotInspector({
                         <div className="grid grid-cols-2 gap-2">
                             <div className="flex flex-col gap-1">
                                 <span className="text-[11px] text-muted-foreground">关联场景</span>
-                                <Select
-                                    size="small"
-                                    allowClear
-                                    value={sceneAssetId || undefined}
-                                    onChange={(v) => setSceneAssetId(v || "")}
-                                    placeholder="选择场景"
-                                    options={scenes.map((a) => ({ label: a.name, value: a.id }))}
-                                />
+                                <Select size="small" allowClear value={sceneAssetId || undefined} onChange={(v) => setSceneAssetId(v || "")} placeholder="选择场景" options={scenes.map((a) => ({ label: a.name, value: a.id }))} />
                             </div>
                             <div className="flex flex-col gap-1">
                                 <span className="text-[11px] text-muted-foreground">主说话角色</span>
-                                <Select
-                                    size="small"
-                                    allowClear
-                                    value={speakerAssetId || undefined}
-                                    onChange={(v) => setSpeakerAssetId(v || "")}
-                                    placeholder="选择说话人"
-                                    options={characters.map((a) => ({ label: a.name, value: a.id }))}
-                                />
+                                <Select size="small" allowClear value={speakerAssetId || undefined} onChange={(v) => setSpeakerAssetId(v || "")} placeholder="选择说话人" options={characters.map((a) => ({ label: a.name, value: a.id }))} />
                             </div>
                         </div>
                         <div className="flex flex-col gap-1">
                             <span className="text-[11px] text-muted-foreground">出场角色（自动注入定妆母图锁脸）</span>
-                            <Select
-                                size="small"
-                                mode="multiple"
-                                value={characterAssetIds}
-                                onChange={setCharacterAssetIds}
-                                placeholder="勾选出场角色"
-                                options={characters.map((a) => ({ label: a.name, value: a.id }))}
-                            />
+                            <Select size="small" mode="multiple" value={characterAssetIds} onChange={setCharacterAssetIds} placeholder="勾选出场角色" options={characters.map((a) => ({ label: a.name, value: a.id }))} />
                         </div>
                     </div>
 
@@ -479,12 +434,7 @@ export function DramaShotInspector({
                     <div className="flex flex-col gap-1.5">
                         <div className="flex items-center justify-between">
                             <span className="text-xs font-medium text-foreground">分时字幕（最多 12 条）</span>
-                            <Button
-                                size="small"
-                                type="dashed"
-                                icon={<Plus className="size-3" />}
-                                onClick={() => setSubtitles([...subtitles, { text: "", startSec: 0, endSec: Math.max(2, durationSec - 0.5) }])}
-                            >
+                            <Button size="small" type="dashed" icon={<Plus className="size-3" />} onClick={() => setSubtitles([...subtitles, { text: "", startSec: 0, endSec: Math.max(2, durationSec - 0.5) }])}>
                                 添加字幕
                             </Button>
                         </div>

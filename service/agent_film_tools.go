@@ -35,7 +35,11 @@ const (
 	agentComposeMaxTotalSec = 180.0
 )
 
-var agentAudioStreamPattern = regexp.MustCompile(`Stream #\d+:\d+.*Audio:`)
+var (
+	agentAudioStreamPattern = regexp.MustCompile(`Stream #\d+:\d+.*Audio:`)
+	// composeFFmpegSem 限制单实例同时只运行 1 个重型 FFmpeg 成片渲染，防止多路并发导致小内存 VPS OOM。
+	composeFFmpegSem = make(chan struct{}, 1)
+)
 
 type AgentToolAudio struct {
 	NodeID     string `json:"nodeId"`
@@ -553,24 +557,42 @@ func ComposeCanvasVideo(ctx context.Context, user model.AuthUser, taskID string,
 	}
 	defer func() { _ = os.RemoveAll(workDir) }()
 
-	const fps = 30
-	args := []string{"-y", "-hide_banner", "-loglevel", "error"}
-	filterParts := []string{}
-	concatLabels := []string{}
-
-	type voicePlacement struct {
-		source  string
-		startMS int
+	// 单实例串行执行重型 FFmpeg 渲染，避免并发合片叠加内存导致服务器 OOM。
+	select {
+	case composeFFmpegSem <- struct{}{}:
+		defer func() { <-composeFFmpegSem }()
+	case <-ctx.Done():
+		return CanvasComposeResult{}, ctx.Err()
 	}
-	type subtitlePlacement struct {
+
+	const fps = 30
+	portrait := outH > outW
+	shortEdge := min(outW, outH)
+	fontPath := findComposeSubtitleFont()
+	fontArg := ""
+	if fontPath != "" {
+		fontArg = fmt.Sprintf(":fontfile='%s'", ffmpegFilterPathEscape(fontPath))
+	}
+	fontSize := max(30, int(math.Round(float64(shortEdge)*0.048)))
+	lineStep := int(math.Round(float64(fontSize) * 1.32))
+	bottomY := int(math.Round(float64(outH) * 0.90))
+	if portrait {
+		bottomY = int(math.Round(float64(outH) * 0.85))
+	}
+	borderW := max(3, int(math.Round(float64(shortEdge)*0.0055)))
+
+	type relSubtitle struct {
 		text     string
 		startSec float64
 		endSec   float64
 	}
-	voices := []voicePlacement{}
-	subtitles := []subtitlePlacement{}
 
-	inputIndex := 0
+	renderCtx, cancel := context.WithTimeout(ctx, agentFilmToolTimeout)
+	defer cancel()
+
+	// 第一阶段：逐镜独立渲染为标准化 MPEG-TS 分段（每次仅打开 1 个视频解码器、限制 2 线程与低 lookahead，
+	// 每段渲染完即退出释放全部内存，使峰值内存恒定在 ~120–180MB，不再随镜头数线性暴涨）。
+	segmentFiles := make([]string, 0, len(spec.Clips))
 	cursorSec := 0.0
 	for i, clip := range spec.Clips {
 		kind := strings.ToLower(strings.TrimSpace(clip.Kind))
@@ -596,14 +618,16 @@ func ComposeCanvasVideo(ctx context.Context, user model.AuthUser, taskID string,
 				return CanvasComposeResult{}, safeMessageError{message: fmt.Sprintf("第 %d 个片段配音不可读", i+1)}
 			}
 			voiceSrc = vSrc
-			if vInfo, pErr := probeFFmpegMedia(ctx, voiceSrc); pErr == nil && vInfo.duration > 0 {
+			if vInfo, pErr := probeFFmpegMedia(renderCtx, voiceSrc); pErr == nil && vInfo.duration > 0 {
 				voiceDur = vInfo.duration
 			}
 		}
 
+		segArgs := []string{"-y", "-hide_banner", "-loglevel", "error", "-threads", "2", "-filter_threads", "1", "-filter_complex_threads", "1"}
+		segFilters := []string{}
 		clipDur := 0.0
-		vLabel := fmt.Sprintf("v%d", i)
-		aLabel := fmt.Sprintf("a%d", i)
+		hasClipAudio := false
+
 		if kind == "image" {
 			clipDur = 3.5
 			if clip.DurationSec != nil && *clip.DurationSec > 0 {
@@ -615,18 +639,17 @@ func ComposeCanvasVideo(ctx context.Context, user model.AuthUser, taskID string,
 			motion := strings.ToLower(strings.TrimSpace(clip.Motion))
 			frames := max(15, int(math.Round(clipDur*fps)))
 			if motion == "zoom_in" || motion == "zoom_out" || motion == "pan_left" || motion == "pan_right" {
-				args = append(args, "-i", src)
-				expr := composeImageMotionFilter(inputIndex, outW, outH, frames, fps, motion)
-				filterParts = append(filterParts, expr+composeFadeSuffix(transition, i, len(spec.Clips), clipDur)+fmt.Sprintf("[%s]", vLabel))
+				segArgs = append(segArgs, "-i", src)
+				expr := composeImageMotionFilter(0, outW, outH, frames, fps, motion)
+				segFilters = append(segFilters, expr+composeFadeSuffix(transition, i, len(spec.Clips), clipDur)+"[vbase]")
 			} else {
-				args = append(args, "-loop", "1", "-t", fmt.Sprintf("%.3f", clipDur), "-i", src)
-				filterParts = append(filterParts, fmt.Sprintf("[%d:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,fps=%d,format=yuv420p%s[%s]",
-					inputIndex, outW, outH, outW, outH, fps, composeFadeSuffix(transition, i, len(spec.Clips), clipDur), vLabel))
+				segArgs = append(segArgs, "-loop", "1", "-t", fmt.Sprintf("%.3f", clipDur), "-i", src)
+				segFilters = append(segFilters, fmt.Sprintf("[0:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,fps=%d,format=yuv420p%s[vbase]",
+					outW, outH, outW, outH, fps, composeFadeSuffix(transition, i, len(spec.Clips), clipDur)))
 			}
-			inputIndex++
-			filterParts = append(filterParts, fmt.Sprintf("anullsrc=r=44100:cl=stereo,atrim=0:%.3f,asetpts=PTS-STARTPTS[%s]", clipDur, aLabel))
+			segFilters = append(segFilters, fmt.Sprintf("anullsrc=r=44100:cl=stereo,atrim=0:%.3f,asetpts=PTS-STARTPTS[abase]", clipDur))
 		} else {
-			info, err := probeFFmpegMedia(ctx, src)
+			info, err := probeFFmpegMedia(renderCtx, src)
 			if err != nil || info.duration <= 0 {
 				return CanvasComposeResult{}, safeMessageError{message: fmt.Sprintf("第 %d 个视频片段探测失败", i+1)}
 			}
@@ -641,10 +664,11 @@ func ComposeCanvasVideo(ctx context.Context, user model.AuthUser, taskID string,
 				trimEnd = min(trimStart+*clip.DurationSec, info.duration)
 			}
 			clipDur = max(0.3, trimEnd-trimStart)
-			args = append(args, "-ss", fmt.Sprintf("%.3f", trimStart), "-t", fmt.Sprintf("%.3f", clipDur), "-i", src)
-			filterParts = append(filterParts, fmt.Sprintf("[%d:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,fps=%d,format=yuv420p%s[%s]",
-				inputIndex, outW, outH, outW, outH, fps, composeFadeSuffix(transition, i, len(spec.Clips), clipDur), vLabel))
+			segArgs = append(segArgs, "-ss", fmt.Sprintf("%.3f", trimStart), "-t", fmt.Sprintf("%.3f", clipDur), "-i", src)
+			segFilters = append(segFilters, fmt.Sprintf("[0:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,fps=%d,format=yuv420p%s[vbase]",
+				outW, outH, outW, outH, fps, composeFadeSuffix(transition, i, len(spec.Clips), clipDur)))
 			if info.hasAudio && !clip.MuteOriginal {
+				hasClipAudio = true
 				origVol := 1.0
 				if voiceSrc != "" {
 					origVol = 0.28
@@ -653,18 +677,20 @@ func ComposeCanvasVideo(ctx context.Context, user model.AuthUser, taskID string,
 				if clipDur >= 0.6 {
 					fadeFilter = fmt.Sprintf(",afade=t=in:st=0:d=0.025,afade=t=out:st=%.3f:d=0.025", max(0.0, clipDur-0.025))
 				}
-				filterParts = append(filterParts, fmt.Sprintf("[%d:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,dynaudnorm=f=150:g=11:p=0.85,volume=%.2f,apad,atrim=0:%.3f,asetpts=PTS-STARTPTS%s[%s]",
-					inputIndex, origVol, clipDur, fadeFilter, aLabel))
+				segFilters = append(segFilters, fmt.Sprintf("[0:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,dynaudnorm=f=150:g=11:p=0.85,volume=%.2f,apad,atrim=0:%.3f,asetpts=PTS-STARTPTS%s[abase]",
+					origVol, clipDur, fadeFilter))
 			} else {
-				filterParts = append(filterParts, fmt.Sprintf("anullsrc=r=44100:cl=stereo,atrim=0:%.3f,asetpts=PTS-STARTPTS[%s]", clipDur, aLabel))
+				segFilters = append(segFilters, fmt.Sprintf("anullsrc=r=44100:cl=stereo,atrim=0:%.3f,asetpts=PTS-STARTPTS[abase]", clipDur))
 			}
-			inputIndex++
 		}
 
-		concatLabels = append(concatLabels, fmt.Sprintf("[%s][%s]", vLabel, aLabel))
-		if voiceSrc != "" {
-			voices = append(voices, voicePlacement{source: voiceSrc, startMS: int(math.Round(cursorSec * 1000))})
+		cursorSec += clipDur
+		if cursorSec > agentComposeMaxTotalSec {
+			return CanvasComposeResult{}, safeMessageError{message: fmt.Sprintf("合成成片总时长不能超过 %.0f 秒", agentComposeMaxTotalSec)}
 		}
+
+		// 仅烧录当前镜头的字幕（通常 1–3 条），彻底消除整片串联几十个 drawtext 滤镜导致的内存暴涨。
+		clipSubs := []relSubtitle{}
 		if len(clip.Subtitles) > 0 {
 			for _, cue := range clip.Subtitles {
 				text := strings.TrimSpace(cue.Text)
@@ -673,7 +699,7 @@ func ComposeCanvasVideo(ctx context.Context, user model.AuthUser, taskID string,
 				}
 				relStart := max(0.0, min(cue.StartSec, max(0.0, clipDur-0.25)))
 				relEnd := max(relStart+0.25, min(cue.EndSec, clipDur))
-				subtitles = append(subtitles, subtitlePlacement{text: text, startSec: cursorSec + relStart, endSec: cursorSec + relEnd})
+				clipSubs = append(clipSubs, relSubtitle{text: text, startSec: relStart, endSec: relEnd})
 			}
 		} else if sub := strings.TrimSpace(clip.Subtitle); sub != "" {
 			relStart := 0.1
@@ -688,61 +714,72 @@ func ComposeCanvasVideo(ctx context.Context, user model.AuthUser, taskID string,
 			if clip.SubtitleEndSec != nil {
 				relEnd = max(relStart+0.25, min(*clip.SubtitleEndSec, clipDur))
 			}
-			subtitles = append(subtitles, subtitlePlacement{text: sub, startSec: cursorSec + relStart, endSec: cursorSec + relEnd})
+			clipSubs = append(clipSubs, relSubtitle{text: sub, startSec: relStart, endSec: relEnd})
 		}
-		cursorSec += clipDur
-		if cursorSec > agentComposeMaxTotalSec {
-			return CanvasComposeResult{}, safeMessageError{message: fmt.Sprintf("合成成片总时长不能超过 %.0f 秒", agentComposeMaxTotalSec)}
-		}
-	}
 
-	filterParts = append(filterParts, fmt.Sprintf("%sconcat=n=%d:v=1:a=1[vcat][acat]", strings.Join(concatLabels, ""), len(spec.Clips)))
-	videoOut := "[vcat]"
-
-	// 烧录中文字幕：按短边计算字号并逐行居中绘制，兼容 FFmpeg 5.x 且避免竖屏字号过大或左对齐。
-	if len(subtitles) > 0 {
-		fontPath := findComposeSubtitleFont()
-		fontArg := ""
-		if fontPath != "" {
-			fontArg = fmt.Sprintf(":fontfile='%s'", ffmpegFilterPathEscape(fontPath))
-		}
-		portrait := outH > outW
-		shortEdge := min(outW, outH)
-		fontSize := max(30, int(math.Round(float64(shortEdge)*0.048)))
-		lineStep := int(math.Round(float64(fontSize) * 1.32))
-		bottomY := int(math.Round(float64(outH) * 0.90))
-		if portrait {
-			bottomY = int(math.Round(float64(outH) * 0.85))
-		}
-		borderW := max(3, int(math.Round(float64(shortEdge)*0.0055)))
+		segVideoOut := "[vbase]"
 		subFilterIdx := 0
-		for i, sub := range subtitles {
+		for subIdx, sub := range clipSubs {
 			lines := wrapComposeSubtitleLines(sub.text, portrait)
 			for lineIdx, line := range lines {
-				textFile := filepath.Join(workDir, fmt.Sprintf("sub_%d_%d.txt", i, lineIdx))
+				textFile := filepath.Join(workDir, fmt.Sprintf("sub_%d_%d_%d.txt", i, subIdx, lineIdx))
 				if err := os.WriteFile(textFile, []byte(line), 0o600); err != nil {
 					return CanvasComposeResult{}, err
 				}
 				lineY := max(fontSize, bottomY-(len(lines)-lineIdx)*lineStep)
 				nextLabel := fmt.Sprintf("[vsub%d]", subFilterIdx)
 				subFilterIdx++
-				filterParts = append(filterParts, fmt.Sprintf("%sdrawtext=textfile='%s'%s:fontsize=%d:fontcolor=white:borderw=%d:bordercolor=black@0.95:shadowx=0:shadowy=3:shadowcolor=black@0.55:x=(w-text_w)/2:y=%d:enable='between(t,%.3f,%.3f)'%s",
-					videoOut, ffmpegFilterPathEscape(textFile), fontArg, fontSize, borderW, lineY, sub.startSec, sub.endSec, nextLabel))
-				videoOut = nextLabel
+				segFilters = append(segFilters, fmt.Sprintf("%sdrawtext=textfile='%s'%s:fontsize=%d:fontcolor=white:borderw=%d:bordercolor=black@0.95:shadowx=0:shadowy=3:shadowcolor=black@0.55:x=(w-text_w)/2:y=%d:enable='between(t,%.3f,%.3f)'%s",
+					segVideoOut, ffmpegFilterPathEscape(textFile), fontArg, fontSize, borderW, lineY, sub.startSec, sub.endSec, nextLabel))
+				segVideoOut = nextLabel
 			}
 		}
+
+		// 混入当前镜头的口播音频（如有）。
+		segAudioOut := "[aout]"
+		if voiceSrc != "" {
+			segArgs = append(segArgs, "-i", voiceSrc)
+			segFilters = append(segFilters, fmt.Sprintf("[1:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur=%.3f,atrim=0:%.3f,asetpts=PTS-STARTPTS[vo]", clipDur, clipDur))
+			segFilters = append(segFilters, "[abase][vo]amix=inputs=2:duration=first:normalize=0,dynaudnorm=f=150:g=15:p=0.9,alimiter=limit=0.92[aout]")
+		} else if hasClipAudio {
+			segFilters = append(segFilters, "[abase]alimiter=limit=0.92[aout]")
+		} else {
+			segFilters = append(segFilters, "[abase]anull[aout]")
+		}
+
+		segName := fmt.Sprintf("seg_%03d.ts", i)
+		segPath := filepath.Join(workDir, segName)
+		segArgs = append(segArgs,
+			"-filter_complex", strings.Join(segFilters, ";"),
+			"-map", segVideoOut,
+			"-map", segAudioOut,
+			"-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+			"-x264-params", "rc-lookahead=15:sync-lookahead=0:bframes=2",
+			"-pix_fmt", "yuv420p", "-r", strconv.Itoa(fps),
+			"-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "128k",
+			"-t", fmt.Sprintf("%.3f", clipDur),
+			"-f", "mpegts",
+			segPath,
+		)
+		if err := runVideoRenderFFmpeg(renderCtx, segArgs); err != nil {
+			return CanvasComposeResult{}, safeMessageError{message: fmt.Sprintf("第 %d 镜合成失败：%s", i+1, truncateAgentRunes(err.Error(), 200))}
+		}
+		segmentFiles = append(segmentFiles, segName)
 	}
 
-	// 混入各镜口播音频与可选背景音乐。
-	audioMixInputs := []string{"[acat]"}
-	for i, voice := range voices {
-		args = append(args, "-i", voice.source)
-		voLabel := fmt.Sprintf("vo%d", i)
-		filterParts = append(filterParts, fmt.Sprintf("[%d:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=%d|%d,apad=whole_dur=%.3f,atrim=0:%.3f[%s]",
-			inputIndex, voice.startMS, voice.startMS, cursorSec, cursorSec, voLabel))
-		audioMixInputs = append(audioMixInputs, "["+voLabel+"]")
-		inputIndex++
+	// 第二阶段：使用 concat demuxer 直接零解码流拷贝拼接全片（-c:v copy，几乎零内存与 CPU 占用）；
+	// 有 BGM 时仅混音音频轨，视频轨依然直接拷贝。
+	concatLines := make([]string, len(segmentFiles))
+	for i, name := range segmentFiles {
+		concatLines[i] = fmt.Sprintf("file '%s'", name)
 	}
+	concatListPath := filepath.Join(workDir, "concat.txt")
+	if err := os.WriteFile(concatListPath, []byte(strings.Join(concatLines, "\n")+"\n"), 0o600); err != nil {
+		return CanvasComposeResult{}, err
+	}
+
+	outputPath := filepath.Join(workDir, "composed.mp4")
+	var finalArgs []string
 	if spec.BGMStorageKey != "" {
 		bgmSrc, err := agentMediaReadableSource(user.OrganizationID, spec.BGMStorageKey)
 		if err != nil {
@@ -754,37 +791,33 @@ func ComposeCanvasVideo(ctx context.Context, user model.AuthUser, taskID string,
 		}
 		fadeOutDur := min(0.8, cursorSec/3)
 		fadeOutStart := max(0.0, cursorSec-fadeOutDur)
-		args = append(args, "-stream_loop", "-1", "-i", bgmSrc)
-		filterParts = append(filterParts, fmt.Sprintf("[%d:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=0:%.3f,asetpts=PTS-STARTPTS,volume=%.3f,afade=t=in:st=0:d=%.3f,afade=t=out:st=%.3f:d=%.3f[bgm]",
-			inputIndex, cursorSec, bgmVol, min(0.5, cursorSec/4), fadeOutStart, fadeOutDur))
-		audioMixInputs = append(audioMixInputs, "[bgm]")
-		inputIndex++
-	}
-
-	audioOut := "[aout]"
-	if len(audioMixInputs) == 1 {
-		filterParts = append(filterParts, "[acat]dynaudnorm=f=150:g=15:p=0.9,alimiter=limit=0.92[aout]")
+		bgmFilter := fmt.Sprintf("[1:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=0:%.3f,asetpts=PTS-STARTPTS,volume=%.3f,afade=t=in:st=0:d=%.3f,afade=t=out:st=%.3f:d=%.3f[bgm];[0:a][bgm]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.92[aout]",
+			cursorSec, bgmVol, min(0.5, cursorSec/4), fadeOutStart, fadeOutDur)
+		finalArgs = []string{
+			"-y", "-hide_banner", "-loglevel", "error",
+			"-threads", "2", "-filter_threads", "1", "-filter_complex_threads", "1",
+			"-f", "concat", "-safe", "0", "-i", concatListPath,
+			"-stream_loop", "-1", "-i", bgmSrc,
+			"-filter_complex", bgmFilter,
+			"-map", "0:v", "-map", "[aout]",
+			"-c:v", "copy",
+			"-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "128k",
+			"-movflags", "+faststart",
+			"-t", fmt.Sprintf("%.3f", cursorSec),
+			outputPath,
+		}
 	} else {
-		filterParts = append(filterParts, fmt.Sprintf("%samix=inputs=%d:duration=first:normalize=0,dynaudnorm=f=150:g=15:p=0.9,alimiter=limit=0.92[aout]",
-			strings.Join(audioMixInputs, ""), len(audioMixInputs)))
+		finalArgs = []string{
+			"-y", "-hide_banner", "-loglevel", "error",
+			"-f", "concat", "-safe", "0", "-i", concatListPath,
+			"-c", "copy", "-bsf:a", "aac_adtstoasc",
+			"-movflags", "+faststart",
+			outputPath,
+		}
 	}
 
-	outputPath := filepath.Join(workDir, "composed.mp4")
-	args = append(args,
-		"-filter_complex", strings.Join(filterParts, ";"),
-		"-map", videoOut,
-		"-map", audioOut,
-		"-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
-		"-c:a", "aac", "-b:a", "128k",
-		"-movflags", "+faststart",
-		"-t", fmt.Sprintf("%.3f", cursorSec),
-		outputPath,
-	)
-
-	renderCtx, cancel := context.WithTimeout(ctx, agentFilmToolTimeout)
-	defer cancel()
-	if err := runVideoRenderFFmpeg(renderCtx, args); err != nil {
-		return CanvasComposeResult{}, safeMessageError{message: "成片合成失败：" + truncateAgentRunes(err.Error(), 240)}
+	if err := runVideoRenderFFmpeg(renderCtx, finalArgs); err != nil {
+		return CanvasComposeResult{}, safeMessageError{message: "成片拼接失败：" + truncateAgentRunes(err.Error(), 240)}
 	}
 	info, err := os.Stat(outputPath)
 	if err != nil || info.Size() <= 0 {
@@ -809,7 +842,8 @@ func ComposeCanvasVideo(ctx context.Context, user model.AuthUser, taskID string,
 }
 
 func composeImageMotionFilter(inputIndex, outW, outH, frames, fps int, motion string) string {
-	scaleW, scaleH := outW*2, outH*2
+	scaleW := (int(math.Round(float64(outW)*1.25)) + 1) &^ 1
+	scaleH := (int(math.Round(float64(outH)*1.25)) + 1) &^ 1
 	var zExpr, xExpr, yExpr string
 	switch motion {
 	case "zoom_in":

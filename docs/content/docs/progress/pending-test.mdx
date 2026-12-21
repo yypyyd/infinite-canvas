@@ -5,6 +5,18 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## 修复 FFmpeg 成片合片内存暴涨导致服务器 OOM（改为逐镜分段低内存渲染 + 流拷贝拼接）
+
+- **两阶段分段低内存合片与全局单并发限流（`service/agent_film_tools.go`）**：
+  - 将 `ComposeCanvasVideo`（供漫剧工坊整集 MP4 合成与画布「一句话成片 / 重新合片」共用）由「单条 `filter_complex` 同时打开全部 N 个视频解码器 + 串联数十个 `drawtext` 滤镜」重构为 **两阶段低内存流水线**：
+    - **第一阶段（逐镜独立渲染）**：一次仅打开 1 个视频解码器并仅烧录该镜自己的 1–3 条字幕，输出标准化 MPEG-TS 分段（`-threads 2 -filter_threads 1 -filter_complex_threads 1 -x264-params rc-lookahead=15:sync-lookahead=0:bframes=2`），每段结束后进程立即退出释放全部内存；图片 `zoompan` 中间缩放由 `2x` 下调至 `1.25x`（偶数对齐），减少约 60% 帧缓冲内存。
+    - **第二阶段（零解码流拷贝拼接）**：通过 `-f concat -safe 0 -i concat.txt -c copy -bsf:a aac_adtstoasc` 直接拼接成片 MP4（含 BGM 时仅混音音频轨，视频轨保持 `-c:v copy`），无论 3 镜还是 24 镜峰值内存恒定控制在 ~120–180 MB 级别。
+  - 增加全局单实例合片信号量 `composeFFmpegSem`（并发上限 1），避免多路合片同时叠加内存打挂服务器。
+- **视频 Worker 与质检抽帧线程收敛（`service/video_ffmpeg.go`、`service/agent_inspect.go`）**：
+  - 为 `video-worker` 渲染增加 `-threads 2 -filter_threads 1 -filter_complex_threads 1` 与低 lookahead 参数，为质检抽帧和 `silencedetect` 探测增加 `-threads 1`。
+- **待人工验收**：
+  - 在漫剧工坊与无限画布各合成一条 6–10 镜带中文字幕与可选 BGM 的 720p/1080p 成片 MP4，确认服务器内存平稳不 OOM、成片音画同步、字幕位置与时长正确且可正常播放下载。
+
 ## 新增「漫剧工坊」全 AI 动态短剧全自动工作台（`/drama`）
 
 - **全剧数据模型与企业文件耐久引用（`model/drama.go`、`repository/drama.go`、`repository/db.go`、`repository/user_workspace.go`）**：

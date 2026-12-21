@@ -186,7 +186,7 @@ func agentVideoKeyFrames(ctx context.Context, organizationID, storageKey string)
 	for index := range agentInspectionFrameCount {
 		position := min(max(0, duration-0.05), duration*(0.05+float64(index)/float64(agentInspectionFrameCount-1)*0.9))
 		frameCtx, cancelFrame := context.WithTimeout(ctx, agentInspectionFrameTimeout)
-		frame, err := exec.CommandContext(frameCtx, ffmpegBinary(), "-hide_banner", "-loglevel", "error", "-ss", strconv.FormatFloat(position, 'f', 3, 64), "-i", source,
+		frame, err := exec.CommandContext(frameCtx, ffmpegBinary(), "-hide_banner", "-loglevel", "error", "-threads", "1", "-ss", strconv.FormatFloat(position, 'f', 3, 64), "-i", source,
 			"-an", "-frames:v", "1", "-vf", "scale='min(768,iw)':-2", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "pipe:1").Output()
 		cancelFrame()
 		if err != nil || len(frame) == 0 {
@@ -209,7 +209,7 @@ func agentVideoKeyFrames(ctx context.Context, organizationID, storageKey string)
 func agentVideoAudioSegments(ctx context.Context, source string, duration float64) []string {
 	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	out, _ := exec.CommandContext(probeCtx, ffmpegBinary(), "-hide_banner", "-i", source, "-vn", "-af", "silencedetect=n=-28dB:d=0.35", "-f", "null", "-").CombinedOutput()
+	out, _ := exec.CommandContext(probeCtx, ffmpegBinary(), "-hide_banner", "-threads", "1", "-i", source, "-vn", "-af", "silencedetect=n=-28dB:d=0.35", "-f", "null", "-").CombinedOutput()
 	type interval struct{ start, end float64 }
 	var silences []interval
 	curStart := -1.0

@@ -23,7 +23,7 @@ func buildVideoRenderFFmpegArgs(workDir string, timeline model.VideoTimeline, sh
 	if out.Width <= 0 || out.Height <= 0 || out.FPS <= 0 {
 		return nil, fmt.Errorf("invalid output spec")
 	}
-	args := []string{"-y", "-hide_banner", "-loglevel", "error"}
+	args := []string{"-y", "-hide_banner", "-loglevel", "error", "-threads", "2", "-filter_threads", "1", "-filter_complex_threads", "1"}
 	filterParts := []string{}
 	concatInputs := []string{}
 	inputIndex := 0
@@ -93,6 +93,7 @@ func buildVideoRenderFFmpegArgs(workDir string, timeline model.VideoTimeline, sh
 	args = append(args, "-filter_complex", strings.Join(filterParts, ";"), "-map", videoLabel, "-map", audioLabel)
 	args = append(args,
 		"-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+		"-x264-params", "rc-lookahead=15:sync-lookahead=0:bframes=2",
 		"-c:a", "aac", "-b:a", "128k",
 		"-movflags", "+faststart",
 		"-t", fmt.Sprintf("%.3f", float64(timelineDurationMs(timeline))/1000.0),

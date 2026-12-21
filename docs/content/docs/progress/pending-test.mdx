@@ -5,6 +5,18 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## 修复漫剧工坊「视频生成好了还在转圈」（主动对账 + 单步后台异步 + 孤儿任务自愈）
+
+- **视频任务即时主动对账与维护加速（`service/generation_task_maintenance.go`、`repository/generation_task.go`、`service/builtin_providers.go`、`service/drama.go`）**：
+  - 新增带租约互斥的 `ClaimActiveGenerationTaskReconcile` 与 `ReconcileRunningGenerationTaskNow`；漫剧 `runDramaMediaGeneration` 对异步视频和自定义协议任务每 5 秒主动查询上游并归档，不再被动苦等 60 秒全局维护轮询（同时将全局维护并发槽由 4 提至 8、视频任务轮询间隔缩短至 15 秒，兼容 `builtin-account-pool` 及 `channel_id` 优先匹配）。
+- **单步手动生成改为服务端后台异步 + `active_request_id` 自愈恢复（`model/drama.go`、`repository/drama.go`、`service/drama.go`、`handler/drama.go`）**：
+  - 单镜「拍视频」「首帧」与设定「生成定妆图」改为服务端脱离 HTTP 连接的后台异步执行并立即返回运行中状态，彻底杜绝 Cloudflare 100 秒代理超时或刷新页面切断请求导致视频归档到生成记录却无法回填漫剧分镜的问题。
+  - `drama_assets` 与 `drama_shots` 新增 `active_request_id` 字段并在加载分集详情时自动巡检进行中任务：上游已完成归档的孤儿任务（含重启前已卡住的分镜）自动回填成片与 Take，运行中的任务异步触发对账，中断/失败的孤儿状态自动释放。
+- **前端任意进行中任务持续轮询（`web/src/app/(user)/drama/[id]/page.tsx`、`web/src/app/(user)/drama/components/drama-asset-modal.tsx`）**：
+  - 修复前端仅在 `episode.status === "running"` 时轮询导致手动单镜拍视频或设定生图一直转圈不刷新的问题，改为只要流水线或任意设定/分镜处于进行中（`hasInFlight`）即每 2.5 秒防重入轮询，并在打开设定弹窗期间实时同步最新定妆图。
+- **待人工验收**：
+  - 刷新已有卡住转圈的分集（如已出片但显示「拍视频 X 分 XX 秒」的镜头），确认自动从生成任务回填已完成的视频并可播放；再分别测试「一键后台出片」与手动点击单镜「拍视频」「首帧」，验证视频在号池/上游生成完毕后 5 秒内自动显示且不因耗时超 100 秒断连卡死。
+
 ## 漫剧工坊改为「浏览器本地硬件加速合成导出 MP4 + 无缝连播预览」（脱离服务器 FFmpeg 合片）
 
 - **全自动流水线剥离服务端 FFmpeg 整片合成（`service/drama_pipeline.go`）**：

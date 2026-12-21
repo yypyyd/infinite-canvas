@@ -298,7 +298,7 @@ func ListStaleRunningGenerationTasks(createdBefore string, timestamp string, lim
 	}
 	var tasks []model.GenerationTask
 	err = db.Where("status = ? AND batch_job_id = '' AND batch_item_id = ''", model.GenerationTaskStatusRunning).
-		Where("created_at <= ? OR (protocol_snapshot IS NOT NULL AND protocol_snapshot <> '' AND protocol_snapshot <> 'null')", createdBefore).
+		Where("created_at <= ? OR (modality = 'video' AND upstream_task_id <> '') OR (protocol_snapshot IS NOT NULL AND protocol_snapshot <> '' AND protocol_snapshot <> 'null')", createdBefore).
 		Where("reconcile_after <= ? AND reconcile_lease_expires_at <= ?", timestamp, timestamp).
 		Order("reconcile_after asc, created_at asc").
 		Limit(limit).
@@ -307,6 +307,16 @@ func ListStaleRunningGenerationTasks(createdBefore string, timestamp string, lim
 }
 
 func ClaimGenerationTaskReconcile(taskID, token, timestamp, expiresAt string) (model.GenerationTask, bool, error) {
+	return claimGenerationTaskReconcile(taskID, token, timestamp, expiresAt, true)
+}
+
+// ClaimActiveGenerationTaskReconcile leases one running non-batch task immediately (ignoring reconcile_after)
+// for active callers such as Drama Studio while preserving mutual exclusion with the maintenance worker.
+func ClaimActiveGenerationTaskReconcile(taskID, token, timestamp, expiresAt string) (model.GenerationTask, bool, error) {
+	return claimGenerationTaskReconcile(taskID, token, timestamp, expiresAt, false)
+}
+
+func claimGenerationTaskReconcile(taskID, token, timestamp, expiresAt string, respectAfter bool) (model.GenerationTask, bool, error) {
 	db, err := DB()
 	if err != nil {
 		return model.GenerationTask{}, false, err
@@ -315,9 +325,12 @@ func ClaimGenerationTaskReconcile(taskID, token, timestamp, expiresAt string) (m
 	claimed := false
 	err = transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
 		claimed = false
-		result := tx.Model(&model.GenerationTask{}).
-			Where("id = ? AND status = ? AND batch_job_id = '' AND batch_item_id = '' AND reconcile_after <= ? AND reconcile_lease_expires_at <= ?", taskID, model.GenerationTaskStatusRunning, timestamp, timestamp).
-			Updates(map[string]any{"reconcile_lease_token": token, "reconcile_lease_expires_at": expiresAt})
+		q := tx.Model(&model.GenerationTask{}).
+			Where("id = ? AND status = ? AND batch_job_id = '' AND batch_item_id = '' AND reconcile_lease_expires_at <= ?", taskID, model.GenerationTaskStatusRunning, timestamp)
+		if respectAfter {
+			q = q.Where("reconcile_after <= ?", timestamp)
+		}
+		result := q.Updates(map[string]any{"reconcile_lease_token": token, "reconcile_lease_expires_at": expiresAt})
 		if result.Error != nil || result.RowsAffected != 1 {
 			return result.Error
 		}

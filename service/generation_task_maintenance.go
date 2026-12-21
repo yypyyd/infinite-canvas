@@ -17,9 +17,10 @@ import (
 
 const (
 	generationTaskReconcileDelay       = time.Minute
+	generationTaskVideoReconcileDelay  = 15 * time.Second
 	generationTaskTimeout              = 30 * time.Minute
 	generationTaskReconcileTimeout     = 15 * time.Minute
-	generationTaskReconcileConcurrency = 4
+	generationTaskReconcileConcurrency = 8
 	maxGenerationTaskStatusSize        = 1 << 20
 )
 
@@ -65,10 +66,7 @@ func dispatchGenerationTaskReconciliations(timestamp time.Time, slots chan struc
 		go func() {
 			defer func() { <-slots }()
 			defer func() {
-				delay := generationTaskReconcileDelay
-				if task.ProtocolSnapshot != nil && task.UpstreamTaskID != "" {
-					delay = time.Duration(task.ProtocolSnapshot.Template.Operations[task.ProtocolSnapshot.Operation].PollSeconds) * time.Second
-				}
+				delay := generationTaskReconcileReleaseDelay(task)
 				if err := repository.ReleaseGenerationTaskReconcile(task.ID, task.ReconcileLeaseToken, time.Now().UTC().Add(delay).Format(timestampLayout)); err != nil {
 					logWorkerError("generation_task", "reconcile_release_failed", err, "task_id", task.ID)
 				}
@@ -78,6 +76,42 @@ func dispatchGenerationTaskReconciliations(timestamp time.Time, slots chan struc
 			reconcileStaleGenerationTask(ctx, task)
 		}()
 	}
+}
+
+func generationTaskReconcileReleaseDelay(task model.GenerationTask) time.Duration {
+	if task.ProtocolSnapshot != nil && task.UpstreamTaskID != "" {
+		if seconds := task.ProtocolSnapshot.Template.Operations[task.ProtocolSnapshot.Operation].PollSeconds; seconds > 0 {
+			return time.Duration(seconds) * time.Second
+		}
+		return 5 * time.Second
+	}
+	if task.Modality == "video" && task.UpstreamTaskID != "" {
+		return generationTaskVideoReconcileDelay
+	}
+	return generationTaskReconcileDelay
+}
+
+// ReconcileRunningGenerationTaskNow immediately leases and reconciles one running task
+// (e.g. a video job watched by Drama Studio) so completed upstream renders settle within seconds
+// instead of waiting for the 60-second background sweep.
+func ReconcileRunningGenerationTaskNow(ctx context.Context, taskID string) bool {
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" {
+		return false
+	}
+	claimedAt := time.Now().UTC()
+	task, claimed, err := repository.ClaimActiveGenerationTaskReconcile(taskID, newID("reconcile"), claimedAt.Format(timestampLayout), claimedAt.Add(generationTaskReconcileTimeout+time.Minute).Format(timestampLayout))
+	if err != nil || !claimed {
+		return false
+	}
+	defer func() {
+		delay := generationTaskReconcileReleaseDelay(task)
+		if releaseErr := repository.ReleaseGenerationTaskReconcile(task.ID, task.ReconcileLeaseToken, time.Now().UTC().Add(delay).Format(timestampLayout)); releaseErr != nil {
+			logWorkerError("generation_task", "reconcile_release_failed", releaseErr, "task_id", task.ID)
+		}
+	}()
+	reconcileStaleGenerationTask(ctx, task)
+	return true
 }
 
 func reconcileStaleGenerationTask(ctx context.Context, task model.GenerationTask) {
@@ -141,7 +175,12 @@ func reconcileRunningVideoTask(ctx context.Context, task model.GenerationTask) (
 	channel, builtin := builtinVideoTaskChannel(task.ChannelID)
 	if !builtin {
 		var err error
-		channel, err = generationTaskChannel(task.ChannelName)
+		if strings.TrimSpace(task.ChannelID) != "" {
+			channel, err = generationTaskChannel(task.ChannelID)
+		}
+		if strings.TrimSpace(task.ChannelID) == "" || err != nil {
+			channel, err = generationTaskChannel(task.ChannelName)
+		}
 		if err != nil {
 			return false, err
 		}

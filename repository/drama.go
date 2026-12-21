@@ -574,12 +574,12 @@ func ResetInFlightDramaStatuses(organizationID, projectID, episodeID, timestamp 
 		if projectID != "" {
 			if err := tx.Model(&model.DramaAsset{}).
 				Where("organization_id = ? AND project_id = ? AND status = ? AND image_storage_key = ''", organizationID, projectID, "generating").
-				Updates(map[string]any{"status": "idle", "updated_at": timestamp}).Error; err != nil {
+				Updates(map[string]any{"status": "idle", "active_request_id": "", "updated_at": timestamp}).Error; err != nil {
 				return err
 			}
 			if err := tx.Model(&model.DramaAsset{}).
 				Where("organization_id = ? AND project_id = ? AND status = ? AND image_storage_key <> ''", organizationID, projectID, "generating").
-				Updates(map[string]any{"status": "ready", "updated_at": timestamp}).Error; err != nil {
+				Updates(map[string]any{"status": "ready", "active_request_id": "", "updated_at": timestamp}).Error; err != nil {
 				return err
 			}
 		}
@@ -587,15 +587,57 @@ func ResetInFlightDramaStatuses(organizationID, projectID, episodeID, timestamp 
 			inFlight := []string{"keyframe_running", "video_running", "inspecting"}
 			if err := tx.Model(&model.DramaShot{}).
 				Where("organization_id = ? AND episode_id = ? AND status IN ? AND video_storage_key = ''", organizationID, episodeID, inFlight).
-				Updates(map[string]any{"status": "pending", "updated_at": timestamp}).Error; err != nil {
+				Updates(map[string]any{"status": "pending", "active_request_id": "", "updated_at": timestamp}).Error; err != nil {
 				return err
 			}
 			if err := tx.Model(&model.DramaShot{}).
 				Where("organization_id = ? AND episode_id = ? AND status IN ? AND video_storage_key <> ''", organizationID, episodeID, inFlight).
-				Updates(map[string]any{"status": "ready", "updated_at": timestamp}).Error; err != nil {
+				Updates(map[string]any{"status": "ready", "active_request_id": "", "updated_at": timestamp}).Error; err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+// FindLatestDramaGenerationTask locates the generation_tasks record belonging to an in-flight drama asset/shot.
+// When activeRequestID is recorded it looks up by exact request_id; otherwise it falls back to the latest
+// matching drama request_id pattern (recovering shots that started prior to a restart).
+func FindLatestDramaGenerationTask(organizationID, activeRequestID, kind, entityID string) (model.GenerationTask, bool, error) {
+	db, err := DB()
+	if err != nil {
+		return model.GenerationTask{}, false, err
+	}
+	var task model.GenerationTask
+	if reqID := strings.TrimSpace(activeRequestID); reqID != "" {
+		err = db.Where("organization_id = ? AND request_id = ?", organizationID, reqID).Order("created_at desc").First(&task).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return model.GenerationTask{}, false, nil
+		}
+		return task, err == nil, err
+	}
+	entityID = strings.TrimSpace(entityID)
+	if entityID == "" {
+		return model.GenerationTask{}, false, nil
+	}
+	var p1, p2 string
+	switch kind {
+	case "asset":
+		p1 = "drama:%:asset:" + entityID + ":%"
+		p2 = "drama-asset:" + entityID + ":%"
+	case "kf":
+		p1 = "drama:%:kf:" + entityID + ":%"
+		p2 = "drama-kf:" + entityID + ":%"
+	case "vid":
+		p1 = "drama:%:vid:" + entityID + ":%"
+		p2 = "drama-vid:" + entityID + ":%"
+	default:
+		return model.GenerationTask{}, false, nil
+	}
+	err = db.Where("organization_id = ? AND (request_id LIKE ? OR request_id LIKE ?)", organizationID, p1, p2).
+		Order("created_at desc").First(&task).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return model.GenerationTask{}, false, nil
+	}
+	return task, err == nil, err
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { App, Button, Empty, Input, Popconfirm, Spin, Tag, Tooltip } from "antd";
 import {
@@ -133,10 +133,13 @@ export default function DramaStudioPage() {
     const [assetModalOpen, setAssetModalOpen] = useState(false);
     const [editingAsset, setEditingAsset] = useState<DramaAsset | null>(null);
     const [newAssetKind, setNewAssetKind] = useState<DramaAssetKind>("character");
+    const pollInFlightRef = useRef(false);
 
     const loadEpisode = useCallback(
         async (epId: string, silent = false) => {
             if (!epId) return;
+            if (silent && pollInFlightRef.current) return;
+            if (silent) pollInFlightRef.current = true;
             try {
                 const detail = await fetchDramaEpisodeDetail(epId);
                 setProject(detail.project);
@@ -149,6 +152,8 @@ export default function DramaStudioPage() {
                 }
             } catch (error) {
                 if (!silent) message.error(error instanceof Error ? error.message : "加载分集失败");
+            } finally {
+                if (silent) pollInFlightRef.current = false;
             }
         },
         [message],
@@ -179,16 +184,17 @@ export default function DramaStudioPage() {
         if (organizationId && projectId) void loadProject();
     }, [loadProject, organizationId, projectId]);
 
-    // Auto-poll every 2.5s while the episode pipeline is running in the background!
+    const hasInFlight = episode?.status === "running" || assets.some((a) => a.status === "generating") || shots.some((s) => s.status === "keyframe_running" || s.status === "video_running" || s.status === "inspecting");
+
+    // Auto-poll every 2.5s whenever the pipeline OR any single asset/shot is generating in the background!
     useEffect(() => {
-        if (!episode || episode.status !== "running") return;
+        const epId = episode?.id;
+        if (!epId || !hasInFlight) return;
         const timer = setInterval(() => {
-            void loadEpisode(episode.id, true);
+            void loadEpisode(epId, true);
         }, 2500);
         return () => clearInterval(timer);
-    }, [episode, loadEpisode]);
-
-    const hasInFlight = episode?.status === "running" || assets.some((a) => a.status === "generating") || shots.some((s) => s.status === "keyframe_running" || s.status === "video_running" || s.status === "inspecting");
+    }, [episode?.id, hasInFlight, loadEpisode]);
 
     useEffect(() => {
         if (!hasInFlight) return;
@@ -198,6 +204,7 @@ export default function DramaStudioPage() {
 
     const assetsById = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
     const selectedShot = useMemo(() => shots.find((s) => s.id === selectedShotId) || null, [selectedShotId, shots]);
+    const liveEditingAsset = useMemo(() => (editingAsset ? assets.find((a) => a.id === editingAsset.id) || editingAsset : null), [assets, editingAsset]);
 
     const saveScriptIfDirty = async () => {
         if (!episode || scriptDraft === (episode.script || "")) return;
@@ -417,7 +424,7 @@ export default function DramaStudioPage() {
         try {
             const updated = await generateDramaAssetImage(assetId);
             setAssets((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
-            message.success(`「${updated.name}」锚点图已生成`);
+            message.success(updated.status === "generating" ? `已提交后台生成「${updated.name}」定妆图，完成后自动刷新` : `「${updated.name}」锚点图已生成`);
         } catch (error) {
             message.error(error instanceof Error ? error.message : "生成锚点图失败");
         } finally {
@@ -855,7 +862,7 @@ export default function DramaStudioPage() {
                                                             size="small"
                                                             icon={<ImagePlus className="size-3" />}
                                                             loading={busyKey === `kf:${shot.id}`}
-                                                            onClick={() => void runShotAction(`kf:${shot.id}`, () => generateDramaShotKeyframe(shot.id), "首帧已生成")}
+                                                            onClick={() => void runShotAction(`kf:${shot.id}`, () => generateDramaShotKeyframe(shot.id), "已提交后台生成首帧，完成后自动刷新")}
                                                         >
                                                             首帧
                                                         </Button>
@@ -865,7 +872,7 @@ export default function DramaStudioPage() {
                                                             ghost
                                                             icon={<Video className="size-3" />}
                                                             loading={busyKey === `vid:${shot.id}`}
-                                                            onClick={() => void runShotAction(`vid:${shot.id}`, () => generateDramaShotVideo(shot.id), "分镜视频已生成")}
+                                                            onClick={() => void runShotAction(`vid:${shot.id}`, () => generateDramaShotVideo(shot.id), "已提交后台拍视频，完成后自动显示")}
                                                         >
                                                             {shot.videoStorageKey ? "重拍" : "拍视频"}
                                                         </Button>
@@ -930,8 +937,8 @@ export default function DramaStudioPage() {
                         onSelectTake={async (shotId, takeId) => {
                             await runShotAction(`take:${shotId}`, () => selectDramaShotTake(shotId, takeId), "已切换分镜采用版本");
                         }}
-                        onGenerateKeyframe={(shotId) => runShotAction(`kf:${shotId}`, () => generateDramaShotKeyframe(shotId), "首帧已生成")}
-                        onGenerateVideo={(shotId) => runShotAction(`vid:${shotId}`, () => generateDramaShotVideo(shotId), "分镜视频已生成")}
+                        onGenerateKeyframe={(shotId) => runShotAction(`kf:${shotId}`, () => generateDramaShotKeyframe(shotId), "已提交后台生成首帧，完成后自动刷新")}
+                        onGenerateVideo={(shotId) => runShotAction(`vid:${shotId}`, () => generateDramaShotVideo(shotId), "已提交后台拍视频，完成后自动显示")}
                         onGenerateAudio={(shotId) => runShotAction(`aud:${shotId}`, () => generateDramaShotAudio(shotId), "角色配音已生成")}
                         onInspectShot={(shotId) => runShotAction(`ins:${shotId}`, async () => (await inspectDramaShot(shotId)).shot, "质检与对时已完成")}
                         onSendToCanvas={handleSendToCanvas}
@@ -945,7 +952,7 @@ export default function DramaStudioPage() {
             <DramaAssetModal
                 open={assetModalOpen}
                 projectId={project.id}
-                initial={editingAsset}
+                initial={liveEditingAsset}
                 defaultKind={newAssetKind}
                 onCancel={() => {
                     setAssetModalOpen(false);

@@ -75,7 +75,7 @@ func DeleteDramaAsset(w http.ResponseWriter, r *http.Request, assetID string) {
 
 func GenerateDramaAssetImage(w http.ResponseWriter, r *http.Request, assetID string) {
 	withCommerceUser(w, r, func(user model.AuthUser) (any, error) {
-		return service.GenerateDramaAssetImage(r.Context(), user, assetID, "")
+		return service.StartManualDramaAssetImage(user, assetID)
 	})
 }
 
@@ -199,13 +199,13 @@ func SelectDramaShotTake(w http.ResponseWriter, r *http.Request, shotID string) 
 
 func GenerateDramaShotKeyframe(w http.ResponseWriter, r *http.Request, shotID string) {
 	withCommerceUser(w, r, func(user model.AuthUser) (any, error) {
-		return service.GenerateDramaShotKeyframe(r.Context(), user, shotID, "manual", "")
+		return service.StartManualDramaShotKeyframe(user, shotID)
 	})
 }
 
 func GenerateDramaShotVideo(w http.ResponseWriter, r *http.Request, shotID string) {
 	withCommerceUser(w, r, func(user model.AuthUser) (any, error) {
-		return service.GenerateDramaShotVideo(r.Context(), user, shotID, "manual", "", "")
+		return service.StartManualDramaShotVideo(user, shotID)
 	})
 }
 

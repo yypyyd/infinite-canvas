@@ -80,6 +80,7 @@ type DramaAsset struct {
 	VoiceInstructions  string         `json:"voiceInstructions" gorm:"type:text"`
 	RefAudioStorageKey string         `json:"refAudioStorageKey"`
 	Status             string         `json:"status" gorm:"index"`
+	ActiveRequestID    string         `json:"-" gorm:"index"`
 	ErrorMessage       string         `json:"errorMessage" gorm:"type:text"`
 	Locked             bool           `json:"locked"`
 	CreatedAt          string         `json:"createdAt"`
@@ -148,6 +149,7 @@ type DramaShot struct {
 	InspectSummary        string              `json:"inspectSummary" gorm:"type:text"`
 	CanvasProjectID       string              `json:"canvasProjectId"`
 	Status                string              `json:"status" gorm:"index"`
+	ActiveRequestID       string              `json:"-" gorm:"index"`
 	ErrorMessage          string              `json:"errorMessage" gorm:"type:text"`
 	Locked                bool                `json:"locked"`
 	Takes                 []DramaShotTake     `json:"takes" gorm:"-"`

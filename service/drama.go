@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yypyyd/infinite-canvas/model"
@@ -358,6 +359,7 @@ func GetDramaEpisodeDetail(user model.AuthUser, episodeID string) (model.DramaEp
 	if err != nil {
 		return model.DramaEpisodeDetail{}, err
 	}
+	reconcileInFlightDramaState(user, project, ep, assets, shots)
 	ep.ShotCount = len(shots)
 	for _, s := range shots {
 		if s.VideoStorageKey != "" {
@@ -622,14 +624,48 @@ func SelectDramaShotTake(user model.AuthUser, shotID, takeID string) (model.Dram
 }
 
 const (
-	dramaImageAttemptTimeout = 4 * time.Minute
-	dramaVideoAttemptTimeout = 15 * time.Minute
+	dramaImageAttemptTimeout     = 4 * time.Minute
+	dramaVideoAttemptTimeout     = 15 * time.Minute
+	dramaActiveReconcileInterval = 5 * time.Second
 )
 
-var errDramaStepTimeout = errors.New("drama media attempt timeout")
+var (
+	errDramaStepTimeout = errors.New("drama media attempt timeout")
+	dramaActiveJobs     sync.Map // key ("asset:"+id | "kf:"+id | "vid:"+id) -> requestID
+	dramaTaskReconciles sync.Map // generation task ID -> struct{}
+)
+
+func beginDramaActiveJob(key, requestID string) func() {
+	dramaActiveJobs.Store(key, requestID)
+	return func() {
+		dramaActiveJobs.CompareAndDelete(key, requestID)
+	}
+}
+
+func isDramaActiveJob(key string) bool {
+	_, ok := dramaActiveJobs.Load(key)
+	return ok
+}
+
+func triggerDramaTaskReconcileAsync(taskID string) {
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" {
+		return
+	}
+	if _, loaded := dramaTaskReconciles.LoadOrStore(taskID, struct{}{}); loaded {
+		return
+	}
+	go func() {
+		defer dramaTaskReconciles.Delete(taskID)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		ReconcileRunningGenerationTaskNow(ctx, taskID)
+	}()
+}
 
 // runDramaMediaGeneration 复用与画布 Agent 完全一致的进程内 /api/v1 生成主路径、幂等键、扣费归档与终态订阅；
-// 增加单步超时保护：内置号池任务超时后自动向号池中止并退还算力（若刚好完成则直接接收成果），避免单个卡死任务阻塞整集长达 40 分钟。
+// 对视频和自定义协议任务主动每 5 秒触发一次带租约对账，避免苦等 60 秒维护轮询导致「视频生成好了还在转圈」；
+// 同时增加单步超时保护：内置号池任务超时后自动向号池中止并退还算力（若刚好完成则直接接收成果）。
 func runDramaMediaGeneration(ctx context.Context, user model.AuthUser, requestID string, spec agentMediaSpec) (string, []string, error) {
 	if AgentAIRequester == nil {
 		return "", nil, safeMessageError{message: "生成服务尚未初始化"}
@@ -658,6 +694,7 @@ func runDramaMediaGeneration(ctx context.Context, user model.AuthUser, requestID
 	ticker := time.NewTicker(agentGenerationPollInterval)
 	defer ticker.Stop()
 	message := ""
+	var lastReconcile time.Time
 	for {
 		task, exists, err := repository.GetGenerationTaskByRequest(user.OrganizationID, user.ID, requestID)
 		if err != nil {
@@ -673,6 +710,16 @@ func runDramaMediaGeneration(ctx context.Context, user model.AuthUser, requestID
 			return task.ID, nil, safeMessageError{message: firstPricingNonEmpty(task.ErrorMessage, message, "生成失败")}
 		case !exists && responded:
 			return "", nil, safeMessageError{message: firstPricingNonEmpty(message, "生成请求失败")}
+		case exists && task.Status == model.GenerationTaskStatusRunning &&
+			(task.ProtocolSnapshot != nil || (task.Modality == "video" && task.UpstreamTaskID != "")) &&
+			time.Since(lastReconcile) >= dramaActiveReconcileInterval:
+			lastReconcile = time.Now()
+			recCtx, cancelRec := context.WithTimeout(stepCtx, 3*time.Minute)
+			reconciled := ReconcileRunningGenerationTaskNow(recCtx, task.ID)
+			cancelRec()
+			if reconciled {
+				continue
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -793,6 +840,42 @@ func buildDramaImageSpec(settings model.PublicSetting, imageModel, prompt, aspec
 	}, nil
 }
 
+// StartManualDramaAssetImage 异步启动单张设定定妆图生成，立即返回 generating 状态，避免长耗时被代理超时中断。
+func StartManualDramaAssetImage(user model.AuthUser, assetID string) (model.DramaAsset, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return model.DramaAsset{}, err
+	}
+	asset, ok, err := repository.GetDramaAsset(user.OrganizationID, strings.TrimSpace(assetID))
+	if err != nil || !ok {
+		return model.DramaAsset{}, safeMessageError{message: "设定资产不存在"}
+	}
+	project, ok, err := repository.GetDramaProject(user.OrganizationID, asset.ProjectID)
+	if err != nil || !ok {
+		return model.DramaAsset{}, safeMessageError{message: "剧目不存在"}
+	}
+	models, err := resolveDramaModels(user, project)
+	if err != nil {
+		return model.DramaAsset{}, err
+	}
+	if strings.TrimSpace(models.ImageModel) == "" {
+		return model.DramaAsset{}, safeMessageError{message: "请先在剧目设置或模型配置中选择图片模型"}
+	}
+	requestID := "drama-asset:" + asset.ID + ":" + newID("a")
+	asset.Status = "generating"
+	asset.ActiveRequestID = requestID
+	asset.ErrorMessage = ""
+	asset.UpdatedAt = now()
+	if err := repository.SaveDramaAsset(asset, asset.UpdatedAt); err != nil {
+		return model.DramaAsset{}, err
+	}
+	go func() {
+		bgCtx, cancel := context.WithTimeout(context.Background(), dramaImageAttemptTimeout+time.Minute)
+		defer cancel()
+		_, _ = GenerateDramaAssetImage(bgCtx, user, asset.ID, requestID)
+	}()
+	return asset, nil
+}
+
 func GenerateDramaAssetImage(ctx context.Context, user model.AuthUser, assetID string, requestID string) (model.DramaAsset, error) {
 	if err := RequireOrganizationWrite(user); err != nil {
 		return model.DramaAsset{}, err
@@ -812,7 +895,12 @@ func GenerateDramaAssetImage(ctx context.Context, user model.AuthUser, assetID s
 	if err != nil {
 		return model.DramaAsset{}, err
 	}
+	if strings.TrimSpace(requestID) == "" {
+		requestID = "drama-asset:" + asset.ID + ":" + newID("a")
+	}
+	defer beginDramaActiveJob("asset:"+asset.ID, requestID)()
 	asset.Status = "generating"
+	asset.ActiveRequestID = requestID
 	asset.ErrorMessage = ""
 	asset.UpdatedAt = now()
 	_ = repository.SaveDramaAsset(asset, asset.UpdatedAt)
@@ -827,24 +915,34 @@ func GenerateDramaAssetImage(ctx context.Context, user model.AuthUser, assetID s
 	spec, err := buildDramaImageSpec(models.Settings, models.ImageModel, prompt, ratio, nil)
 	if err != nil {
 		asset.Status = "failed"
+		asset.ActiveRequestID = ""
 		asset.ErrorMessage = dramaErrMessage(err)
 		asset.UpdatedAt = now()
 		_ = repository.SaveDramaAsset(asset, asset.UpdatedAt)
 		return asset, err
-	}
-	if strings.TrimSpace(requestID) == "" {
-		requestID = "drama-asset:" + asset.ID + ":" + newID("a")
 	}
 	_, keys, err := runDramaMediaGeneration(ctx, user, requestID, spec)
+	if latest, ok, _ := repository.GetDramaAsset(user.OrganizationID, asset.ID); ok {
+		if latest.ActiveRequestID != "" && latest.ActiveRequestID != requestID {
+			return latest, err
+		}
+		asset = latest
+	}
 	if err != nil {
 		asset.Status = "failed"
+		asset.ActiveRequestID = ""
 		asset.ErrorMessage = dramaErrMessage(err)
 		asset.UpdatedAt = now()
 		_ = repository.SaveDramaAsset(asset, asset.UpdatedAt)
 		return asset, err
 	}
-	asset.ImageStorageKey = keys[0]
+	return finalizeDramaAssetImage(asset, keys[0])
+}
+
+func finalizeDramaAssetImage(asset model.DramaAsset, storageKey string) (model.DramaAsset, error) {
+	asset.ImageStorageKey = storageKey
 	asset.Status = "ready"
+	asset.ActiveRequestID = ""
 	asset.ErrorMessage = ""
 	asset.UpdatedAt = now()
 	if err := repository.SaveDramaAsset(asset, asset.UpdatedAt); err != nil {
@@ -932,6 +1030,42 @@ func GenerateDramaAssetVoiceSample(ctx context.Context, user model.AuthUser, ass
 	return asset, nil
 }
 
+// StartManualDramaShotKeyframe 异步启动单镜首帧图生成，立即返回 keyframe_running，避免代理超时截断。
+func StartManualDramaShotKeyframe(user model.AuthUser, shotID string) (model.DramaShot, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return model.DramaShot{}, err
+	}
+	shot, ok, err := repository.GetDramaShot(user.OrganizationID, strings.TrimSpace(shotID))
+	if err != nil || !ok {
+		return model.DramaShot{}, safeMessageError{message: "分镜不存在"}
+	}
+	project, ok, err := repository.GetDramaProject(user.OrganizationID, shot.ProjectID)
+	if err != nil || !ok {
+		return model.DramaShot{}, safeMessageError{message: "剧目不存在"}
+	}
+	models, err := resolveDramaModels(user, project)
+	if err != nil {
+		return model.DramaShot{}, err
+	}
+	if strings.TrimSpace(models.ImageModel) == "" {
+		return model.DramaShot{}, safeMessageError{message: "请先在剧目设置或模型配置中选择图片模型"}
+	}
+	requestID := "drama-kf:" + shot.ID + ":" + newID("k")
+	shot.Status = "keyframe_running"
+	shot.ActiveRequestID = requestID
+	shot.ErrorMessage = ""
+	shot.UpdatedAt = now()
+	if err := repository.SaveDramaShot(shot, shot.UpdatedAt); err != nil {
+		return model.DramaShot{}, err
+	}
+	go func() {
+		bgCtx, cancel := context.WithTimeout(context.Background(), dramaImageAttemptTimeout+time.Minute)
+		defer cancel()
+		_, _ = GenerateDramaShotKeyframe(bgCtx, user, shot.ID, "manual", requestID)
+	}()
+	return shot, nil
+}
+
 func GenerateDramaShotKeyframe(ctx context.Context, user model.AuthUser, shotID, source, requestID string) (model.DramaShot, error) {
 	if err := RequireOrganizationWrite(user); err != nil {
 		return model.DramaShot{}, err
@@ -952,7 +1086,12 @@ func GenerateDramaShotKeyframe(ctx context.Context, user model.AuthUser, shotID,
 	if err != nil {
 		return model.DramaShot{}, err
 	}
+	if strings.TrimSpace(requestID) == "" {
+		requestID = "drama-kf:" + shot.ID + ":" + newID("k")
+	}
+	defer beginDramaActiveJob("kf:"+shot.ID, requestID)()
 	shot.Status = "keyframe_running"
+	shot.ActiveRequestID = requestID
 	shot.ErrorMessage = ""
 	shot.UpdatedAt = now()
 	_ = repository.SaveDramaShot(shot, shot.UpdatedAt)
@@ -971,41 +1110,60 @@ func GenerateDramaShotKeyframe(ctx context.Context, user model.AuthUser, shotID,
 	spec, err := buildDramaImageSpec(models.Settings, models.ImageModel, prompt, project.AspectRatio, refKeys)
 	if err != nil {
 		shot.Status = "failed"
+		shot.ActiveRequestID = ""
 		shot.ErrorMessage = dramaErrMessage(err)
 		shot.UpdatedAt = now()
 		_ = repository.SaveDramaShot(shot, shot.UpdatedAt)
 		return shot, err
-	}
-	if strings.TrimSpace(requestID) == "" {
-		requestID = "drama-kf:" + shot.ID + ":" + newID("k")
 	}
 	taskID, keys, err := runDramaMediaGeneration(ctx, user, requestID, spec)
+	if latest, ok, _ := repository.GetDramaShot(user.OrganizationID, shot.ID); ok {
+		if latest.ActiveRequestID != "" && latest.ActiveRequestID != requestID {
+			return latest, err
+		}
+		shot = latest
+	}
 	if err != nil {
 		shot.Status = "failed"
+		shot.ActiveRequestID = ""
 		shot.ErrorMessage = dramaErrMessage(err)
 		shot.UpdatedAt = now()
 		_ = repository.SaveDramaShot(shot, shot.UpdatedAt)
 		return shot, err
 	}
+	return finalizeDramaShotKeyframe(user.OrganizationID, shot, models.ImageModel, prompt, source, taskID, keys[0])
+}
+
+func finalizeDramaShotKeyframe(organizationID string, shot model.DramaShot, imageModel, prompt, source, taskID, storageKey string) (model.DramaShot, error) {
 	timestamp := now()
-	shot.KeyframeStorageKey = keys[0]
+	shot.KeyframeStorageKey = storageKey
 	if shot.VideoStorageKey != "" {
 		shot.Status = "ready"
 	} else {
 		shot.Status = "pending"
 	}
+	shot.ActiveRequestID = ""
 	shot.ErrorMessage = ""
 	shot.UpdatedAt = timestamp
+	if taskID != "" {
+		for _, existing := range shot.Takes {
+			if existing.Kind == "keyframe" && existing.GenerationTaskID == taskID {
+				_ = repository.SaveDramaShot(shot, timestamp)
+				refreshed, _, _ := repository.GetDramaShot(organizationID, shot.ID)
+				return refreshed, nil
+			}
+		}
+	}
 	take := model.DramaShotTake{
 		ID:               newID("drt"),
-		OrganizationID:   user.OrganizationID,
+		OrganizationID:   organizationID,
 		ProjectID:        shot.ProjectID,
 		EpisodeID:        shot.EpisodeID,
 		ShotID:           shot.ID,
 		Kind:             "keyframe",
-		Model:            models.ImageModel,
+		Model:            imageModel,
 		CompiledPrompt:   prompt,
-		StorageKey:       keys[0],
+		StorageKey:       storageKey,
 		GenerationTaskID: taskID,
 		Status:           "success",
 		Source:           firstPricingNonEmpty(source, "manual"),
@@ -1014,7 +1172,7 @@ func GenerateDramaShotKeyframe(ctx context.Context, user model.AuthUser, shotID,
 	if err := repository.SaveDramaShotTake(take, &shot, timestamp); err != nil {
 		return shot, err
 	}
-	refreshed, _, _ := repository.GetDramaShot(user.OrganizationID, shot.ID)
+	refreshed, _, _ := repository.GetDramaShot(organizationID, shot.ID)
 	return refreshed, nil
 }
 
@@ -1085,6 +1243,44 @@ func GenerateDramaShotAudio(ctx context.Context, user model.AuthUser, shotID, so
 	return refreshed, nil
 }
 
+// StartManualDramaShotVideo 异步启动单镜视频拍摄，立即返回 video_running 状态；
+// 视频拍摄完全在服务端后台完成（不依赖浏览器连接），彻底杜绝 Cloudflare 100 秒代理超时断连导致视频孤儿化。
+func StartManualDramaShotVideo(user model.AuthUser, shotID string) (model.DramaShot, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return model.DramaShot{}, err
+	}
+	shot, ok, err := repository.GetDramaShot(user.OrganizationID, strings.TrimSpace(shotID))
+	if err != nil || !ok {
+		return model.DramaShot{}, safeMessageError{message: "分镜不存在"}
+	}
+	project, ok, err := repository.GetDramaProject(user.OrganizationID, shot.ProjectID)
+	if err != nil || !ok {
+		return model.DramaShot{}, safeMessageError{message: "剧目不存在"}
+	}
+	models, err := resolveDramaModels(user, project)
+	if err != nil {
+		return model.DramaShot{}, err
+	}
+	videoModel := firstPricingNonEmpty(strings.TrimSpace(shot.VideoModel), models.VideoModel)
+	if videoModel == "" {
+		return shot, safeMessageError{message: "请先在剧目设置或模型配置中选择视频模型"}
+	}
+	requestID := "drama-vid:" + shot.ID + ":" + newID("v")
+	shot.Status = "video_running"
+	shot.ActiveRequestID = requestID
+	shot.ErrorMessage = ""
+	shot.UpdatedAt = now()
+	if err := repository.SaveDramaShot(shot, shot.UpdatedAt); err != nil {
+		return model.DramaShot{}, err
+	}
+	go func() {
+		bgCtx, cancel := context.WithTimeout(context.Background(), dramaVideoAttemptTimeout+2*time.Minute)
+		defer cancel()
+		_, _ = GenerateDramaShotVideo(bgCtx, user, shot.ID, "manual", requestID, "")
+	}()
+	return shot, nil
+}
+
 func GenerateDramaShotVideo(ctx context.Context, user model.AuthUser, shotID, source, requestID, overridePrompt string) (model.DramaShot, error) {
 	if err := RequireOrganizationWrite(user); err != nil {
 		return model.DramaShot{}, err
@@ -1109,6 +1305,11 @@ func GenerateDramaShotVideo(ctx context.Context, user model.AuthUser, shotID, so
 	if err != nil {
 		return shot, err
 	}
+	if strings.TrimSpace(requestID) == "" {
+		requestID = "drama-vid:" + shot.ID + ":" + newID("v")
+	}
+	defer beginDramaActiveJob("vid:"+shot.ID, requestID)()
+
 	// If continueFromPrev is enabled and previous shot already has a video, extract its real tail frame as keyframe!
 	if shot.ContinueFromPrev && shot.KeyframeStorageKey == "" {
 		if epShots, listErr := repository.ListDramaShots(user.OrganizationID, shot.EpisodeID); listErr == nil {
@@ -1124,6 +1325,7 @@ func GenerateDramaShotVideo(ctx context.Context, user model.AuthUser, shotID, so
 	}
 
 	shot.Status = "video_running"
+	shot.ActiveRequestID = requestID
 	shot.ErrorMessage = ""
 	shot.UpdatedAt = now()
 	_ = repository.SaveDramaShot(shot, shot.UpdatedAt)
@@ -1196,28 +1398,68 @@ func GenerateDramaShotVideo(ctx context.Context, user model.AuthUser, shotID, so
 		Media: agentMediaPresentation{Type: "video", Model: videoModel, Size: ratio, Resolution: resolution, Seconds: seconds},
 	}
 
-	if strings.TrimSpace(requestID) == "" {
-		requestID = "drama-vid:" + shot.ID + ":" + newID("v")
-	}
 	taskID, keys, err := runDramaMediaGeneration(ctx, user, requestID, spec)
+	if latest, ok, _ := repository.GetDramaShot(user.OrganizationID, shot.ID); ok {
+		if latest.ActiveRequestID != "" && latest.ActiveRequestID != requestID {
+			return latest, err
+		}
+		shot = latest
+	}
 	if err != nil {
 		shot.Status = "failed"
+		shot.ActiveRequestID = ""
 		shot.ErrorMessage = dramaErrMessage(err)
 		shot.UpdatedAt = now()
 		_ = repository.SaveDramaShot(shot, shot.UpdatedAt)
 		return shot, err
 	}
-	storageKey := keys[0]
-	durationMS := seconds * 1000
-	if src, srcErr := agentMediaReadableSource(user.OrganizationID, storageKey); srcErr == nil {
-		if info, probeErr := probeFFmpegMedia(ctx, src); probeErr == nil && info.duration > 0 {
+	return finalizeDramaShotVideo(ctx, user.OrganizationID, shot, videoModel, compiledPrompt, source, taskID, keys[0], seconds)
+}
+
+func finalizeDramaShotVideo(ctx context.Context, organizationID string, shot model.DramaShot, videoModel, compiledPrompt, source, taskID, storageKey string, fallbackSec int) (model.DramaShot, error) {
+	if fallbackSec <= 0 {
+		fallbackSec = max(shot.DurationSec, 5)
+	}
+	durationMS := fallbackSec * 1000
+	if src, srcErr := agentMediaReadableSource(organizationID, storageKey); srcErr == nil {
+		probeCtx, cancelProbe := context.WithTimeout(ctx, 15*time.Second)
+		if info, probeErr := probeFFmpegMedia(probeCtx, src); probeErr == nil && info.duration > 0 {
 			durationMS = int(math.Round(info.duration * 1000))
 		}
+		cancelProbe()
 	}
 	timestamp := now()
+	var existingTakeID string
+	if taskID != "" {
+		for _, existing := range shot.Takes {
+			if existing.Kind == "video" && existing.GenerationTaskID == taskID {
+				existingTakeID = existing.ID
+				break
+			}
+		}
+	}
+	shot.VideoStorageKey = storageKey
+	shot.VideoDurationMS = durationMS
+	shot.TrimStartSec = nil
+	shot.TrimEndSec = nil
+	shot.Status = "ready"
+	shot.ActiveRequestID = ""
+	shot.ErrorMessage = ""
+	if len(shot.Subtitles) == 0 && cleanDramaDialogueText(shot.Dialogue) != "" {
+		shot.Subtitles = buildDramaShotSubtitles(shot.Dialogue, float64(durationMS)/1000.0, nil)
+	}
+	shot.UpdatedAt = timestamp
+	if existingTakeID != "" {
+		shot.SelectedTakeID = existingTakeID
+		if err := repository.SaveDramaShot(shot, timestamp); err != nil {
+			return shot, err
+		}
+		refreshed, _, _ := repository.GetDramaShot(organizationID, shot.ID)
+		return refreshed, nil
+	}
 	take := model.DramaShotTake{
 		ID:               newID("drt"),
-		OrganizationID:   user.OrganizationID,
+		OrganizationID:   organizationID,
 		ProjectID:        shot.ProjectID,
 		EpisodeID:        shot.EpisodeID,
 		ShotID:           shot.ID,
@@ -1232,21 +1474,143 @@ func GenerateDramaShotVideo(ctx context.Context, user model.AuthUser, shotID, so
 		CreatedAt:        timestamp,
 	}
 	shot.SelectedTakeID = take.ID
-	shot.VideoStorageKey = storageKey
-	shot.VideoDurationMS = durationMS
-	shot.TrimStartSec = nil
-	shot.TrimEndSec = nil
-	shot.Status = "ready"
-	shot.ErrorMessage = ""
-	if len(shot.Subtitles) == 0 && cleanDramaDialogueText(shot.Dialogue) != "" {
-		shot.Subtitles = buildDramaShotSubtitles(shot.Dialogue, float64(durationMS)/1000.0, nil)
-	}
-	shot.UpdatedAt = timestamp
 	if err := repository.SaveDramaShotTake(take, &shot, timestamp); err != nil {
 		return shot, err
 	}
-	refreshed, _, _ := repository.GetDramaShot(user.OrganizationID, shot.ID)
+	refreshed, _, _ := repository.GetDramaShot(organizationID, shot.ID)
 	return refreshed, nil
+}
+
+// reconcileInFlightDramaState 在前端轮询或打开分集页时自动巡检处于 generating / keyframe_running / video_running
+// 状态的设定与分镜：对正在运行的上游任务异步触发即时对账；对已完成归档或重启遗留的孤儿任务自动回填或释放，杜绝永久转圈。
+func reconcileInFlightDramaState(user model.AuthUser, project model.DramaProject, ep model.DramaEpisode, assets []model.DramaAsset, shots []model.DramaShot) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	for i := range assets {
+		a := assets[i]
+		if a.Status != "generating" {
+			continue
+		}
+		active := isDramaActiveJob("asset:" + a.ID)
+		task, found, err := repository.FindLatestDramaGenerationTask(user.OrganizationID, a.ActiveRequestID, "asset", a.ID)
+		if err != nil {
+			continue
+		}
+		if found && a.ActiveRequestID == "" && len(task.StorageKeys) > 0 && task.StorageKeys[0] == a.ImageStorageKey {
+			found = false
+		}
+		switch {
+		case found && task.Status == model.GenerationTaskStatusRunning:
+			if task.ProtocolSnapshot != nil || IsBuiltinPoolTask(task) {
+				triggerDramaTaskReconcileAsync(task.ID)
+			}
+		case found && task.Status == model.GenerationTaskStatusSuccess && len(task.StorageKeys) > 0 && !active:
+			if updated, saveErr := finalizeDramaAssetImage(a, task.StorageKeys[0]); saveErr == nil {
+				assets[i] = updated
+			}
+		case found && task.Status == model.GenerationTaskStatusFailed && !active && ep.Status != model.DramaEpisodeStatusRunning:
+			a.Status = "failed"
+			a.ActiveRequestID = ""
+			a.ErrorMessage = firstPricingNonEmpty(task.ErrorMessage, "定妆图生成失败")
+			a.UpdatedAt = now()
+			if repository.SaveDramaAsset(a, a.UpdatedAt) == nil {
+				assets[i] = a
+			}
+		case !found && !active && ep.Status != model.DramaEpisodeStatusRunning && dramaTimestampOlderThan(a.UpdatedAt, 2*time.Minute):
+			if a.ImageStorageKey != "" {
+				a.Status = "ready"
+				a.ErrorMessage = ""
+			} else {
+				a.Status = "failed"
+				a.ErrorMessage = "上次生成已中断，请重新点击生成"
+			}
+			a.ActiveRequestID = ""
+			a.UpdatedAt = now()
+			if repository.SaveDramaAsset(a, a.UpdatedAt) == nil {
+				assets[i] = a
+			}
+		}
+	}
+
+	for i := range shots {
+		s := shots[i]
+		if s.Status != "keyframe_running" && s.Status != "video_running" {
+			continue
+		}
+		kind := "vid"
+		if s.Status == "keyframe_running" {
+			kind = "kf"
+		}
+		active := isDramaActiveJob(kind + ":" + s.ID)
+		task, found, err := repository.FindLatestDramaGenerationTask(user.OrganizationID, s.ActiveRequestID, kind, s.ID)
+		if err != nil {
+			continue
+		}
+		if found && s.ActiveRequestID == "" && dramaShotAlreadyAttachedTask(s, task) {
+			found = false
+		}
+		switch {
+		case found && task.Status == model.GenerationTaskStatusRunning:
+			if task.ProtocolSnapshot != nil || (task.Modality == "video" && task.UpstreamTaskID != "") || IsBuiltinPoolTask(task) {
+				triggerDramaTaskReconcileAsync(task.ID)
+			}
+		case found && task.Status == model.GenerationTaskStatusSuccess && len(task.StorageKeys) > 0 && !active:
+			if kind == "kf" {
+				if updated, saveErr := finalizeDramaShotKeyframe(user.OrganizationID, s, firstPricingNonEmpty(task.Model, project.ImageModel), "", "auto", task.ID, task.StorageKeys[0]); saveErr == nil {
+					shots[i] = updated
+				}
+			} else {
+				if updated, saveErr := finalizeDramaShotVideo(ctx, user.OrganizationID, s, firstPricingNonEmpty(task.Model, s.VideoModel, project.VideoModel), "", "auto", task.ID, task.StorageKeys[0], s.DurationSec); saveErr == nil {
+					shots[i] = updated
+				}
+			}
+		case found && task.Status == model.GenerationTaskStatusFailed && !active && ep.Status != model.DramaEpisodeStatusRunning:
+			s.Status = "failed"
+			s.ActiveRequestID = ""
+			s.ErrorMessage = firstPricingNonEmpty(task.ErrorMessage, "生成失败")
+			s.UpdatedAt = now()
+			if repository.SaveDramaShot(s, s.UpdatedAt) == nil {
+				shots[i] = s
+			}
+		case !found && !active && ep.Status != model.DramaEpisodeStatusRunning && dramaTimestampOlderThan(s.UpdatedAt, 2*time.Minute):
+			if s.VideoStorageKey != "" {
+				s.Status = "ready"
+				s.ErrorMessage = ""
+			} else {
+				s.Status = "failed"
+				s.ErrorMessage = "上次生成已中断，请重新点击生成"
+			}
+			s.ActiveRequestID = ""
+			s.UpdatedAt = now()
+			if repository.SaveDramaShot(s, s.UpdatedAt) == nil {
+				shots[i] = s
+			}
+		}
+	}
+}
+
+func dramaShotAlreadyAttachedTask(shot model.DramaShot, task model.GenerationTask) bool {
+	for _, t := range shot.Takes {
+		if t.GenerationTaskID != "" && t.GenerationTaskID == task.ID {
+			return true
+		}
+	}
+	if len(task.StorageKeys) > 0 {
+		key := task.StorageKeys[0]
+		if key != "" && (key == shot.VideoStorageKey || key == shot.KeyframeStorageKey) {
+			return true
+		}
+	}
+	return false
+}
+
+func dramaTimestampOlderThan(ts string, threshold time.Duration) bool {
+	parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(ts))
+	if err != nil {
+		return false
+	}
+	return time.Since(parsed) >= threshold
 }
 
 // InspectDramaShot 抽取关键帧与音频发声区间，调用视觉模型质检并自动对时字幕与推荐裁切点。

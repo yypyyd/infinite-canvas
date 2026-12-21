@@ -106,8 +106,10 @@ export function DramaAssetModal({ open, projectId, initial, defaultKind = "chara
             const saved = await persistAsset();
             if (!saved) return;
             const updated = await generateDramaAssetImage(saved.id);
-            setImageStorageKey(updated.imageStorageKey);
-            message.success("定妆锚点图已生成");
+            if (updated.imageStorageKey) {
+                setImageStorageKey(updated.imageStorageKey);
+            }
+            message.success(updated.status === "generating" ? "已提交后台生成定妆图，完成后自动刷新" : "定妆锚点图已生成");
             onSaved(updated);
         } catch (error) {
             message.error(error instanceof Error ? error.message : "定妆图生成失败");

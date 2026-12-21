@@ -595,9 +595,12 @@ func looksLikeSummaryMetricRow(row []string) bool {
 		return false
 	}
 	joined := strings.Join(row, " ")
-	if strings.Contains(joined, "更新说明") || strings.Contains(joined, "总字数") || strings.Contains(joined, "已归档") {
+	if containsAny(joined, "更新说明", "总字数", "已归档", "总章数", "预估总字数", "待写作") {
 		for _, c := range row {
 			if _, err := strconv.Atoi(strings.TrimSpace(c)); err == nil {
+				return true
+			}
+			if strings.Contains(c, "完成") && strings.Contains(c, "%") {
 				return true
 			}
 		}
@@ -708,6 +711,31 @@ func assembleWorkbookPlan(ctx context.Context, user model.AuthUser, textModel st
 	recipeByID := make(map[string]workbookRecipeBlock, len(recipe.Blocks))
 	for _, rb := range recipe.Blocks {
 		recipeByID[rb.BlockID] = rb
+	}
+
+	// Guard against misclassifying short chapter-outline ("细纲"/"分章大纲") sheets as prose chapters
+	hasProseChapterBlock := false
+	for _, blk := range blocks {
+		if rb, ok := recipeByID[blk.BlockID]; ok && rb.Role == "chapters" {
+			if avgColumnRunes(blk.Rows, rb.ContentCol) >= 250 {
+				hasProseChapterBlock = true
+				break
+			}
+		}
+	}
+	for _, blk := range blocks {
+		rb, ok := recipeByID[blk.BlockID]
+		if !ok || rb.Role != "chapters" {
+			continue
+		}
+		sheetSectionLower := strings.ToLower(blk.SheetName + " " + blk.SectionTitle)
+		headersLower := strings.ToLower(strings.Join(blk.Headers, " "))
+		avgContent := avgColumnRunes(blk.Rows, rb.ContentCol)
+		isOutlineSheet := containsAny(sheetSectionLower, "细纲", "分章大纲", "章节大纲", "剧情大纲", "章节规划", "目录规划") && !containsAny(headersLower, "正文", "全文")
+		if isOutlineSheet || (hasProseChapterBlock && avgContent < 180) {
+			rb.Role = "highlights"
+			recipeByID[blk.BlockID] = rb
+		}
 	}
 
 	var worldParts []string
@@ -863,8 +891,12 @@ func assembleWorkbookPlan(ctx context.Context, user model.AuthUser, textModel st
 			}
 
 		case "highlights":
+			fallbackVolRef := strings.TrimSpace(blk.SheetName + " " + blk.SectionTitle)
 			for _, row := range blk.Rows {
 				volRef := cellAt(row, rb.VolumeCol)
+				if volRef == "" {
+					volRef = fallbackVolRef
+				}
 				title := cellAt(row, rb.TitleCol)
 				var parts []string
 				if title != "" {
@@ -1063,8 +1095,8 @@ func inferWorkbookRecipeWithLLM(ctx context.Context, user model.AuthUser, textMo
 - "world"：作品总览、世界观、修炼/进阶体系、势力架构说明
 - "volumes"：分卷大纲/卷纲规划（每行一卷）
 - "assets"：具体角色、场景或道具清单（每行一个可定妆的具体人物/场景/道具；注意宏大势力架构放 world 不要放 assets）
-- "highlights"：名场面、重点戏份参考
-- "chapters"：小说正文章节库或分集剧本文本（每行一章或一集，含大段正文）
+- "highlights"：名场面、重点戏份参考、分卷细纲 / 章节大纲（每行仅几十字剧情梗概与钩子，不含完整正文）
+- "chapters"：小说完整正文章节库或完整分集剧本文本（每行含数百至数千字大段正文，通常有「正文/全文/剧本」列；切勿把「细纲」「大纲」「规划表」标为 chapters）
 - "ignore"：统计说明或无用杂表
 
 列索引从 0 开始，不存在的列填 -1。只输出合法 JSON，不要 Markdown 代码块。
@@ -1141,8 +1173,15 @@ func inferWorkbookRecipeHeuristic(blocks []workbookSubTable, fallbackTitle strin
 			ContentCol:   -1,
 			NameCol:      -1,
 		}
+		headersLabel := strings.ToLower(strings.Join(blk.Headers, " "))
+		hasProseHeader := containsAny(headersLabel, "正文", "全文", "剧本内容", "故事文本")
 		switch {
-		case containsAny(label, "正文", "章节", "content", "chapter", "剧本内容", "故事文本") && !containsAny(label, "名场面"):
+		case containsAny(label, "细纲", "分章大纲", "章节大纲", "剧情大纲", "章节规划", "目录规划") && !hasProseHeader:
+			rb.Role = "highlights"
+			rb.VolumeCol = findHeaderCol(blk.Headers, "卷", "volume")
+			rb.TitleCol = findHeaderCol(blk.Headers, "暂定名", "标题", "章名", "名称")
+			rb.ChapterNoCol = findHeaderCol(blk.Headers, "章号", "编号", "序号")
+		case containsAny(label, "正文", "章节", "content", "chapter", "剧本内容", "故事文本") && !containsAny(label, "名场面", "细纲", "大纲"):
 			rb.Role = "chapters"
 			rb.VolumeCol = findHeaderCol(blk.Headers, "卷", "volume")
 			rb.ChapterNoCol = findHeaderCol(blk.Headers, "章号", "序号", "编号", "集号", "chapter")
@@ -1732,6 +1771,9 @@ func widestColumnIndex(rows [][]string) int {
 }
 
 func avgColumnRunes(rows [][]string, col int) int {
+	if col < 0 {
+		return 0
+	}
 	total := 0
 	cnt := 0
 	for _, r := range rows {
@@ -1807,7 +1849,8 @@ func matchVolumeIndex(vols []DramaBookImportVolume, ref string) int {
 	if ref == "" || len(vols) == 0 {
 		return -1
 	}
-	refNo := parseOrdinalInt(ref)
+	volNoMatch := regexp.MustCompile(`第[零一二三四五六七八九十百0-9]+[卷部篇]`).FindString(ref)
+	refNo := parseOrdinalInt(firstPricingNonEmpty(volNoMatch, ref))
 	refCore := normalizeVolTitleCore(ref)
 	// First try title core substring match (handles "天地不过一堵墙" matching "第五卷 · 天地不过一堵墙（...）"!)
 	if refCore != "" {

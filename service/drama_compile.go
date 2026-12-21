@@ -237,6 +237,7 @@ func collectDramaShotImageRefs(shot model.DramaShot, assets map[string]model.Dra
 	return refs
 }
 
+// 导演、表演动机、物理光影与声音叙事提示词编译原则参考 tianlaiyinge/cinematic-video-master (MIT License, Copyright (c) 2026 Mason Mosen & tianlaiyinge)。
 func compileDramaKeyframePrompt(project model.DramaProject, shot model.DramaShot, assets map[string]model.DramaAsset, refs []dramaRefEntry) string {
 	parts := []string{}
 	if len(refs) > 0 {
@@ -267,7 +268,7 @@ func compileDramaKeyframePrompt(project model.DramaProject, shot model.DramaShot
 	if strings.TrimSpace(project.StylePrompt) != "" {
 		parts = append(parts, "画风锁定："+strings.TrimSpace(project.StylePrompt))
 	}
-	parts = append(parts, "单幅电影级全屏分镜画面，不要宫格分屏、不要边框、不要任何字幕、对白气泡或文字水印。")
+	parts = append(parts, "摄影与光影：明确物理主光方向与前景/主体/背景空间纵深，定格在人物动作起势或情绪停顿的真实瞬间，表情肢体自然克制；严格服从所选画风，单幅全屏分镜画面，不要宫格分屏、不要边框、不要任何字幕、对白气泡或文字水印。")
 	return strings.Join(parts, "\n")
 }
 
@@ -315,7 +316,7 @@ func compileDramaVideoPrompt(project model.DramaProject, shot model.DramaShot, v
 		if style != "" {
 			lines = append(lines, "整体画风保持"+truncateAgentRunes(style, 60)+"。")
 		}
-		lines = append(lines, "画面连贯流畅，无字幕叠加，无画面文字，无水印。")
+		lines = append(lines, "表演克制自然，动作具起势与惯性缓冲，物理光影统一，画面连贯无字幕叠加、无画面文字、无水印。")
 		return truncateAgentRunes(strings.Join(lines, ""), 490)
 
 	case "kling":
@@ -335,19 +336,19 @@ func compileDramaVideoPrompt(project model.DramaProject, shot model.DramaShot, v
 		if style != "" {
 			overall += " Visual style: " + style + "."
 		}
-		overall += " Maintain strict character face, hair, costume, and scene architecture consistency. No subtitles, no on-screen text, no watermark, no background music."
+		overall += " Grounded physical motion with natural anticipation, pauses, follow-through, subtle micro-expressions, coherent physical lighting, and motivated camera pacing. Maintain strict character face, hair, costume, and scene architecture consistency. No subtitles, no on-screen text, no watermark, no background music."
 		sections = append(sections, overall)
 		sections = append(sections, fmt.Sprintf("[Sequence of Events]\n0–%ds: %s", durationSec, visual))
 		if generateAudio && dialogue != "" {
 			speaker := firstPricingNonEmpty(speakerName, "The main character")
-			sections = append(sections, fmt.Sprintf("[Audio]\n%s speaks naturally in Chinese: \"%s\". Subtle realistic ambient sound matching the scene. Other characters in frame listen silently with lips closed.", speaker, dialogue))
+			sections = append(sections, fmt.Sprintf("[Audio]\n%s speaks naturally in Chinese: \"%s\". Subtle realistic ambient sound and foley matching the action. Other characters in frame listen silently with lips closed.", speaker, dialogue))
 		} else if generateAudio {
 			sections = append(sections, "[Audio]\nNatural ambient atmosphere and realistic foley sound effects matching the action. No speech, no background music.")
 		}
 		return strings.Join(sections, "\n\n")
 
 	case "muse":
-		// 遵循 muse-video.md：主体锚定 + 动作推进 + 运镜 + 现场声音/台词 + 严禁文字水印
+		// 遵循 muse-video.md 与导演内核：主体锚定 + 表演动机与动作预备/缓冲 + 有动机运镜 + 现场声音/台词 + 严禁文字水印
 		parts := []string{}
 		if len(imgRefs) > 0 {
 			refDesc := make([]string, 0, len(imgRefs))
@@ -357,18 +358,21 @@ func compileDramaVideoPrompt(project model.DramaProject, shot model.DramaShot, v
 			parts = append(parts, "参考图约束："+strings.Join(refDesc, "，")+"，严格保持人物相貌服装与场景结构一致。")
 		}
 		if camera != "" {
-			parts = append(parts, "运镜与景别："+camera+"。")
+			parts = append(parts, "景别与运镜："+camera+"。")
 		}
-		parts = append(parts, "连续动作与情绪推进："+visual)
+		parts = append(parts, "连续表演与动作推进："+visual)
+		parts = append(parts, "导演与物理质感：人物动作遵循起势预备、重心发力与惯性缓冲，保留真实停顿呼吸与细腻微表情，衣褶、发丝及周围环境同步做出物理反应；光影服从场景真实主光源与纵深层次，运镜克制有动机，不无故晃动或跳切。")
 		if generateAudio && dialogue != "" {
 			if speakerName != "" {
-				parts = append(parts, fmt.Sprintf("现场对白：%s自然说出中文台词：“%s”，配以贴合场景的环境音效。", speakerName, dialogue))
+				parts = append(parts, fmt.Sprintf("现场对白与声音：%s以自然气息与口型说出中文台词：“%s”，并融合贴合场景的环境底噪与脚步/器物拟音。", speakerName, dialogue))
 			} else {
-				parts = append(parts, fmt.Sprintf("现场对白与音效：自然说出中文台词：“%s”，配以场景环境声。", dialogue))
+				parts = append(parts, fmt.Sprintf("现场对白与声音：自然说出中文台词：“%s”，并融合贴合场景的环境底噪与动作拟音。", dialogue))
 			}
+		} else if generateAudio {
+			parts = append(parts, "现场音效：仅保留贴合环境的真实底噪、风声、呼吸与动作拟音，不加无关背景音乐，不出现旁白。")
 		}
 		if style != "" {
-			parts = append(parts, "画风与光影："+style+"。")
+			parts = append(parts, "画风锁定："+style+"。")
 		}
 		parts = append(parts, "画面干净流畅，无文字、无水印、无自带字幕条。")
 		return strings.Join(parts, "\n")
@@ -396,7 +400,7 @@ func compileDramaVideoPrompt(project model.DramaProject, shot model.DramaShot, v
 		if style != "" {
 			parts = append(parts, "画风："+style)
 		}
-		parts = append(parts, "画面干净无字幕无水印。")
+		parts = append(parts, "动作自然具起势与缓冲，光影稳定连贯，画面干净无字幕无水印。")
 		return strings.Join(parts, "\n")
 	}
 }

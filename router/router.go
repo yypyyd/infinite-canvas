@@ -143,6 +143,7 @@ func New() *gin.Engine {
 	drama.POST("/episodes/:episodeId/run", func(c *gin.Context) { handler.RunDramaEpisodePipeline(c.Writer, c.Request, c.Param("episodeId")) })
 	drama.POST("/episodes/:episodeId/cancel", func(c *gin.Context) { handler.CancelDramaEpisodePipeline(c.Writer, c.Request, c.Param("episodeId")) })
 	drama.POST("/episodes/:episodeId/compose", func(c *gin.Context) { handler.ComposeDramaEpisode(c.Writer, c.Request, c.Param("episodeId")) })
+	drama.POST("/episodes/:episodeId/publish-kit", func(c *gin.Context) { handler.GenerateDramaPublishKit(c.Writer, c.Request, c.Param("episodeId")) })
 	drama.POST("/episodes/:episodeId/shots", func(c *gin.Context) { handler.CreateDramaShot(c.Writer, c.Request, c.Param("episodeId")) })
 	drama.POST("/episodes/:episodeId/shots/reorder", func(c *gin.Context) { handler.ReorderDramaShots(c.Writer, c.Request, c.Param("episodeId")) })
 	drama.POST("/shots/:shotId", func(c *gin.Context) { handler.UpdateDramaShot(c.Writer, c.Request, c.Param("shotId")) })

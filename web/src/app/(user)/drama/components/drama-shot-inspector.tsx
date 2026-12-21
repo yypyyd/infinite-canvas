@@ -2,10 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { App, Button, Input, InputNumber, Popconfirm, Segmented, Select, Slider, Switch, Tag } from "antd";
-import { Clapperboard, ExternalLink, ImagePlus, Link2, Lock, Mic, Music2, Plus, Scissors, ShieldCheck, Trash2, Unlock, Upload, Video } from "lucide-react";
+import { Clapperboard, ExternalLink, ImagePlus, Link2, Lock, Mic, Music2, Plus, RotateCcw, Scissors, ShieldCheck, Sparkles, Trash2, Unlock, Upload, Video } from "lucide-react";
 import { nanoid } from "nanoid";
 
 import { ModelPicker } from "@/components/model-picker";
+import { analyzeAudioBeatsInBrowser, computeBeatAlignedTrims } from "@/lib/browser-audio-beats";
 import type { DramaAsset, DramaEpisode, DramaProject, DramaShot, DramaSubtitleLine, SaveDramaEpisodePayload, SaveDramaShotPayload } from "@/services/api/drama";
 import { uploadWorkspaceFile, workspaceFileUrl } from "@/services/api/workspace";
 import { useEffectiveConfig } from "@/stores/use-config-store";
@@ -23,7 +24,7 @@ type DramaShotInspectorProps = {
     onSelectShot: (shotId: string) => void;
     busyKey: string | null;
     onUpdateEpisode: (payload: SaveDramaEpisodePayload) => Promise<void>;
-    onUpdateShot: (shotId: string, payload: SaveDramaShotPayload) => Promise<void>;
+    onUpdateShot: (shotId: string, payload: SaveDramaShotPayload, options?: { silent?: boolean }) => Promise<void>;
     onDeleteShot: (shotId: string) => Promise<void>;
     onSelectTake: (shotId: string, takeId: string) => Promise<void>;
     onGenerateKeyframe: (shotId: string) => Promise<void>;
@@ -66,6 +67,9 @@ export function DramaShotInspector({
     const [transition, setTransition] = useState(episode.transition || "cut");
     const [summary, setSummary] = useState(episode.summary || "");
     const [uploadingBgm, setUploadingBgm] = useState(false);
+    const [aligningBeats, setAligningBeats] = useState(false);
+    const [resettingTrims, setResettingTrims] = useState(false);
+    const [beatInfo, setBeatInfo] = useState<{ bpm: number; beatCount: number } | null>(null);
 
     // Shot editor draft
     const [title, setTitle] = useState("");
@@ -87,7 +91,8 @@ export function DramaShotInspector({
         setBgmVolume(episode.bgmVolume ?? 0.22);
         setTransition(episode.transition || "cut");
         setSummary(episode.summary || "");
-    }, [episode.bgmVolume, episode.id, episode.summary, episode.transition]);
+        setBeatInfo(null);
+    }, [episode.bgmStorageKey, episode.bgmVolume, episode.id, episode.summary, episode.transition]);
 
     useEffect(() => {
         if (!shot) return;
@@ -123,6 +128,52 @@ export function DramaShotInspector({
             message.error(error instanceof Error ? error.message : "上传背景音乐失败");
         } finally {
             setUploadingBgm(false);
+        }
+    };
+
+    const readyVideoShots = shots.filter((s) => Boolean(s.videoStorageKey));
+    const hasAnyTrim = shots.some((s) => !s.locked && (s.trimStartSec != null || s.trimEndSec != null));
+
+    const handleBeatSyncTrims = async () => {
+        if (!episode.bgmStorageKey) return;
+        if (!readyVideoShots.length) {
+            message.warning("请先拍完至少 1 个视频分镜再进行鼓点卡点");
+            return;
+        }
+        setAligningBeats(true);
+        try {
+            const bgmUrl = workspaceFileUrl(episode.bgmStorageKey, userId, organizationId);
+            const analysis = await analyzeAudioBeatsInBrowser(bgmUrl);
+            setBeatInfo({ bpm: analysis.bpm, beatCount: analysis.beats.length });
+            const plans = computeBeatAlignedTrims(shots, analysis.beats, analysis.durationSec);
+            if (plans.length === 0) {
+                message.info(`已测得 ${analysis.bpm} BPM，当前镜头切点已贴合鼓点或受台词保护无需调整`);
+                return;
+            }
+            for (const plan of plans) {
+                await onUpdateShot(plan.shotId, plan.clearTrim ? { clearTrim: true } : { trimEndSec: plan.nextTrimEndSec }, { silent: true });
+            }
+            message.success(`已测得 ${analysis.bpm} BPM，为 ${plans.length} 个镜头对齐鼓点切点（已自动避开台词）`);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "BGM 鼓点分析失败");
+        } finally {
+            setAligningBeats(false);
+        }
+    };
+
+    const handleResetAllTrims = async () => {
+        const targets = shots.filter((s) => !s.locked && (s.trimStartSec != null || s.trimEndSec != null));
+        if (!targets.length) return;
+        setResettingTrims(true);
+        try {
+            for (const item of targets) {
+                await onUpdateShot(item.id, { clearTrim: true }, { silent: true });
+            }
+            message.success(`已重置 ${targets.length} 个分镜的首尾裁切`);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "重置裁切失败");
+        } finally {
+            setResettingTrims(false);
         }
     };
 
@@ -220,6 +271,23 @@ export function DramaShotInspector({
                                 <div className="flex items-center gap-3">
                                     <span className="shrink-0 text-xs text-muted-foreground">音量 {Math.round(bgmVolume * 100)}%</span>
                                     <Slider className="flex-1" min={0} max={1} step={0.02} value={bgmVolume} onChange={setBgmVolume} onChangeComplete={(v) => void onUpdateEpisode({ bgmVolume: v })} />
+                                </div>
+                                <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-border/60 pt-2">
+                                    <div className="flex items-center gap-1.5">
+                                        <Button size="small" icon={<Sparkles className="size-3" />} loading={aligningBeats} disabled={!readyVideoShots.length} onClick={() => void handleBeatSyncTrims()}>
+                                            测 BPM & 鼓点卡点
+                                        </Button>
+                                        {hasAnyTrim ? (
+                                            <Button size="small" type="text" icon={<RotateCcw className="size-3" />} loading={resettingTrims} onClick={() => void handleResetAllTrims()}>
+                                                重置裁切
+                                            </Button>
+                                        ) : null}
+                                    </div>
+                                    {beatInfo ? (
+                                        <Tag color="purple" className="!mr-0">
+                                            {beatInfo.bpm} BPM · {beatInfo.beatCount} 拍
+                                        </Tag>
+                                    ) : null}
                                 </div>
                             </>
                         ) : null}

@@ -147,6 +147,12 @@ func ComposeDramaEpisode(w http.ResponseWriter, r *http.Request, episodeID strin
 	})
 }
 
+func GenerateDramaPublishKit(w http.ResponseWriter, r *http.Request, episodeID string) {
+	withCommerceUser(w, r, func(user model.AuthUser) (any, error) {
+		return service.GenerateDramaPublishKit(r.Context(), user, episodeID)
+	})
+}
+
 func CreateDramaShot(w http.ResponseWriter, r *http.Request, episodeID string) {
 	var input service.SaveDramaShotInput
 	if !decodeCommerceJSON(w, r, &input) {

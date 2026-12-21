@@ -5,6 +5,22 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## 漫剧工坊导演摄影内核升级、高光封面与发布文案、浏览器端 BGM 鼓点卡点
+
+- **导演与摄影提示词内核升级（`service/drama.go`、`service/drama_compile.go`、`service/agent_skills/models/muse-video.md`、`service/agent_skills/one-shot-film.md`）**：
+  - 吸收 `cinematic-video-master`（MIT）导演与摄影核心原则，在保持用户自选画风预设、中文对白与跨集三锚定锁脸/锁景的前提下，升级剧本拆镜、首帧/视频分模型提示词编译与画布成片技能：强化「具体触发 → 呼吸停顿 → 动作预备/发力/惯性缓冲 → 微表情落定」的表演动机与衣发物理反应、真实物理主光源与前景/主体/背景层次、有动机的运镜与声音叙事（含 Muse 无台词镜的拟音约束）。
+  - 针对 Muse Video（支持长秒数原生音画）在剧本拆镜中优先规划 **3–5 个 12–24 秒连续多拍镜组**（严格落在模型允许时长区间内），显著减少跨镜变声、跳戏与尾帧串行等待。
+- **高光封面抓取与多平台发布文案套件（`service/drama.go`、`handler/drama.go`、`router/router.go`、`web/src/services/api/drama.ts`、`web/src/app/(user)/drama/components/drama-publish-kit-modal.tsx`、`drama-episode-player.tsx`）**：
+  - 新增 `POST /api/drama/episodes/:episodeId/publish-kit`，按当前剧目、剧本与分镜自动提炼抖音、视频号、小红书标题、剧情导语、话题标签及 AI 推荐封面镜组与封面花字。
+  - 在右侧整集播放器下方新增「高光封面与平台发布文案」弹窗：支持在浏览器端基于 Canvas 0 算力任意拖动视频帧定格（或使用首帧图）、按项目画幅自动裁切并可选叠加「燃系金白 / 极简白字」封面花字、一键导出高清 PNG 封面与一键复制全套发布文案/标签。
+- **浏览器端 BGM 测 BPM 与鼓点卡点微调（`web/src/lib/browser-audio-beats.ts`、`web/src/app/(user)/drama/components/drama-shot-inspector.tsx`、`web/src/app/(user)/drama/[id]/page.tsx`）**：
+  - 纯浏览器端 Web Audio API（低频底鼓包络 + 全频瞬态通量自相关）估算上传 BGM 的 BPM 与鼓点时间轴，在右侧「转场与背景音乐（BGM）」卡片中提供「测 BPM & 鼓点卡点」与「重置裁切」一键按钮。
+  - 幂等对齐未锁定视频分镜的尾部切点（`trimEndSec`）到最近循环鼓点，并严格以分时字幕/估算台词结束时间兜底，绝不截断半句台词；微调后可立即在整集连播预览与浏览器本地 MP4 导出中生效。
+- **待人工验收**：
+  - 在 `/drama/[id]` 对选用 Muse 模型的剧目执行剧本拆镜，确认生成 3–5 个 12–24 秒连续多拍镜组且画面描写包含物理光源、表演停顿与环境拟音，并验收实际出片表现。
+  - 点击右侧「高光封面与平台发布文案」，验证三平台标题/导语/标签一键复制，拖动视频进度条截取高光帧并切换封面花字样式，确认下载的高清 PNG 封面比例与清晰度正常。
+  - 上传一段有鼓点节奏的 BGM，点击「测 BPM & 鼓点卡点」，验证展示 BPM 标签并仅微调未锁定镜头的尾部裁切、未截断任何一句台词，连播预览切镜更贴合鼓点，再点「重置裁切」可一键恢复。
+
 ## ChatGPT 住宅代理省流优化与号池代理流量实时统计
 
 - **ChatGPT 省流三项改造（`gateway/internal/provider/chatgpt/client.go`）**：

@@ -341,16 +341,17 @@ export default function DramaStudioPage() {
         setShots((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
     };
 
-    const handleUpdateShot = async (shotId: string, payload: SaveDramaShotPayload) => {
-        setBusyKey(`save:${shotId}`);
+    const handleUpdateShot = async (shotId: string, payload: SaveDramaShotPayload, options?: { silent?: boolean }) => {
+        if (!options?.silent) setBusyKey(`save:${shotId}`);
         try {
             const updated = await updateDramaShot(shotId, payload);
             replaceShotInList(updated);
-            message.success("分镜已保存");
+            if (!options?.silent) message.success("分镜已保存");
         } catch (error) {
+            if (options?.silent) throw error;
             message.error(error instanceof Error ? error.message : "保存分镜失败");
         } finally {
-            setBusyKey(null);
+            if (!options?.silent) setBusyKey(null);
         }
     };
 

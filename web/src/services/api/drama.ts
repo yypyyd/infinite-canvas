@@ -156,6 +156,19 @@ export type DramaEpisodeDetail = {
     shots: DramaShot[];
 };
 
+export type DramaPublishKit = {
+    hookTitle: string;
+    douyinTitle: string;
+    xiaohongshuTitle: string;
+    videoChannelTitle: string;
+    summary: string;
+    tags: string[];
+    coverShotId: string;
+    coverShotOrder: number;
+    coverHeadline: string;
+    coverSubline: string;
+};
+
 export type SaveDramaProjectPayload = {
     title?: string;
     description?: string;
@@ -237,6 +250,7 @@ export const parseDramaEpisodeScript = (episodeId: string, replaceUnlocked = tru
 export const runDramaEpisodePipeline = (episodeId: string, payload?: { reparseScript?: boolean; skipInspect?: boolean }) => apiPost<DramaEpisode>(`/api/drama/episodes/${encodeURIComponent(episodeId)}/run`, payload ?? {});
 export const cancelDramaEpisodePipeline = (episodeId: string) => apiPost<DramaEpisode>(`/api/drama/episodes/${encodeURIComponent(episodeId)}/cancel`, {});
 export const composeDramaEpisode = (episodeId: string) => apiPost<DramaEpisode>(`/api/drama/episodes/${encodeURIComponent(episodeId)}/compose`, {}, undefined, { timeout: 600_000 });
+export const generateDramaPublishKit = (episodeId: string) => apiPost<DramaPublishKit>(`/api/drama/episodes/${encodeURIComponent(episodeId)}/publish-kit`, {}, undefined, { timeout: 180_000 });
 
 export const createDramaShot = (episodeId: string, payload: SaveDramaShotPayload) => apiPost<DramaShot>(`/api/drama/episodes/${encodeURIComponent(episodeId)}/shots`, payload);
 export const updateDramaShot = (shotId: string, payload: SaveDramaShotPayload) => apiPost<DramaShot>(`/api/drama/shots/${encodeURIComponent(shotId)}`, payload);

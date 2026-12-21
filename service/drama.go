@@ -1843,16 +1843,25 @@ func ParseDramaEpisodeScript(ctx context.Context, user model.AuthUser, episodeID
 	}
 	vidDef, _ := agentModelDefinition(models.Settings.ModelChannel.Models, models.VideoModel)
 	minDur, maxDur := dramaModelDurationRange(vidDef)
+	videoFamily := dramaVideoModelFamily(models.VideoModel)
 
-	sysPrompt := `你是资深全 AI 动态短剧导演与分镜统筹师。请把用户提供的单集剧本拆解为高密度、强爽感、画面连贯的影视分镜 JSON。
+	durRule := fmt.Sprintf("2. 【镜组时长规划】：全 AI 动态短剧优先使用 6–15 秒高密度镜组（严格落在模型允许区间 %d–%d 秒内），一集通常拆成 4–8 个镜组，把同角色同一轮对话或连贯动作放进同一镜组，避免切太碎导致变声跳戏。", minDur, maxDur)
+	if videoFamily == "muse" && maxDur >= 18 {
+		recMax := min(maxDur, 24)
+		durRule = fmt.Sprintf("2. 【Muse 长镜多拍规划】：当前视频模型支持长达 %d 秒原生音画直出，一集优先拆成 3–5 个 12–%d 秒的连续多拍镜组（严格落在 %d–%d 秒内），把同一场景内的完整对话交锋或连续情绪起承转合放进同一镜组，在 visualPrompt 中用清晰节拍推进（起势→转折→落定/内部切景），显著减少跨镜变声、跳戏与尾帧串行等待。", maxDur, recMax, minDur, maxDur)
+	}
 
-严格遵守以下工业规则：
+	sysPrompt := `你是资深全 AI 动态短剧导演、摄影指导与分镜统筹师。请把用户提供的单集剧本拆解为高密度、强情绪张力、画面连贯且具备电影级表演与视听质感的分镜 JSON。
+
+严格遵守以下工业与导演规则：
 1. 【跨集资产复用与精简建档】：如果已有设定集里已经存在同名角色/场景/道具，必须直接复用它的 id 或 name，绝不要在 newAssets 里重复新建！只为本集**核心出场人物（2–4 个）**与**核心场景（1–3 个）**建档；普通一闪而过的武器、路人、野生动物或背景物件直接写在分镜 visualPrompt 里即可，不要滥建道具资产（最多 1 个贯穿全剧的关键信物道具），避免拖慢全集出片速度。
-2. 【镜组时长规划】：全 AI 动态短剧优先使用 6–15 秒高密度镜组（严格落在模型允许区间 ` + fmt.Sprintf("%d–%d 秒", minDur, maxDur) + ` 内），一集通常拆成 4–8 个镜组，把同角色同一轮对话或连贯动作放进同一镜组，避免切太碎导致变声跳戏。
+` + durRule + `
 3. 【同场景连续镜标记】：如果镜 N 与镜 N-1 在同一场景且动作时间紧接着延续，必须把 continueFromPrev 设为 true（系统会自动抽取上一镜尾帧接力续拍）；若切换了地点或时间跳跃，设为 false。
-4. 【视觉锁词】：newAssets 的 lockPrompt 必须用简洁精准的中文写清五官、发型、标志性服装配色（角色）或建筑空间、光线色调（场景），方便跨镜锁脸锁景。
-5. 【台词纯粹】：dialogue 字段只写本镜人物要说出的纯台词或旁白，不带「男主：」「旁白：」前缀，长度要能在 durationSec 内自然说完（约每秒 3.5–4.5 字）。
-6. 只输出一个合法 JSON 对象，禁止 Markdown 代码块或额外解释文字。
+4. 【视觉锁词与画风服从】：newAssets 的 lockPrompt 必须用简洁精准的中文写清五官、发型、标志性服装配色（角色）或建筑空间、真实主光源方向与色彩基调（场景），严格服从剧目既定画风，不要堆砌“8K、大师杰作、赛博青橙”等空洞或串味标签。
+5. 【表演动机与动作克制】：不要往单镜硬塞过多跳跃动作；用具体可见的微事件驱动表演——按「外界触发 → 视线观察/停顿呼吸 → 微表情变化 → 动作预备、发力与惯性缓冲落定」描写人物动作，并顺带交代衣料、发丝、器物与环境的真实物理响应，拒绝“非常愤怒”“场面震撼”等抽象形容词。
+6. 【有动机的运镜与声音叙事】：cameraMove 必须服务于视线引导、情绪推进或空间揭示，无需每镜硬加复杂摇臂（克制静止镜同样高级）；涉及大幅动作/打斗/走位时优先中景或全景留足身体重心与缓冲空间。在 visualPrompt 中融入真实物理主光源、前景/主体/背景层次，以及贴合场景的脚步、风声、器物或呼吸等环境音效线索。
+7. 【台词纯粹】：dialogue 字段只写本镜人物要说出的纯台词或旁白，不带「男主：」「旁白：」前缀，长度要能在 durationSec 内自然说完（约每秒 3.5–4.5 字，留出真实停顿气息）。
+8. 只输出一个合法 JSON 对象，禁止 Markdown 代码块或额外解释文字。
 
 JSON 结构：
 {
@@ -1862,7 +1871,7 @@ JSON 结构：
       "kind": "character|scene|prop",
       "name": "名称",
       "description": "简短定位",
-      "lockPrompt": "外貌服装或空间环境锁定描述",
+      "lockPrompt": "外貌服装或空间环境与主光源锁定描述",
       "voiceId": "alloy|echo|fable|onyx|nova|shimmer",
       "voiceInstructions": "语气温柔/冷峻/热血等配音提示"
     }
@@ -1875,9 +1884,9 @@ JSON 结构：
       "propNames": [],
       "speakerName": "主说话角色名（无台词可空）",
       "continueFromPrev": false,
-      "durationSec": 10,
-      "cameraMove": "景别与运镜（如：中近景缓慢推进切特写）",
-      "visualPrompt": "详细中文画面动作、表情、走位与光影描写，聚焦动作变化与戏剧冲突",
+      "durationSec": 12,
+      "cameraMove": "景别与有动机的运镜（如：固定中景起幅，随人物抬头缓慢推进至近景）",
+      "visualPrompt": "详细中文画面描写：前景/主体/背景与物理主光源 + 人物具体触发、停顿呼吸、动作预备/发力/缓冲与衣发物理响应 + 关键环境音效",
       "dialogue": "纯台词文本（无对白则空字符串）"
     }
   ]
@@ -2058,6 +2067,169 @@ func decodeDramaScriptPlan(raw string) (dramaScriptPlan, error) {
 		plan.Shots = plan.Shots[:20]
 	}
 	return plan, nil
+}
+
+type DramaPublishKit struct {
+	HookTitle         string   `json:"hookTitle"`
+	DouyinTitle       string   `json:"douyinTitle"`
+	XiaohongshuTitle  string   `json:"xiaohongshuTitle"`
+	VideoChannelTitle string   `json:"videoChannelTitle"`
+	Summary           string   `json:"summary"`
+	Tags              []string `json:"tags"`
+	CoverShotID       string   `json:"coverShotId"`
+	CoverShotOrder    int      `json:"coverShotOrder"`
+	CoverHeadline     string   `json:"coverHeadline"`
+	CoverSubline      string   `json:"coverSubline"`
+}
+
+// GenerateDramaPublishKit 根据本集剧本与分镜生成各平台发布标题、导语、话题标签及推荐封面镜组。
+func GenerateDramaPublishKit(ctx context.Context, user model.AuthUser, episodeID string) (DramaPublishKit, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return DramaPublishKit{}, err
+	}
+	ep, ok, err := repository.GetDramaEpisode(user.OrganizationID, strings.TrimSpace(episodeID))
+	if err != nil || !ok {
+		return DramaPublishKit{}, safeMessageError{message: "分集不存在"}
+	}
+	project, ok, err := repository.GetDramaProject(user.OrganizationID, ep.ProjectID)
+	if err != nil || !ok {
+		return DramaPublishKit{}, safeMessageError{message: "剧目不存在"}
+	}
+	models, err := resolveDramaModels(user, project)
+	if err != nil {
+		return DramaPublishKit{}, err
+	}
+	if models.TextModel == "" {
+		return DramaPublishKit{}, safeMessageError{message: "请先在剧目设置或模型配置中选择文本模型"}
+	}
+	shots, err := repository.ListDramaShots(user.OrganizationID, ep.ID)
+	if err != nil {
+		return DramaPublishKit{}, err
+	}
+
+	shotLines := make([]string, 0, len(shots))
+	for _, s := range shots {
+		readyMark := "未出图"
+		if s.VideoStorageKey != "" {
+			readyMark = "已有视频"
+		} else if s.KeyframeStorageKey != "" {
+			readyMark = "已有首帧"
+		}
+		line := fmt.Sprintf("- 镜%d（%s，%s）：画面=%s", s.SortOrder, s.Title, readyMark, truncateAgentRunes(strings.TrimSpace(s.VisualPrompt), 120))
+		if d := strings.TrimSpace(s.Dialogue); d != "" {
+			line += " | 台词=" + truncateAgentRunes(d, 80)
+		}
+		shotLines = append(shotLines, line)
+	}
+
+	sysPrompt := `你是资深短视频与漫剧爆款运营主编。请根据给定剧集信息与分镜列表，输出一套可直接发布的高点击封面文案与多平台推广文案 JSON。
+
+要求：
+1. 标题与导语必须紧扣本集真实冲突与爽点，留出悬念不剧透最终结局，杜绝空洞套话。
+2. 抖音标题偏强钩子、高情绪反差（25字以内）；视频号标题偏沉稳抓人的剧情代入（25字以内）；小红书标题偏吸睛种草与情绪共鸣（20字以内）。
+3. coverShotOrder 必须从给定分镜序号中选择 1 个最具视觉张力或情绪爆发的镜头（优先选择标有「已有视频」或「已有首帧」的镜头）。
+4. coverHeadline 是印在封面的醒目主标题（4–10字，短促有力），coverSubline 是封面副标/集数提示（6–14字）。
+5. tags 输出 6–8 个精准中文话题标签，不要带 # 号，不要重复。
+6. 只输出一个合法 JSON 对象，禁止 Markdown 代码块或任何额外解释文字。
+
+JSON 结构：
+{
+  "hookTitle": "18字以内高点击通用主标题",
+  "douyinTitle": "抖音发布标题",
+  "xiaohongshuTitle": "小红书发布标题",
+  "videoChannelTitle": "视频号发布标题",
+  "summary": "60–110字剧情发布简介，结尾留钩子引导追更",
+  "tags": ["AI漫剧", "动态短剧"],
+  "coverShotOrder": 1,
+  "coverHeadline": "4–10字封面主大字",
+  "coverSubline": "第1集 · 副标短句"
+}`
+
+	userParts := []string{
+		fmt.Sprintf("剧目：《%s》\n画幅：%s\n画风：%s\n分集：第%d集《%s》", project.Title, project.AspectRatio, truncateAgentRunes(project.StylePrompt, 80), ep.EpisodeNo, ep.Title),
+	}
+	if strings.TrimSpace(ep.Summary) != "" {
+		userParts = append(userParts, "剧情摘要："+truncateAgentRunes(strings.TrimSpace(ep.Summary), 300))
+	}
+	if strings.TrimSpace(ep.Script) != "" {
+		userParts = append(userParts, "剧本节选：\n"+truncateAgentRunes(strings.TrimSpace(ep.Script), 1400))
+	}
+	if len(shotLines) > 0 {
+		userParts = append(userParts, "分镜列表：\n"+strings.Join(shotLines, "\n"))
+	}
+
+	raw, err := callDramaTextLLM(ctx, user, models.TextModel, sysPrompt, strings.Join(userParts, "\n\n"), "drama-pub:"+ep.ID+":"+newID("p"))
+	if err != nil {
+		return DramaPublishKit{}, err
+	}
+	start, end := strings.Index(raw, "{"), strings.LastIndex(raw, "}")
+	if start < 0 || end <= start {
+		return DramaPublishKit{}, safeMessageError{message: "发布文案返回格式异常，请重试"}
+	}
+	var kit DramaPublishKit
+	if err := json.Unmarshal([]byte(raw[start:end+1]), &kit); err != nil {
+		return DramaPublishKit{}, safeMessageError{message: "发布文案 JSON 解析失败，请重试"}
+	}
+
+	defaultTitle := firstPricingNonEmpty(strings.TrimSpace(ep.Title), strings.TrimSpace(project.Title), "AI 漫剧")
+	kit.HookTitle = truncateAgentRunes(firstPricingNonEmpty(strings.TrimSpace(kit.HookTitle), defaultTitle), 60)
+	kit.DouyinTitle = truncateAgentRunes(firstPricingNonEmpty(strings.TrimSpace(kit.DouyinTitle), kit.HookTitle), 80)
+	kit.XiaohongshuTitle = truncateAgentRunes(firstPricingNonEmpty(strings.TrimSpace(kit.XiaohongshuTitle), kit.HookTitle), 80)
+	kit.VideoChannelTitle = truncateAgentRunes(firstPricingNonEmpty(strings.TrimSpace(kit.VideoChannelTitle), kit.HookTitle), 80)
+	kit.Summary = truncateAgentRunes(firstPricingNonEmpty(strings.TrimSpace(kit.Summary), strings.TrimSpace(ep.Summary)), 400)
+	kit.CoverHeadline = truncateAgentRunes(firstPricingNonEmpty(strings.TrimSpace(kit.CoverHeadline), defaultTitle), 30)
+	kit.CoverSubline = truncateAgentRunes(firstPricingNonEmpty(strings.TrimSpace(kit.CoverSubline), fmt.Sprintf("第%d集 · %s", ep.EpisodeNo, project.Title)), 40)
+
+	cleanTags := make([]string, 0, len(kit.Tags))
+	seenTags := map[string]bool{}
+	for _, t := range kit.Tags {
+		clean := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(t), "#＃"))
+		if clean == "" || seenTags[clean] {
+			continue
+		}
+		seenTags[clean] = true
+		cleanTags = append(cleanTags, truncateAgentRunes(clean, 24))
+		if len(cleanTags) >= 10 {
+			break
+		}
+	}
+	if len(cleanTags) == 0 {
+		cleanTags = []string{"AI漫剧", "动态短剧", "国漫"}
+	}
+	kit.Tags = cleanTags
+
+	// Resolve cover shot ID from recommended sortOrder, preferring shots with ready media
+	var picked *model.DramaShot
+	for i := range shots {
+		if shots[i].SortOrder == kit.CoverShotOrder && (shots[i].VideoStorageKey != "" || shots[i].KeyframeStorageKey != "") {
+			picked = &shots[i]
+			break
+		}
+	}
+	if picked == nil {
+		for i := range shots {
+			if shots[i].VideoStorageKey != "" {
+				picked = &shots[i]
+				break
+			}
+		}
+	}
+	if picked == nil {
+		for i := range shots {
+			if shots[i].KeyframeStorageKey != "" {
+				picked = &shots[i]
+				break
+			}
+		}
+	}
+	if picked == nil && len(shots) > 0 {
+		picked = &shots[0]
+	}
+	if picked != nil {
+		kit.CoverShotID = picked.ID
+		kit.CoverShotOrder = picked.SortOrder
+	}
+	return kit, nil
 }
 
 func callDramaTextLLM(ctx context.Context, user model.AuthUser, textModel, systemPrompt, userPrompt, requestID string) (string, error) {

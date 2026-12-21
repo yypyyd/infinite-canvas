@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Progress, Tag } from "antd";
-import { Download, Film, Pause, Play, RotateCcw, Square } from "lucide-react";
+import { Download, Film, Pause, Play, RotateCcw, Sparkles, Square } from "lucide-react";
 import { saveAs } from "file-saver";
 
 import { composeVideosInBrowser, isBrowserMp4ComposeSupported, type BrowserComposeClip } from "@/lib/browser-video-compose";
@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import type { DramaEpisode, DramaProject, DramaShot } from "@/services/api/drama";
 import { workspaceFileUrl } from "@/services/api/workspace";
 import { useUserStore } from "@/stores/use-user-store";
+import { DramaPublishKitModal } from "./drama-publish-kit-modal";
 
 type DramaEpisodePlayerProps = {
     project: DramaProject;
@@ -53,6 +54,7 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
     const [exportPercent, setExportPercent] = useState(0);
     const [exportText, setExportText] = useState("");
     const [lastExportUrl, setLastExportUrl] = useState<string>("");
+    const [publishKitOpen, setPublishKitOpen] = useState(false);
 
     useEffect(() => {
         return () => {
@@ -366,17 +368,24 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
                     <Progress percent={exportPercent} size="small" status="active" />
                 </div>
             ) : (
-                <div className="flex items-center gap-2">
-                    <Button type="primary" block icon={<Download className="size-3.5" />} disabled={!items.length} onClick={() => void handleExportMp4()}>
-                        浏览器本地合成导出 MP4
+                <div className="flex flex-col gap-2">
+                    <div className="flex items-center gap-2">
+                        <Button type="primary" block icon={<Download className="size-3.5" />} disabled={!items.length} onClick={() => void handleExportMp4()}>
+                            浏览器本地合成导出 MP4
+                        </Button>
+                        {lastExportUrl ? (
+                            <a href={lastExportUrl} download={`${project.title}-${episode.title}.mp4`} className="shrink-0">
+                                <Button icon={<Download className="size-3.5" />} title="重新下载刚才合成的 MP4" />
+                            </a>
+                        ) : null}
+                    </div>
+                    <Button block icon={<Sparkles className="size-3.5" />} disabled={!shots.length} onClick={() => setPublishKitOpen(true)}>
+                        高光封面与平台发布文案
                     </Button>
-                    {lastExportUrl ? (
-                        <a href={lastExportUrl} download={`${project.title}-${episode.title}.mp4`} className="shrink-0">
-                            <Button icon={<Download className="size-3.5" />} title="重新下载刚才合成的 MP4" />
-                        </a>
-                    ) : null}
                 </div>
             )}
+
+            <DramaPublishKitModal open={publishKitOpen} onClose={() => setPublishKitOpen(false)} project={project} episode={episode} shots={shots} />
         </div>
     );
 }

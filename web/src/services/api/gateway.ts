@@ -130,12 +130,44 @@ export type GatewaySettings = {
     provider_extract_apis: Record<string, string>;
 };
 
+export type GatewayProxyStageTraffic = {
+    proxy_requests: number;
+    proxy_tx_bytes: number;
+    proxy_rx_bytes: number;
+    proxy_bytes: number;
+    direct_requests: number;
+    direct_bytes: number;
+};
+
+export type GatewayProviderProxyTraffic = {
+    provider: string;
+    proxy_requests: number;
+    proxy_tx_bytes: number;
+    proxy_rx_bytes: number;
+    proxy_bytes: number;
+    direct_requests: number;
+    direct_bytes: number;
+    stages?: Record<string, GatewayProxyStageTraffic>;
+};
+
+export type GatewayProxyTraffic = {
+    started_at: string;
+    proxy_requests: number;
+    proxy_tx_bytes: number;
+    proxy_rx_bytes: number;
+    proxy_bytes: number;
+    direct_requests: number;
+    direct_saved_bytes: number;
+    providers: GatewayProviderProxyTraffic[];
+};
+
 export type GatewayOverview = {
     totals?: { models?: number; routes?: number; accounts?: number };
     last_24h?: Record<string, number>;
     provider_health?: Record<string, Record<string, number>>;
     top_models?: { model: string; count: number }[];
     failures?: unknown[];
+    proxy_traffic?: GatewayProxyTraffic;
 };
 
 export type GatewayTestResult = { event_id?: string; status?: string; url?: string; content?: string; elapsed_ms?: number; error?: string; phase?: string };

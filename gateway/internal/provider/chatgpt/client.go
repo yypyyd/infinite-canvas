@@ -16,6 +16,7 @@ import (
 	"io"
 	"math/bits"
 	stdhttp "net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -31,7 +32,10 @@ import (
 	http "github.com/bogdanfinn/fhttp"
 	tlsclient "github.com/bogdanfinn/tls-client"
 	"github.com/bogdanfinn/tls-client/profiles"
+	"golang.org/x/sync/singleflight"
 )
+
+const bootstrapCacheTTL = 15 * time.Minute
 
 var (
 	ErrAuth              = errors.New("chatgpt auth failed")
@@ -58,12 +62,20 @@ type Client struct {
 	// the access token keeps one ChatGPT account on one exit. sessionMu guards
 	// the maps and the proxy they were built for; the clients are safe for
 	// concurrent use, so requests do not hold the lock.
-	sessionMu            sync.Mutex
-	cachedBaseProxy      string
-	cachedProxySessions  map[string]tlsclient.HttpClient
-	cachedAssetSessions  map[string]tlsclient.HttpClient
-	cachedDirectSessions map[string]tlsclient.HttpClient
-	sessionEpochs        map[string]int
+	sessionMu               sync.Mutex
+	cachedBaseProxy         string
+	cachedProxySessions     map[string]tlsclient.HttpClient
+	cachedAssetSessions     map[string]tlsclient.HttpClient
+	cachedDirectSessions    map[string]tlsclient.HttpClient
+	cachedDirectAssetClient tlsclient.HttpClient
+	sessionEpochs           map[string]int
+
+	bootstrapMu        sync.RWMutex
+	bootstrapSources   []string
+	bootstrapBuild     string
+	bootstrapBytes     int64
+	bootstrapExpiresAt time.Time
+	bootstrapFlight    singleflight.Group
 }
 
 type fileEntry struct {
@@ -113,7 +125,30 @@ func (c *Client) dropSessions() {
 	c.cachedProxySessions = nil
 	c.cachedAssetSessions = nil
 	c.cachedDirectSessions = nil
+	c.cachedDirectAssetClient = nil
 	c.sessionMu.Unlock()
+}
+
+func (c *Client) usesProxy() bool {
+	return c != nil && (c.proxyValue() != "" || c.assignerValue() != nil)
+}
+
+func (c *Client) recordProxy(stage string, txBytes, rxBytes int64) {
+	if c.usesProxy() {
+		proxypool.RecordProxyTraffic("chatgpt", stage, txBytes, rxBytes)
+	}
+}
+
+func (c *Client) recordDirectSaved(stage string, bytes int64) {
+	if c.usesProxy() {
+		proxypool.RecordDirectSaved("chatgpt", stage, bytes)
+	}
+}
+
+func (c *Client) invalidateBootstrapCache() {
+	c.bootstrapMu.Lock()
+	c.bootstrapExpiresAt = time.Time{}
+	c.bootstrapMu.Unlock()
 }
 
 // RotateProxySession moves one credential onto a new residential session label
@@ -174,11 +209,7 @@ func (c *Client) GenerateText(ctx context.Context, accessToken, prompt, model st
 	if err != nil {
 		return "", err
 	}
-	scriptSources, dataBuild, err := c.bootstrap(ctx, bootstrapSession)
-	if err != nil {
-		return "", err
-	}
-	reqs, err := c.getChatRequirements(ctx, direct, accessToken, scriptSources, dataBuild)
+	reqs, err := c.bootstrapAndRequirements(ctx, bootstrapSession, direct, accessToken)
 	if err != nil {
 		return "", err
 	}
@@ -264,6 +295,7 @@ func (c *Client) prepareTextConversation(ctx context.Context, session tlsclient.
 	if readErr != nil {
 		return "", readErr
 	}
+	c.recordProxy("api", int64(len(body)), int64(len(respBody)))
 	if err := ensureOK(resp.StatusCode, respBody, "text_prepare", accessToken); err != nil {
 		return "", err
 	}
@@ -309,16 +341,22 @@ func (c *Client) startTextConversation(ctx context.Context, session tlsclient.Ht
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		respBody, _ := io.ReadAll(resp.Body)
+		c.recordProxy("api", int64(len(body)), int64(len(respBody)))
 		return "", "", ensureOK(resp.StatusCode, respBody, "text_start", accessToken)
 	}
 
 	latest := ""
 	assistantStarted := false
 	conversationID := ""
+	var sseRx int64
+	defer func() {
+		c.recordProxy("api", int64(len(body)), sseRx)
+	}()
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 1024*1024), 8*1024*1024)
 	for scanner.Scan() {
 		line := scanner.Text()
+		sseRx += int64(len(line) + 1)
 		if !strings.HasPrefix(line, "data:") {
 			continue
 		}
@@ -491,11 +529,7 @@ func (c *Client) GenerateImage(ctx context.Context, accessToken, prompt, model, 
 		}
 	}
 
-	scriptSources, dataBuild, err := c.bootstrap(ctx, proxySession)
-	if err != nil {
-		return nil, nil, err
-	}
-	reqs, err := c.getChatRequirements(ctx, session, accessToken, scriptSources, dataBuild)
+	reqs, err := c.bootstrapAndRequirements(ctx, proxySession, session, accessToken)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -554,9 +588,10 @@ func (c *Client) GenerateImage(ctx context.Context, accessToken, prompt, model, 
 	return images[0], meta, nil
 }
 
-// OpenAsset streams an auth-gated ChatGPT image URL (a chatgpt.com backend-api
-// content stream) using the generating account's token — a plain GET 403s.
-// Mirrors downloadBytes but returns a live stream instead of buffering.
+// OpenAsset streams an auth-gated ChatGPT image URL using the generating
+// account's token. Signed CDN hops (e.g. oaiusercontent.com or cross-host 302
+// redirects) try direct local egress first to avoid spending metered
+// residential proxy bandwidth, seamlessly falling back to the proxy on error.
 func (c *Client) OpenAsset(ctx context.Context, accessToken, rawURL string) (io.ReadCloser, string, error) {
 	const maxAssetRedirects = 5
 	allowedHosts := []string{"chatgpt.com", "openai.com", "oaiusercontent.com"}
@@ -565,31 +600,74 @@ func (c *Client) OpenAsset(ctx context.Context, accessToken, rawURL string) (io.
 		return nil, "", fmt.Errorf("%w: rejected asset URL", ErrTemporaryUpstream)
 	}
 	originalHost := strings.ToLower(current.Hostname())
-	session, err := c.newAssetSession(accessToken)
-	if err != nil {
-		return nil, "", err
+	var proxySession tlsclient.HttpClient
+	ensureProxySession := func() (tlsclient.HttpClient, error) {
+		if proxySession != nil {
+			return proxySession, nil
+		}
+		var sessErr error
+		proxySession, sessErr = c.newAssetSession(accessToken)
+		return proxySession, sessErr
 	}
-	for redirects := 0; redirects <= maxAssetRedirects; redirects++ {
-		req, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, current.String(), nil)
+	buildReq := func(target *url.URL) (*http.Request, error) {
+		req, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 		if requestErr != nil {
-			return nil, "", requestErr
+			return nil, requestErr
 		}
 		// Credentials are attached only to the originally validated host. A
 		// cross-host redirect gets a credential-free request even when the CDN is
 		// itself on the provider allowlist.
-		if strings.EqualFold(current.Hostname(), originalHost) {
+		if strings.EqualFold(target.Hostname(), originalHost) {
 			req.Header = c.baseHeaders(accessToken)
 		} else {
 			req.Header = http.Header{"user-agent": {defaultUserAgent}}
 		}
 		req.Header.Set("accept", "image/*,application/octet-stream;q=0.8")
-		resp, doErr := session.Do(req)
-		if doErr != nil {
-			return nil, "", fmt.Errorf("%w: %v", ErrTemporaryUpstream, doErr)
+		return req, nil
+	}
+	for redirects := 0; redirects <= maxAssetRedirects; redirects++ {
+		sameHost := strings.EqualFold(current.Hostname(), originalHost)
+		tryDirect := isChatGPTDirectAssetHost(current.Hostname()) || !sameHost
+		var resp *http.Response
+		usedDirect := false
+
+		if tryDirect {
+			if directSession, dErr := c.newDirectAssetSession(); dErr == nil {
+				if req, reqErr := buildReq(current); reqErr == nil {
+					if dResp, doErr := directSession.Do(req); doErr == nil {
+						if dResp.StatusCode == 200 || (dResp.StatusCode >= 300 && dResp.StatusCode < 400) {
+							resp = dResp
+							usedDirect = true
+						} else {
+							dResp.Body.Close()
+						}
+					}
+				}
+			}
 		}
+
+		if resp == nil {
+			sess, sessErr := ensureProxySession()
+			if sessErr != nil {
+				return nil, "", sessErr
+			}
+			req, reqErr := buildReq(current)
+			if reqErr != nil {
+				return nil, "", reqErr
+			}
+			var doErr error
+			resp, doErr = sess.Do(req)
+			if doErr != nil {
+				return nil, "", fmt.Errorf("%w: %v", ErrTemporaryUpstream, doErr)
+			}
+		}
+
 		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 			location := resp.Header.Get("Location")
 			resp.Body.Close()
+			if !usedDirect {
+				c.recordProxy("asset", 0, 256)
+			}
 			if redirects == maxAssetRedirects || location == "" {
 				return nil, "", fmt.Errorf("%w: invalid asset redirect", ErrTemporaryUpstream)
 			}
@@ -607,9 +685,21 @@ func (c *Client) OpenAsset(ctx context.Context, accessToken, rawURL string) (io.
 		if guardErr != nil {
 			return nil, "", fmt.Errorf("%w: invalid chatgpt image asset", ErrTemporaryUpstream)
 		}
+		if c.usesProxy() {
+			if usedDirect {
+				body = proxypool.WrapDirectSavedReader("chatgpt", "asset", body)
+			} else {
+				body = proxypool.WrapProxyReader("chatgpt", "asset", body)
+			}
+		}
 		return body, contentType, nil
 	}
 	return nil, "", fmt.Errorf("%w: asset redirect limit", ErrTemporaryUpstream)
+}
+
+func isChatGPTDirectAssetHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	return h != "" && h != "chatgpt.com" && !strings.HasSuffix(h, ".chatgpt.com")
 }
 
 func ExtractAccountInfo(token string) map[string]any {
@@ -669,6 +759,7 @@ func (c *Client) fetchImageQuota(ctx context.Context, session tlsclient.HttpClie
 	if err != nil {
 		return nil, err
 	}
+	c.recordProxy("api", int64(len(body)), int64(len(respBody)))
 	if resp.StatusCode == 401 {
 		return map[string]any{"remaining": nil, "reset_after": nil, "unknown": true, "error": "token invalid", "auth_failed": true}, nil
 	}
@@ -758,6 +849,37 @@ func (c *Client) newAssetSession(accessToken string) (tlsclient.HttpClient, erro
 		return existing, nil
 	}
 	c.cachedAssetSessions[key] = client
+	c.sessionMu.Unlock()
+	return client, nil
+}
+
+// newDirectAssetSession returns a cached no-proxy tls-client for signed CDN asset downloads.
+func (c *Client) newDirectAssetSession() (tlsclient.HttpClient, error) {
+	c.sessionMu.Lock()
+	if c.cachedDirectAssetClient != nil {
+		client := c.cachedDirectAssetClient
+		c.sessionMu.Unlock()
+		return client, nil
+	}
+	c.sessionMu.Unlock()
+
+	client, err := tlsclient.NewHttpClient(
+		tlsclient.NewNoopLogger(),
+		tlsclient.WithTimeoutSeconds(600),
+		tlsclient.WithClientProfile(profiles.Chrome_110),
+		tlsclient.WithRandomTLSExtensionOrder(),
+		tlsclient.WithNotFollowRedirects(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	c.sessionMu.Lock()
+	if c.cachedDirectAssetClient != nil {
+		existing := c.cachedDirectAssetClient
+		c.sessionMu.Unlock()
+		return existing, nil
+	}
+	c.cachedDirectAssetClient = client
 	c.sessionMu.Unlock()
 	return client, nil
 }
@@ -970,10 +1092,82 @@ func (c *Client) headers(accessToken, path string, extra map[string]string) http
 	return h
 }
 
-func (c *Client) bootstrap(ctx context.Context, session tlsclient.HttpClient) ([]string, string, error) {
+type bootstrapResult struct {
+	sources   []string
+	dataBuild string
+}
+
+// bootstrapAndRequirements reuses the cached account-neutral bootstrap metadata
+// and automatically refreshes it once if sentinel rejects a stale build version.
+func (c *Client) bootstrapAndRequirements(ctx context.Context, bootstrapSession, reqSession tlsclient.HttpClient, accessToken string) (*chatRequirements, error) {
+	scriptSources, dataBuild, fromCache, err := c.bootstrapCached(ctx, bootstrapSession)
+	if err != nil {
+		return nil, err
+	}
+	reqs, err := c.getChatRequirements(ctx, reqSession, accessToken, scriptSources, dataBuild)
+	if err == nil || !fromCache || errors.Is(err, ErrAuth) || errors.Is(err, ErrQuotaExhausted) || ctx.Err() != nil {
+		return reqs, err
+	}
+	// Cached build metadata may have rotated upstream; refresh bootstrap once and retry.
+	c.invalidateBootstrapCache()
+	scriptSources, dataBuild, _, refreshErr := c.bootstrapCached(ctx, bootstrapSession)
+	if refreshErr != nil {
+		return nil, err
+	}
+	return c.getChatRequirements(ctx, reqSession, accessToken, scriptSources, dataBuild)
+}
+
+func (c *Client) bootstrapCached(ctx context.Context, session tlsclient.HttpClient) ([]string, string, bool, error) {
+	c.bootstrapMu.RLock()
+	if (len(c.bootstrapSources) > 0 || c.bootstrapBuild != "") && time.Now().Before(c.bootstrapExpiresAt) {
+		sources := append([]string(nil), c.bootstrapSources...)
+		build := c.bootstrapBuild
+		savedBytes := c.bootstrapBytes
+		c.bootstrapMu.RUnlock()
+		c.recordDirectSaved("bootstrap", savedBytes)
+		return sources, build, true, nil
+	}
+	c.bootstrapMu.RUnlock()
+
+	if err := ctx.Err(); err != nil {
+		return nil, "", false, err
+	}
+	val, err, _ := c.bootstrapFlight.Do("bootstrap", func() (any, error) {
+		c.bootstrapMu.RLock()
+		if (len(c.bootstrapSources) > 0 || c.bootstrapBuild != "") && time.Now().Before(c.bootstrapExpiresAt) {
+			res := bootstrapResult{sources: append([]string(nil), c.bootstrapSources...), dataBuild: c.bootstrapBuild}
+			c.bootstrapMu.RUnlock()
+			return res, nil
+		}
+		c.bootstrapMu.RUnlock()
+
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		sources, build, bodyLen, fetchErr := c.bootstrapFresh(fetchCtx, session)
+		if fetchErr != nil {
+			return nil, fetchErr
+		}
+		if len(sources) > 0 || build != "" {
+			c.bootstrapMu.Lock()
+			c.bootstrapSources = append([]string(nil), sources...)
+			c.bootstrapBuild = build
+			c.bootstrapBytes = bodyLen
+			c.bootstrapExpiresAt = time.Now().Add(bootstrapCacheTTL)
+			c.bootstrapMu.Unlock()
+		}
+		return bootstrapResult{sources: sources, dataBuild: build}, nil
+	})
+	if err != nil {
+		return nil, "", false, err
+	}
+	res := val.(bootstrapResult)
+	return append([]string(nil), res.sources...), res.dataBuild, false, nil
+}
+
+func (c *Client) bootstrapFresh(ctx context.Context, session tlsclient.HttpClient) ([]string, string, int64, error) {
 	req, err := http.NewRequest(http.MethodGet, baseURL+"/", nil)
 	if err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	req = req.WithContext(ctx)
 	req.Header = http.Header{
@@ -990,17 +1184,18 @@ func (c *Client) bootstrap(ctx context.Context, session tlsclient.HttpClient) ([
 	}
 	resp, err := session.Do(req)
 	if err != nil {
-		return nil, "", fmt.Errorf("%w: %v", ErrTemporaryUpstream, err)
+		return nil, "", 0, fmt.Errorf("%w: %v", ErrTemporaryUpstream, err)
 	}
 	body, err := readResponseBody(resp, "bootstrap")
 	if err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
+	c.recordProxy("bootstrap", 0, int64(len(body)))
 	if err := ensureOK(resp.StatusCode, body, "bootstrap"); err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	sources, dataBuild := parsePOWResources(string(body))
-	return sources, dataBuild, nil
+	return sources, dataBuild, int64(len(body)), nil
 }
 
 func (c *Client) getChatRequirements(ctx context.Context, session tlsclient.HttpClient, accessToken string, scriptSources []string, dataBuild string) (*chatRequirements, error) {
@@ -1023,6 +1218,7 @@ func (c *Client) getChatRequirements(ctx context.Context, session tlsclient.Http
 	if err != nil {
 		return nil, err
 	}
+	c.recordProxy("api", int64(len(reqBody)), int64(len(body)))
 	if err := ensureOK(resp.StatusCode, body, "chat_requirements_prepare", accessToken); err != nil {
 		return nil, err
 	}
@@ -1067,6 +1263,7 @@ func (c *Client) getChatRequirements(ctx context.Context, session tlsclient.Http
 	if err != nil {
 		return nil, err
 	}
+	c.recordProxy("api", int64(len(finalizeBody)), int64(len(body)))
 	if err := ensureOK(resp.StatusCode, body, "chat_requirements_finalize", accessToken); err != nil {
 		return nil, err
 	}
@@ -1231,6 +1428,7 @@ func (c *Client) createFileEntry(ctx context.Context, session tlsclient.HttpClie
 	if err != nil {
 		return nil, err
 	}
+	c.recordProxy("api", int64(len(body)), int64(len(respBody)))
 	if err := ensureOK(resp.StatusCode, respBody, "file_create", accessToken); err != nil {
 		return nil, err
 	}
@@ -1281,6 +1479,7 @@ func (c *Client) uploadRawFile(ctx context.Context, session tlsclient.HttpClient
 	if err := ensureOK(resp.StatusCode, body, "file_upload"); err != nil {
 		return err
 	}
+	c.recordDirectSaved("upload", int64(len(data)))
 	return nil
 }
 
@@ -1325,8 +1524,11 @@ func (c *Client) processUploadStream(ctx context.Context, session tlsclient.Http
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 1024*32), 1024*1024)
 	libraryFileID := ""
+	var streamRx int64
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+		rawLine := scanner.Bytes()
+		streamRx += int64(len(rawLine) + 1)
+		line := strings.TrimSpace(string(rawLine))
 		if line == "" {
 			continue
 		}
@@ -1343,6 +1545,7 @@ func (c *Client) processUploadStream(ctx context.Context, session tlsclient.Http
 			break
 		}
 	}
+	c.recordProxy("api", int64(len(body)), streamRx)
 	if err := scanner.Err(); err != nil {
 		return "", wrapTemporaryResponseError("file_process_upload", err)
 	}
@@ -1435,6 +1638,7 @@ func (c *Client) prepareImageConversation(ctx context.Context, session tlsclient
 	if err != nil {
 		return "", err
 	}
+	c.recordProxy("api", int64(len(body)), int64(len(respBody)))
 	if err := ensureOK(resp.StatusCode, respBody, "image_prepare", accessToken); err != nil {
 		return "", err
 	}
@@ -1513,6 +1717,10 @@ func (c *Client) startImageGeneration(ctx context.Context, session tlsclient.Htt
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 1024*1024), 8*1024*1024)
 	var chunks []string
+	var sseRx int64
+	defer func() {
+		c.recordProxy("api", int64(len(body)), sseRx)
+	}()
 	sseStart := time.Now()
 	// Watchdog: once the conversation id is known, the stream may go silent
 	// without ever emitting the async marker, leaving scanner.Scan() blocked on
@@ -1537,6 +1745,7 @@ func (c *Client) startImageGeneration(ctx context.Context, session tlsclient.Htt
 	}()
 	for scanner.Scan() {
 		line := scanner.Text()
+		sseRx += int64(len(line) + 1)
 		if !strings.HasPrefix(line, "data:") {
 			continue
 		}
@@ -1629,6 +1838,7 @@ func (c *Client) getConversation(ctx context.Context, session tlsclient.HttpClie
 	if err != nil {
 		return nil, err
 	}
+	c.recordProxy("poll", 0, int64(len(body)))
 	if err := ensureOK(resp.StatusCode, body, "conversation_get", accessToken); err != nil {
 		var reply *providerHTTPError
 		if errors.As(err, &reply) && reply.status == stdhttp.StatusTooManyRequests {
@@ -1681,7 +1891,7 @@ func (c *Client) pollForImage(ctx context.Context, session tlsclient.HttpClient,
 	sedimentIDs := dropIDs(append([]string{}, initialSedimentIDs...), refIDs)
 	nextRead := time.Duration(0)
 	if !recovering {
-		nextRead = 8 * time.Second
+		nextRead = 20 * time.Second
 		if len(fileIDs) > 0 {
 			nextRead = 2 * time.Second
 		}
@@ -1796,7 +2006,7 @@ func (c *Client) pollForImage(ctx context.Context, session tlsclient.HttpClient,
 				return fileIDs, sedimentIDs, nil
 			}
 		}
-		nextRead = 5 * time.Second
+		nextRead = 12 * time.Second
 		if recovering || time.Since(start) >= 90*time.Second {
 			nextRead = 20 * time.Second
 		}
@@ -1879,6 +2089,7 @@ func (c *Client) fetchDownloadURL(ctx context.Context, session tlsclient.HttpCli
 	if err != nil {
 		return "", err
 	}
+	c.recordProxy("api", 0, int64(len(body)))
 	if err := ensureOK(resp.StatusCode, body, "file_download_url", accessToken); err != nil {
 		return "", err
 	}
@@ -1928,6 +2139,7 @@ func (c *Client) resolveImageURLs(ctx context.Context, session tlsclient.HttpCli
 			lastErr = readErr
 			continue
 		}
+		c.recordProxy("api", 0, int64(len(body)))
 		if err := ensureOK(resp.StatusCode, body, "file_download_url", accessToken); err != nil {
 			lastErr = err
 			continue
@@ -1954,30 +2166,17 @@ func (c *Client) resolveImageURLs(ctx context.Context, session tlsclient.HttpCli
 	return urls, nil
 }
 
-func (c *Client) downloadBytes(ctx context.Context, session tlsclient.HttpClient, accessToken string, urls []string) ([][]byte, error) {
+func (c *Client) downloadBytes(ctx context.Context, _ tlsclient.HttpClient, accessToken string, urls []string) ([][]byte, error) {
 	out := make([][]byte, 0, len(urls))
 	for _, rawURL := range urls {
-		req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+		stream, _, err := c.OpenAsset(ctx, accessToken, rawURL)
 		if err != nil {
 			return nil, err
 		}
-		req = req.WithContext(ctx)
-		// Mirror Python's session.get(url): the resolved download_url is a
-		// backend-api stream that requires the same default headers as every
-		// other call — crucially Authorization. Without it the fetch 403s with
-		// {"detail":"File stream access denied."}.
-		req.Header = c.baseHeaders(accessToken)
-		req.Header.Set("accept", "*/*")
-		resp, err := session.Do(req)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrTemporaryUpstream, err)
-		}
-		body, readErr := readResponseBody(resp, "image_download")
+		body, readErr := io.ReadAll(stream)
+		_ = stream.Close()
 		if readErr != nil {
-			return nil, readErr
-		}
-		if err := ensureOK(resp.StatusCode, body, "image_download", accessToken); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: image_download: %v", ErrTemporaryUpstream, readErr)
 		}
 		if len(body) > 0 {
 			out = append(out, body)

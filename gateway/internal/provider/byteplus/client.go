@@ -170,7 +170,9 @@ type Client struct {
 }
 
 func NewClient(proxy string) *Client {
-	return &Client{EgressConfig: proxypool.NewEgressConfig(proxy)}
+	c := &Client{EgressConfig: proxypool.NewEgressConfig(proxy)}
+	c.EgressConfig.SetTrafficProvider("byteplus")
+	return c
 }
 
 func (c *Client) egressProxy(account string) string {

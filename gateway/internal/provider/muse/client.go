@@ -60,7 +60,9 @@ type Client struct {
 }
 
 func NewClient(proxy string) *Client {
-	return &Client{EgressConfig: proxypool.NewEgressConfig(proxy), deviceID: uuid.NewString()}
+	c := &Client{EgressConfig: proxypool.NewEgressConfig(proxy), deviceID: uuid.NewString()}
+	c.EgressConfig.SetTrafficProvider("muse")
+	return c
 }
 
 func (c *Client) baseOrigin() string {

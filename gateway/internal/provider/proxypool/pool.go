@@ -281,6 +281,7 @@ func fetchEndpoints(ctx context.Context, endpoint string, count int) []string {
 }
 
 func splitLines(body string) []string {
+	body = strings.ReplaceAll(body, `\r\n`, "\n")
 	body = strings.ReplaceAll(body, "\r\n", "\n")
 	body = strings.ReplaceAll(body, "\r", "\n")
 	return strings.Split(body, "\n")

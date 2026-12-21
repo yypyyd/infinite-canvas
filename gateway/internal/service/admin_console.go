@@ -14,6 +14,7 @@ import (
 
 	"github.com/yypyyd/infinite-canvas/gateway/internal/config"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/model"
+	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/proxypool"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/repo"
 
 	"gorm.io/gorm"
@@ -187,6 +188,7 @@ func (s *AdminConsoleService) Overview(ctx context.Context) (map[string]any, err
 		"totals":   totals,
 		"last_24h": window, "hourly": hourly, "top_models": topModels,
 		"failures": failures, "provider_health": providerHealth,
+		"proxy_traffic": proxypool.TrafficSnapshot(),
 	}, nil
 }
 

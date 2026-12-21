@@ -38,6 +38,24 @@ const modalityLabels: Record<string, string> = { image: "图片", video: "视频
 type ExternalChannelRow = AdminModelChannel & { _index: number; _rowKey: string };
 type ModelSelectTabKey = "new" | "current";
 
+function formatTrafficBytes(bytes?: number) {
+    const n = Number(bytes || 0);
+    if (n <= 0) return "0 B";
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+    return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+const trafficStageLabels: Record<string, string> = {
+    asset: "成图下载",
+    poll: "轮询对话",
+    bootstrap: "首页缓存",
+    api: "控制接口",
+    upload: "参考图上传",
+    http: "HTTP 请求",
+};
+
 export default function AdminModelsPage() {
     const token = useUserStore((state) => state.token);
     const { message, modal } = App.useApp();
@@ -648,6 +666,47 @@ export default function AdminModelsPage() {
                                 </Space>
                             </Flex>
                             {poolChannels.error ? <Alert type="warning" showIcon className="!mb-3" message="无法读取内置账号池，号池平台暂不显示" /> : null}
+                            {poolChannels.proxyTraffic ? (
+                                <Alert
+                                    type="info"
+                                    className="!mb-3"
+                                    message={
+                                        <Flex justify="space-between" align="center" gap={12} wrap>
+                                            <Flex align="center" gap={12} wrap>
+                                                <span>
+                                                    本进程代理流量：<strong>{formatTrafficBytes(poolChannels.proxyTraffic.proxy_bytes)}</strong>（{poolChannels.proxyTraffic.proxy_requests} 次代理请求）
+                                                </span>
+                                                <Typography.Text type="secondary">
+                                                    直连 / 缓存省下 <strong>{formatTrafficBytes(poolChannels.proxyTraffic.direct_saved_bytes)}</strong>（{poolChannels.proxyTraffic.direct_requests} 次）
+                                                </Typography.Text>
+                                                {(poolChannels.proxyTraffic.providers || []).map((item) => (
+                                                    <Tag key={item.provider} className="!m-0">
+                                                        {item.provider}: 代理 {formatTrafficBytes(item.proxy_bytes)}
+                                                        {item.direct_bytes > 0 ? ` · 省 ${formatTrafficBytes(item.direct_bytes)}` : ""}
+                                                    </Tag>
+                                                ))}
+                                            </Flex>
+                                            <Typography.Text type="secondary" className="text-xs">
+                                                统计始于 {poolChannels.proxyTraffic.started_at?.replace("T", " ").replace("Z", " UTC")}
+                                            </Typography.Text>
+                                        </Flex>
+                                    }
+                                    description={
+                                        poolChannels.proxyTraffic.providers?.some((p) => p.stages && Object.keys(p.stages).length > 0) ? (
+                                            <Flex gap={12} wrap className="mt-1 text-xs">
+                                                {poolChannels.proxyTraffic.providers.flatMap((p) =>
+                                                    Object.entries(p.stages || {}).map(([stage, stat]) => (
+                                                        <span key={`${p.provider}-${stage}`}>
+                                                            {p.provider}/{trafficStageLabels[stage] || stage}: 代理 {formatTrafficBytes(stat.proxy_bytes)}
+                                                            {stat.direct_bytes > 0 ? ` / 直连省 ${formatTrafficBytes(stat.direct_bytes)}` : ""}
+                                                        </span>
+                                                    )),
+                                                )}
+                                            </Flex>
+                                        ) : undefined
+                                    }
+                                />
+                            ) : null}
                             <Table<PoolChannelRow>
                                 rowKey="provider"
                                 loading={isSaving || poolChannels.loading}
@@ -724,15 +783,21 @@ export default function AdminModelsPage() {
                                     },
                                     {
                                         title: "代理 / 提取 API",
-                                        width: 220,
+                                        width: 240,
                                         render: (_, row) => (
-                                            <Flex vertical>
+                                            <Flex vertical gap={2}>
                                                 <Typography.Text className="text-xs" ellipsis={{ tooltip: row.proxy || "默认代理" }}>
                                                     {row.proxy || "默认代理"}
                                                 </Typography.Text>
                                                 <Typography.Text type="secondary" className="text-xs" ellipsis={{ tooltip: row.extractApi || "默认提取 API" }}>
                                                     {row.extractApi || "默认提取 API"}
                                                 </Typography.Text>
+                                                {row.traffic ? (
+                                                    <Typography.Text type="secondary" className="text-xs">
+                                                        代理 {formatTrafficBytes(row.traffic.proxy_bytes)}
+                                                        {row.traffic.direct_bytes > 0 ? ` · 省 ${formatTrafficBytes(row.traffic.direct_bytes)}` : ""}
+                                                    </Typography.Text>
+                                                ) : null}
                                             </Flex>
                                         ),
                                     },

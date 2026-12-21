@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { ACCOUNT_PROVIDERS } from "@/lib/gateway/models";
 import { patchAdminModelSource, type AdminBuiltinProviderSource, type AdminModelOverview, type AdminPoolModelAlias } from "@/services/api/admin";
-import { gatewayApi, type GatewayModel, type GatewayRoute } from "@/services/api/gateway";
+import { gatewayApi, type GatewayModel, type GatewayProviderProxyTraffic, type GatewayRoute } from "@/services/api/gateway";
 import { providerLabels, useGatewayAction, useGatewayQuery } from "../../account-pool/use-gateway";
 
 export type PoolChannelRow = {
@@ -24,6 +24,7 @@ export type PoolChannelRow = {
     /** provider_health buckets: active / quota / disabled / dead / pending */
     health: Record<string, number>;
     models: { id: string; name: string; enabled: boolean; route: GatewayRoute }[];
+    traffic?: GatewayProviderProxyTraffic;
 };
 
 /** Loads the gateway state that turns each pool provider into one channel row. */
@@ -34,6 +35,7 @@ export function usePoolChannels() {
     const rows = useMemo<PoolChannelRow[]>(() => {
         const data = settings.data?.data;
         const health = overview.data?.provider_health || {};
+        const trafficMap = new Map((overview.data?.proxy_traffic?.providers || []).map((item) => [item.provider, item]));
         const providers = (ACCOUNT_PROVIDERS as string[]).filter((pool) => data?.providers_enabled?.[pool] !== undefined || health[pool]);
         return providers.map((provider) => {
             const counts = health[provider] || {};
@@ -59,11 +61,12 @@ export function usePoolChannels() {
                 models: (models.data?.data || []).flatMap((model: GatewayModel) =>
                     model.routes.filter((route) => route.provider === provider).map((route) => ({ id: model.id, name: model.name || model.id, enabled: model.enabled && route.enabled, route })),
                 ),
+                traffic: trafficMap.get(provider),
             };
         });
     }, [settings.data, models.data, overview.data]);
     const reload = () => Promise.all([settings.refetch(), models.refetch(), overview.refetch()]);
-    return { rows, loading: settings.isLoading || models.isLoading, error: settings.isError || models.isError, reload, settings: settings.data?.data };
+    return { rows, loading: settings.isLoading || models.isLoading, error: settings.isError || models.isError, reload, settings: settings.data?.data, proxyTraffic: overview.data?.proxy_traffic };
 }
 
 type DrawerProps = {

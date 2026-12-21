@@ -564,3 +564,38 @@ func GetUserProjectByID(organizationID, projectID string) (model.UserProject, bo
 	}
 	return item, err == nil, err
 }
+
+func ResetInFlightDramaStatuses(organizationID, projectID, episodeID, timestamp string) error {
+	db, err := DB()
+	if err != nil {
+		return err
+	}
+	return transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
+		if projectID != "" {
+			if err := tx.Model(&model.DramaAsset{}).
+				Where("organization_id = ? AND project_id = ? AND status = ? AND image_storage_key = ''", organizationID, projectID, "generating").
+				Updates(map[string]any{"status": "idle", "updated_at": timestamp}).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&model.DramaAsset{}).
+				Where("organization_id = ? AND project_id = ? AND status = ? AND image_storage_key <> ''", organizationID, projectID, "generating").
+				Updates(map[string]any{"status": "ready", "updated_at": timestamp}).Error; err != nil {
+				return err
+			}
+		}
+		if episodeID != "" {
+			inFlight := []string{"keyframe_running", "video_running", "inspecting"}
+			if err := tx.Model(&model.DramaShot{}).
+				Where("organization_id = ? AND episode_id = ? AND status IN ? AND video_storage_key = ''", organizationID, episodeID, inFlight).
+				Updates(map[string]any{"status": "pending", "updated_at": timestamp}).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&model.DramaShot{}).
+				Where("organization_id = ? AND episode_id = ? AND status IN ? AND video_storage_key <> ''", organizationID, episodeID, inFlight).
+				Updates(map[string]any{"status": "ready", "updated_at": timestamp}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

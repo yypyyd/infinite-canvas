@@ -93,6 +93,20 @@ function stageIndex(stage: DramaPipelineStage): number {
     return PIPELINE_STEPS.findIndex((s) => s.key === stage);
 }
 
+function elapsedSecondsSince(iso?: string, nowMs = Date.now()): number {
+    if (!iso) return 0;
+    const ts = Date.parse(iso);
+    if (!Number.isFinite(ts)) return 0;
+    return Math.max(0, Math.floor((nowMs - ts) / 1000));
+}
+
+function formatElapsed(sec: number): string {
+    if (sec < 60) return `${sec}s`;
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}分${s < 10 ? "0" : ""}${s}秒`;
+}
+
 export default function DramaStudioPage() {
     const params = useParams<{ id: string }>();
     const router = useRouter();
@@ -114,6 +128,7 @@ export default function DramaStudioPage() {
     const [scriptExpanded, setScriptExpanded] = useState(true);
     const [loading, setLoading] = useState(true);
     const [busyKey, setBusyKey] = useState<string | null>(null);
+    const [nowMs, setNowMs] = useState(() => Date.now());
 
     const [projectModalOpen, setProjectModalOpen] = useState(false);
     const [assetModalOpen, setAssetModalOpen] = useState(false);
@@ -174,6 +189,14 @@ export default function DramaStudioPage() {
         return () => clearInterval(timer);
     }, [episode, loadEpisode]);
 
+    const hasInFlight = episode?.status === "running" || assets.some((a) => a.status === "generating") || shots.some((s) => s.status === "keyframe_running" || s.status === "video_running" || s.status === "inspecting");
+
+    useEffect(() => {
+        if (!hasInFlight) return;
+        const timer = setInterval(() => setNowMs(Date.now()), 1000);
+        return () => clearInterval(timer);
+    }, [hasInFlight]);
+
     const assetsById = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
     const selectedShot = useMemo(() => shots.find((s) => s.id === selectedShotId) || null, [selectedShotId, shots]);
 
@@ -204,6 +227,7 @@ export default function DramaStudioPage() {
         try {
             const updated = await cancelDramaEpisodePipeline(episode.id);
             setEpisode(updated);
+            await loadEpisode(episode.id, true);
             message.info("已停止后台流水线，已完成的分镜已保留");
         } catch (error) {
             message.error(error instanceof Error ? error.message : "停止失败");
@@ -592,16 +616,35 @@ export default function DramaStudioPage() {
                                                     {asset.locked ? <Lock className="size-3 shrink-0 text-primary" /> : null}
                                                     {asset.refAudioStorageKey ? <Mic className="size-3 shrink-0 text-emerald-500" /> : null}
                                                 </div>
-                                                <span className="truncate text-[11px] text-muted-foreground">
-                                                    {asset.kind === "character" ? "角色" : asset.kind === "scene" ? "场景" : "道具"} · {asset.imageStorageKey ? "已定妆" : asset.status === "generating" ? "生成中" : "待定妆"}
-                                                </span>
+                                                <Tooltip title={asset.status === "failed" && asset.errorMessage ? asset.errorMessage : undefined}>
+                                                    <span className={cn("truncate text-[11px]", asset.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
+                                                        {asset.kind === "character" ? "角色" : asset.kind === "scene" ? "场景" : "道具"} ·{" "}
+                                                        {asset.imageStorageKey
+                                                            ? "已定妆"
+                                                            : asset.status === "generating"
+                                                              ? `生成中 ${formatElapsed(elapsedSecondsSince(asset.updatedAt, nowMs))}`
+                                                              : asset.status === "failed"
+                                                                ? "生成失败（点右侧重试）"
+                                                                : "待定妆"}
+                                                    </span>
+                                                </Tooltip>
                                             </div>
-                                            <div className="flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100" onClick={(e) => e.stopPropagation()}>
-                                                {!asset.imageStorageKey ? (
-                                                    <Tooltip title="生成定妆锚点图">
-                                                        <Button size="small" type="text" icon={<Sparkles className="size-3.5 text-primary" />} loading={busyKey === `asset:${asset.id}`} onClick={() => void handleQuickGenAsset(asset.id)} />
-                                                    </Tooltip>
-                                                ) : null}
+                                            <div
+                                                className={cn(
+                                                    "flex items-center gap-0.5 transition",
+                                                    asset.status === "failed" || (asset.status === "generating" && elapsedSecondsSince(asset.updatedAt, nowMs) >= 90) ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+                                                )}
+                                                onClick={(e) => e.stopPropagation()}
+                                            >
+                                                <Tooltip title={asset.status === "generating" ? "强制重新生成（换号重试）" : asset.imageStorageKey ? "重绘定妆图" : "生成定妆锚点图"}>
+                                                    <Button
+                                                        size="small"
+                                                        type="text"
+                                                        icon={asset.status === "generating" || asset.status === "failed" ? <RefreshCw className="size-3.5 text-primary" /> : <Sparkles className="size-3.5 text-primary" />}
+                                                        loading={busyKey === `asset:${asset.id}`}
+                                                        onClick={() => void handleQuickGenAsset(asset.id)}
+                                                    />
+                                                </Tooltip>
                                                 <Popconfirm
                                                     title={`删除设定「${asset.name}」？`}
                                                     onConfirm={() => {
@@ -775,7 +818,11 @@ export default function DramaStudioPage() {
                                                                     尾帧接力
                                                                 </Tag>
                                                             ) : null}
-                                                            {shotBusy ? <Tag color="processing">执行中</Tag> : null}
+                                                            {shotBusy ? (
+                                                                <Tag color="processing">
+                                                                    {shot.status === "keyframe_running" ? "出首帧" : shot.status === "video_running" ? "拍视频" : "质检"} {formatElapsed(elapsedSecondsSince(shot.updatedAt, nowMs))}
+                                                                </Tag>
+                                                            ) : null}
                                                             {shot.status === "failed" ? <Tag color="error">失败</Tag> : null}
                                                             {shot.inspectStatus === "passed" ? <Tag color="success">{shot.inspectVerdict === "trim" ? "已裁切" : "质检通过"}</Tag> : null}
                                                             {shot.inspectStatus === "needs_revision" ? <Tag color="warning">建议重拍</Tag> : null}

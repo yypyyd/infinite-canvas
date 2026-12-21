@@ -621,22 +621,37 @@ func SelectDramaShotTake(user model.AuthUser, shotID, takeID string) (model.Dram
 	return shot, nil
 }
 
-// runDramaMediaGeneration 复用与画布 Agent 完全一致的进程内 /api/v1 生成主路径、幂等键、扣费归档与终态订阅。
+const (
+	dramaImageAttemptTimeout = 4 * time.Minute
+	dramaVideoAttemptTimeout = 15 * time.Minute
+)
+
+var errDramaStepTimeout = errors.New("drama media attempt timeout")
+
+// runDramaMediaGeneration 复用与画布 Agent 完全一致的进程内 /api/v1 生成主路径、幂等键、扣费归档与终态订阅；
+// 增加单步超时保护：内置号池任务超时后自动向号池中止并退还算力（若刚好完成则直接接收成果），避免单个卡死任务阻塞整集长达 40 分钟。
 func runDramaMediaGeneration(ctx context.Context, user model.AuthUser, requestID string, spec agentMediaSpec) (string, []string, error) {
 	if AgentAIRequester == nil {
 		return "", nil, safeMessageError{message: "生成服务尚未初始化"}
 	}
+	stepTimeout := dramaImageAttemptTimeout
+	if spec.Media.Type == "video" {
+		stepTimeout = dramaVideoAttemptTimeout
+	}
+	stepCtx, cancelStep := context.WithTimeout(ctx, stepTimeout)
+	defer cancelStep()
+
 	_, responded, err := repository.GetGenerationTaskByRequest(user.OrganizationID, user.ID, requestID)
 	if err != nil {
 		return "", nil, err
 	}
 	var response <-chan []byte
 	if !responded {
-		body, contentType, err := spec.body(ctx, user.OrganizationID)
+		body, contentType, err := spec.body(stepCtx, user.OrganizationID)
 		if err != nil {
 			return "", nil, err
 		}
-		response = requestAgentAI(ctx, user, spec.Path, contentType, requestID, body)
+		response = requestAgentAI(stepCtx, user, spec.Path, contentType, requestID, body)
 	}
 	taskNotify, unsubscribeTask := subscribeGenerationTask(requestID)
 	defer unsubscribeTask()
@@ -662,12 +677,66 @@ func runDramaMediaGeneration(ctx context.Context, user model.AuthUser, requestID
 		select {
 		case <-ctx.Done():
 			return "", nil, ctx.Err()
+		case <-stepCtx.Done():
+			// Step timed out (parent ctx still alive): try clean abandon on built-in pool task (or claim late result if just finished).
+			if taskID, keys, recovered := settleTimedOutDramaTask(user.OrganizationID, user.ID, requestID, stepTimeout); recovered {
+				return taskID, keys, nil
+			}
+			label := "图片"
+			if spec.Media.Type == "video" {
+				label = "视频"
+			}
+			return "", nil, fmt.Errorf("%w: %s生成超过 %d 分钟未返回", errDramaStepTimeout, label, int(stepTimeout/time.Minute))
 		case body := <-response:
 			message, responded, response = agentAIResponseError(body), true, nil
 		case <-taskNotify:
 		case <-ticker.C:
 		}
 	}
+}
+
+// settleTimedOutDramaTask 在单步超时时尝试清理内置号池僵尸任务并返还算力；若号池恰好已出图则直接归档返回，不浪费已扣算力。
+func settleTimedOutDramaTask(organizationID, userID, requestID string, timeout time.Duration) (string, []string, bool) {
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	task, exists, err := repository.GetGenerationTaskByRequest(organizationID, userID, requestID)
+	if err != nil || !exists {
+		return "", nil, false
+	}
+	if task.Status == model.GenerationTaskStatusSuccess && len(task.StorageKeys) > 0 {
+		return task.ID, task.StorageKeys, true
+	}
+	if task.Status != model.GenerationTaskStatusRunning || !IsBuiltinPoolTask(task) {
+		return "", nil, false
+	}
+	backend := currentPoolTasks()
+	if backend == nil {
+		return "", nil, false
+	}
+	if task.Modality == "image" {
+		abandoned, abandonErr := backend.AbandonImageTask(cleanupCtx, task.RequestID)
+		if abandonErr == nil && stringField(abandoned, "status") == "completed" {
+			deliverPoolImage(cleanupCtx, task, abandoned, poolImageFinalDeadline+time.Hour)
+			if refreshed, ok, _ := repository.GetGenerationTaskByRequest(organizationID, userID, requestID); ok && refreshed.Status == model.GenerationTaskStatusSuccess && len(refreshed.StorageKeys) > 0 {
+				return refreshed.ID, refreshed.StorageKeys, true
+			}
+		}
+		if abandonErr == nil || isPoolTaskNotFound(abandonErr) {
+			finishPoolTask(task, model.GenerationTaskStatusFailed, fmt.Sprintf("漫剧单步生图超过 %d 分钟未完成，已自动中止并返还算力", int(timeout/time.Minute)))
+		}
+		return "", nil, false
+	}
+	if task.Modality == "video" && task.UpstreamTaskID != "" {
+		if _, abandonErr := backend.AbandonVideoJob(cleanupCtx, task.UpstreamTaskID); abandonErr == nil || isPoolTaskNotFound(abandonErr) {
+			if settled, _ := reconcileRunningVideoTask(cleanupCtx, task); settled {
+				if refreshed, ok, _ := repository.GetGenerationTaskByRequest(organizationID, userID, requestID); ok && refreshed.Status == model.GenerationTaskStatusSuccess && len(refreshed.StorageKeys) > 0 {
+					return refreshed.ID, refreshed.StorageKeys, true
+				}
+			}
+			finishPoolTask(task, model.GenerationTaskStatusFailed, fmt.Sprintf("漫剧单镜视频超过 %d 分钟未完成，已自动中止并返还算力", int(timeout/time.Minute)))
+		}
+	}
+	return "", nil, false
 }
 
 func buildDramaImageSpec(settings model.PublicSetting, imageModel, prompt, aspectRatio string, refStorageKeys []string) (agentMediaSpec, error) {
@@ -1414,7 +1483,7 @@ func ParseDramaEpisodeScript(ctx context.Context, user model.AuthUser, episodeID
 	sysPrompt := `你是资深全 AI 动态短剧导演与分镜统筹师。请把用户提供的单集剧本拆解为高密度、强爽感、画面连贯的影视分镜 JSON。
 
 严格遵守以下工业规则：
-1. 【跨集资产复用】：如果已有设定集里已经存在同名角色/场景/道具，必须直接复用它的 id 或 name，绝不要在 newAssets 里重复新建！只为本集新登场的角色、场景、关键道具创建 newAssets。
+1. 【跨集资产复用与精简建档】：如果已有设定集里已经存在同名角色/场景/道具，必须直接复用它的 id 或 name，绝不要在 newAssets 里重复新建！只为本集**核心出场人物（2–4 个）**与**核心场景（1–3 个）**建档；普通一闪而过的武器、路人、野生动物或背景物件直接写在分镜 visualPrompt 里即可，不要滥建道具资产（最多 1 个贯穿全剧的关键信物道具），避免拖慢全集出片速度。
 2. 【镜组时长规划】：全 AI 动态短剧优先使用 6–15 秒高密度镜组（严格落在模型允许区间 ` + fmt.Sprintf("%d–%d 秒", minDur, maxDur) + ` 内），一集通常拆成 4–8 个镜组，把同角色同一轮对话或连贯动作放进同一镜组，避免切太碎导致变声跳戏。
 3. 【同场景连续镜标记】：如果镜 N 与镜 N-1 在同一场景且动作时间紧接着延续，必须把 continueFromPrev 设为 true（系统会自动抽取上一镜尾帧接力续拍）；若切换了地点或时间跳跃，设为 false。
 4. 【视觉锁词】：newAssets 的 lockPrompt 必须用简洁精准的中文写清五官、发型、标志性服装配色（角色）或建筑空间、光线色调（场景），方便跨镜锁脸锁景。
@@ -1746,6 +1815,9 @@ func dramaErrMessage(err error) string {
 	}
 	if errors.Is(err, context.Canceled) {
 		return "任务已取消"
+	}
+	if errors.Is(err, errDramaStepTimeout) {
+		return strings.TrimPrefix(err.Error(), errDramaStepTimeout.Error()+": ")
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "任务执行超时"

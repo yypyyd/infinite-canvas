@@ -14,6 +14,7 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 - **6 阶段后台全自动流水线与重启续跑（`service/drama_pipeline.go`、`main.go`、`handler/drama.go`、`router/router.go`）**：
   - 粘贴剧本一键启动后台状态机：`①剧本拆解（跨集复用已有角色/场景并注入前情摘要） → ②设定集定妆与参考音生成 → ③跳切镜并行首帧 → ④分镜开拍（跳切并行、同场景 `continueFromPrev` 串行自动抽上一镜尾帧接力 + 可选 TTS 配音） → ⑤视觉质检与 FFmpeg `silencedetect` 音频对时（自动算 Trim 裁切点与分时字幕，硬伤自动重拍最多 1 次） → ⑥ 0 算力 FFmpeg 合成整集 MP4`。
   - 接入 90 秒租约与 `StartDramaPipelineWorker()` 断电/发版恢复，并支持随时停止、单镜锁定（跳过全自动重跑）与断点重试未完成镜头。
+  - **单步超时防卡死与自动换号重试（`service/drama.go`、`service/drama_pipeline.go`、`repository/drama.go`、`web/src/app/(user)/drama/[id]/page.tsx`）**：为单步生图设置 4 分钟超时、单镜视频设置 15 分钟超时；超时后对内置号池僵尸任务主动调用 `AbandonImageTask` / `AbandonVideoJob` 中止并退还算力（若刚好完成则直接接收成果不浪费），并在流水线内自动换新幂等键重试 1 次；幂等键绑定 `pipelineRunId`，点击停止/重试会自动重置残留 `generating`/`running` 状态并以新 `runId` 跳过已完成项、真正重试卡住或失败的资产与镜头；收紧剧本拆镜提示词减少滥建无关道具资产，前端实时显示设定与分镜已等待耗时，超过 90 秒或失败时常显一键强制重试按钮。
 - **无限画布精修双向打通（`service/drama_canvas.go`、`web/src/app/(user)/canvas/[id]/canvas-client-page.tsx`）**：
   - 单镜支持「送画布精修」，服务端自动生成含剧本、角色/场景母图、首帧、预填视频配置与当前视频节点的无限画布；在画布精修出新视频后，点击画布顶栏「回写漫剧分镜」或分镜卡片「回写画布」即可写入该分镜的新 Take 并 0 算力重新合片。
 - **漫剧工坊前端三栏工作台与顶栏入口（`web/src/constant/navigation-tools.ts`、`web/src/components/layout/app-top-nav.tsx`、`web/src/app/(user)/layout.tsx`、`web/src/app/robots.ts`、`web/src/services/api/drama.ts`、`web/src/app/(user)/drama/`）**：

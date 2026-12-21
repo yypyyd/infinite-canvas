@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -120,6 +121,7 @@ func CancelDramaEpisodePipeline(user model.AuthUser, episodeID string) (model.Dr
 	if err := repository.SaveDramaEpisode(ep, timestamp); err != nil {
 		return model.DramaEpisode{}, err
 	}
+	_ = repository.ResetInFlightDramaStatuses(user.OrganizationID, ep.ProjectID, ep.ID, timestamp)
 	return ep, nil
 }
 
@@ -195,13 +197,17 @@ func executeDramaEpisodePipeline(organizationID, userID, episodeID, runID string
 			}
 		}
 		msg := dramaErrMessage(err)
+		ts := now()
 		_, _ = repository.UpdateDramaEpisodePipeline(organizationID, episodeID, runID, map[string]any{
 			"status":               model.DramaEpisodeStatusFailed,
 			"pipeline_error":       msg,
 			"pipeline_message":     "执行中断：" + msg,
 			"pipeline_lease_token": "",
-			"updated_at":           now(),
+			"updated_at":           ts,
 		})
+		if curEp, ok, _ := repository.GetDramaEpisode(organizationID, episodeID); ok {
+			_ = repository.ResetInFlightDramaStatuses(organizationID, curEp.ProjectID, episodeID, ts)
+		}
 	}
 
 	defer func() {
@@ -258,15 +264,43 @@ func executeDramaEpisodePipeline(organizationID, userID, episodeID, runID string
 		}
 	}
 	if len(pendingAssets) > 0 {
-		if !setStage(model.DramaPipelineStageAssets, fmt.Sprintf("② 正在批量生成 %d 个新角色与场景锚点图...", len(pendingAssets))) {
+		totalAssets := len(pendingAssets)
+		if !setStage(model.DramaPipelineStageAssets, fmt.Sprintf("② 正在批量生成 %d 个新角色与场景锚点图（0 / %d）...", totalAssets, totalAssets)) {
 			return
 		}
-		if err := runBoundedParallel(ctx, dramaImageConcurrency, pendingAssets, func(ctx context.Context, asset model.DramaAsset) error {
-			reqID := fmt.Sprintf("drama:%s:asset:%s", episodeID, asset.ID)
-			_, err := GenerateDramaAssetImage(ctx, user, asset.ID, reqID)
-			return err
-		}); err != nil {
-			failPipeline(err)
+		var assetMu sync.Mutex
+		doneAssets := 0
+		var failedAssets []string
+		_ = runBoundedParallel(ctx, dramaImageConcurrency, pendingAssets, func(ctx context.Context, asset model.DramaAsset) error {
+			var lastErr error
+			for attempt := 0; attempt < 2; attempt++ {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				reqID := fmt.Sprintf("drama:%s:asset:%s:a%d", runID, asset.ID, attempt)
+				_, lastErr = GenerateDramaAssetImage(ctx, user, asset.ID, reqID)
+				if lastErr == nil {
+					break
+				}
+				if !dramaPipelineShouldRetry(lastErr) {
+					break
+				}
+			}
+			assetMu.Lock()
+			if lastErr != nil {
+				failedAssets = append(failedAssets, fmt.Sprintf("%s（%s）", asset.Name, dramaErrMessage(lastErr)))
+			} else {
+				doneAssets++
+				setStage(model.DramaPipelineStageAssets, fmt.Sprintf("② 正在生成角色与场景锚点图（已完成 %d / %d）...", doneAssets, totalAssets))
+			}
+			assetMu.Unlock()
+			return nil
+		})
+		if ctx.Err() != nil {
+			return
+		}
+		if len(failedAssets) > 0 {
+			failPipeline(safeMessageError{message: fmt.Sprintf("有 %d 个设定锚点图生成失败（已完成 %d/%d，可直接点击继续重试）：%s", len(failedAssets), doneAssets, totalAssets, strings.Join(failedAssets, "；"))})
 			return
 		}
 	}
@@ -302,15 +336,43 @@ func executeDramaEpisodePipeline(organizationID, userID, episodeID, runID string
 		pendingKeyframes = append(pendingKeyframes, s)
 	}
 	if len(pendingKeyframes) > 0 {
-		if !setStage(model.DramaPipelineStageKeyframes, fmt.Sprintf("③ 正在并行生成 %d 个分镜首帧锚点图...", len(pendingKeyframes))) {
+		totalKF := len(pendingKeyframes)
+		if !setStage(model.DramaPipelineStageKeyframes, fmt.Sprintf("③ 正在并行生成 %d 个分镜首帧锚点图（0 / %d）...", totalKF, totalKF)) {
 			return
 		}
-		if err := runBoundedParallel(ctx, dramaImageConcurrency, pendingKeyframes, func(ctx context.Context, s model.DramaShot) error {
-			reqID := fmt.Sprintf("drama:%s:kf:%s", episodeID, s.ID)
-			_, err := GenerateDramaShotKeyframe(ctx, user, s.ID, "auto", reqID)
-			return err
-		}); err != nil {
-			failPipeline(err)
+		var kfMu sync.Mutex
+		doneKF := 0
+		var failedKF []string
+		_ = runBoundedParallel(ctx, dramaImageConcurrency, pendingKeyframes, func(ctx context.Context, s model.DramaShot) error {
+			var lastErr error
+			for attempt := 0; attempt < 2; attempt++ {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				reqID := fmt.Sprintf("drama:%s:kf:%s:a%d", runID, s.ID, attempt)
+				_, lastErr = GenerateDramaShotKeyframe(ctx, user, s.ID, "auto", reqID)
+				if lastErr == nil {
+					break
+				}
+				if !dramaPipelineShouldRetry(lastErr) {
+					break
+				}
+			}
+			kfMu.Lock()
+			if lastErr != nil {
+				failedKF = append(failedKF, fmt.Sprintf("%s（%s）", s.Title, dramaErrMessage(lastErr)))
+			} else {
+				doneKF++
+				setStage(model.DramaPipelineStageKeyframes, fmt.Sprintf("③ 正在生成分镜首帧（已完成 %d / %d）...", doneKF, totalKF))
+			}
+			kfMu.Unlock()
+			return nil
+		})
+		if ctx.Err() != nil {
+			return
+		}
+		if len(failedKF) > 0 {
+			failPipeline(safeMessageError{message: fmt.Sprintf("有 %d 个分镜首帧失败（已完成 %d/%d，可直接点击继续重试）：%s", len(failedKF), doneKF, totalKF, strings.Join(failedKF, "；"))})
 			return
 		}
 	}
@@ -354,7 +416,7 @@ func executeDramaEpisodePipeline(organizationID, userID, episodeID, runID string
 			// Generate TTS dubbing if TTS mode & dialogue present
 			audioMode := firstPricingNonEmpty(current.AudioMode, project.VoiceMode, "native")
 			if audioMode == "tts" && !current.Locked && current.AudioStorageKey == "" && cleanDramaDialogueText(current.Dialogue) != "" && models.AudioModel != "" {
-				ttsReqID := fmt.Sprintf("drama:%s:tts:%s", episodeID, current.ID)
+				ttsReqID := fmt.Sprintf("drama:%s:tts:%s", runID, current.ID)
 				if updated, ttsErr := GenerateDramaShotAudio(ctx, user, current.ID, "auto", ttsReqID); ttsErr == nil {
 					current = updated
 				}
@@ -373,8 +435,18 @@ func executeDramaEpisodePipeline(organizationID, userID, episodeID, runID string
 					}
 				}
 			}
-			vidReqID := fmt.Sprintf("drama:%s:vid:%s:r0", episodeID, current.ID)
-			if _, vidErr := GenerateDramaShotVideo(ctx, user, current.ID, "auto", vidReqID, ""); vidErr != nil {
+			var vidErr error
+			for attempt := 0; attempt < 2; attempt++ {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				vidReqID := fmt.Sprintf("drama:%s:vid:%s:r0a%d", runID, current.ID, attempt)
+				_, vidErr = GenerateDramaShotVideo(ctx, user, current.ID, "auto", vidReqID, "")
+				if vidErr == nil || !dramaPipelineShouldRetry(vidErr) {
+					break
+				}
+			}
+			if vidErr != nil {
 				shotMu.Lock()
 				failedShotErrs = append(failedShotErrs, fmt.Sprintf("%s：%s", current.Title, dramaErrMessage(vidErr)))
 				shotMu.Unlock()
@@ -421,7 +493,7 @@ func executeDramaEpisodePipeline(organizationID, userID, episodeID, runID string
 			// Auto-retry at most ONCE if hard defect detected with revised prompt
 			if inspection.Status == "needs_revision" && inspection.RevisedPrompt != "" {
 				setStage(model.DramaPipelineStageInspect, fmt.Sprintf("⑤ 第 %d 镜检测到硬伤，自动按修订提示词重拍一次...", i+1))
-				retryReqID := fmt.Sprintf("drama:%s:vid:%s:r1", episodeID, s.ID)
+				retryReqID := fmt.Sprintf("drama:%s:vid:%s:r1", runID, s.ID)
 				if _, retryErr := GenerateDramaShotVideo(ctx, user, s.ID, "auto", retryReqID, inspection.RevisedPrompt); retryErr == nil {
 					_, _, _ = InspectDramaShot(ctx, user, s.ID)
 				}
@@ -446,6 +518,20 @@ func executeDramaEpisodePipeline(organizationID, userID, episodeID, runID string
 		"pipeline_lease_token": "",
 		"updated_at":           now(),
 	})
+}
+
+func dramaPipelineShouldRetry(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	msg := strings.ToLower(dramaErrMessage(err))
+	// Never burn credits retrying insufficient balance, content policy violations, or invalid model config
+	for _, stop := range []string{"算力不足", "余额不足", "审核", "违规", "安全策略", "未配置", "请选择", "不支持"} {
+		if strings.Contains(msg, stop) {
+			return false
+		}
+	}
+	return true
 }
 
 func collectEpisodeReferencedAssetIDs(shots []model.DramaShot) []string {

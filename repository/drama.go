@@ -145,7 +145,7 @@ func DeleteDramaProject(organizationID, projectID, timestamp string) error {
 			return err
 		}
 		for _, a := range assets {
-			if err := replaceUserFileReferences(tx, organizationID, "drama_asset", a.ID, "da-"+a.ID, nil, timestamp); err != nil {
+			if err := replaceUserFileReferences(tx, organizationID, "drama_asset", a.ID, "da-"+a.ID, nil, true, timestamp); err != nil {
 				return err
 			}
 		}
@@ -154,7 +154,7 @@ func DeleteDramaProject(organizationID, projectID, timestamp string) error {
 			return err
 		}
 		for _, ep := range episodes {
-			if err := replaceUserFileReferences(tx, organizationID, "drama_episode", ep.ID, "de-"+ep.ID, nil, timestamp); err != nil {
+			if err := replaceUserFileReferences(tx, organizationID, "drama_episode", ep.ID, "de-"+ep.ID, nil, true, timestamp); err != nil {
 				return err
 			}
 		}
@@ -163,7 +163,7 @@ func DeleteDramaProject(organizationID, projectID, timestamp string) error {
 			return err
 		}
 		for _, s := range shots {
-			if err := replaceUserFileReferences(tx, organizationID, "drama_shot", s.ID, "ds-"+s.ID, nil, timestamp); err != nil {
+			if err := replaceUserFileReferences(tx, organizationID, "drama_shot", s.ID, "ds-"+s.ID, nil, true, timestamp); err != nil {
 				return err
 			}
 		}
@@ -216,7 +216,7 @@ func SaveDramaAsset(item model.DramaAsset, timestamp string) error {
 			return err
 		}
 		keys := compactNonEmptyKeys(item.ImageStorageKey, item.RefAudioStorageKey)
-		if err := replaceUserFileReferences(tx, item.OrganizationID, "drama_asset", item.ID, "da-"+item.ID, keys, timestamp); err != nil {
+		if err := replaceUserFileReferences(tx, item.OrganizationID, "drama_asset", item.ID, "da-"+item.ID, keys, false, timestamp); err != nil {
 			return err
 		}
 		if item.ImageStorageKey != "" {
@@ -232,7 +232,7 @@ func DeleteDramaAsset(organizationID, id, timestamp string) error {
 		return err
 	}
 	return transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
-		if err := replaceUserFileReferences(tx, organizationID, "drama_asset", id, "da-"+id, nil, timestamp); err != nil {
+		if err := replaceUserFileReferences(tx, organizationID, "drama_asset", id, "da-"+id, nil, true, timestamp); err != nil {
 			return err
 		}
 		return tx.Where("organization_id = ? AND id = ?", organizationID, id).Delete(&model.DramaAsset{}).Error
@@ -300,7 +300,7 @@ func SaveDramaEpisode(item model.DramaEpisode, timestamp string) error {
 			return err
 		}
 		keys := compactNonEmptyKeys(item.ComposedStorageKey, item.BGMStorageKey)
-		if err := replaceUserFileReferences(tx, item.OrganizationID, "drama_episode", item.ID, "de-"+item.ID, keys, timestamp); err != nil {
+		if err := replaceUserFileReferences(tx, item.OrganizationID, "drama_episode", item.ID, "de-"+item.ID, keys, false, timestamp); err != nil {
 			return err
 		}
 		return tx.Model(&model.DramaProject{}).Where("organization_id = ? AND id = ?", item.OrganizationID, item.ProjectID).Update("updated_at", timestamp).Error
@@ -367,11 +367,11 @@ func DeleteDramaEpisode(organizationID, episodeID, timestamp string) error {
 			return err
 		}
 		for _, s := range shots {
-			if err := replaceUserFileReferences(tx, organizationID, "drama_shot", s.ID, "ds-"+s.ID, nil, timestamp); err != nil {
+			if err := replaceUserFileReferences(tx, organizationID, "drama_shot", s.ID, "ds-"+s.ID, nil, true, timestamp); err != nil {
 				return err
 			}
 		}
-		if err := replaceUserFileReferences(tx, organizationID, "drama_episode", episodeID, "de-"+episodeID, nil, timestamp); err != nil {
+		if err := replaceUserFileReferences(tx, organizationID, "drama_episode", episodeID, "de-"+episodeID, nil, true, timestamp); err != nil {
 			return err
 		}
 		if err := tx.Where("organization_id = ? AND episode_id = ?", organizationID, episodeID).Delete(&model.DramaShotTake{}).Error; err != nil {
@@ -443,7 +443,7 @@ func syncDramaShotFileReferencesTx(tx *gorm.DB, shot model.DramaShot, timestamp 
 	for _, t := range takes {
 		keys = append(keys, t.StorageKey)
 	}
-	return replaceUserFileReferences(tx, shot.OrganizationID, "drama_shot", shot.ID, "ds-"+shot.ID, compactNonEmptyKeys(keys...), timestamp)
+	return replaceUserFileReferences(tx, shot.OrganizationID, "drama_shot", shot.ID, "ds-"+shot.ID, compactNonEmptyKeys(keys...), false, timestamp)
 }
 
 func SaveDramaShot(shot model.DramaShot, timestamp string) error {
@@ -498,7 +498,7 @@ func DeleteDramaShot(organizationID, shotID, timestamp string) error {
 		return err
 	}
 	return transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
-		if err := replaceUserFileReferences(tx, organizationID, "drama_shot", shotID, "ds-"+shotID, nil, timestamp); err != nil {
+		if err := replaceUserFileReferences(tx, organizationID, "drama_shot", shotID, "ds-"+shotID, nil, true, timestamp); err != nil {
 			return err
 		}
 		if err := tx.Where("organization_id = ? AND shot_id = ?", organizationID, shotID).Delete(&model.DramaShotTake{}).Error; err != nil {
@@ -524,7 +524,7 @@ func DeleteUnlockedDramaShots(organizationID, episodeID, timestamp string) error
 		ids := make([]string, len(shots))
 		for i, s := range shots {
 			ids[i] = s.ID
-			if err := replaceUserFileReferences(tx, organizationID, "drama_shot", s.ID, "ds-"+s.ID, nil, timestamp); err != nil {
+			if err := replaceUserFileReferences(tx, organizationID, "drama_shot", s.ID, "ds-"+s.ID, nil, true, timestamp); err != nil {
 				return err
 			}
 		}

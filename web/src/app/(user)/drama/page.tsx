@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { App, Button, Empty, Popconfirm, Spin, Tag } from "antd";
-import { Clapperboard, Film, Layers, Plus, Settings2, Sparkles, Trash2 } from "lucide-react";
+import { BookOpen, Clapperboard, Film, Layers, Plus, Settings2, Sparkles, Trash2 } from "lucide-react";
 
+import { DramaBookImportModal } from "./components/drama-book-import-modal";
 import { DramaProjectModal } from "./components/drama-project-modal";
 import { createDramaProject, deleteDramaProject, fetchDramaPresets, fetchDramaProjects, updateDramaProject, type DramaProject, type DramaStylePreset, type SaveDramaProjectPayload } from "@/services/api/drama";
 import { workspaceFileUrl } from "@/services/api/workspace";
@@ -20,6 +21,7 @@ export default function DramaProjectsPage() {
     const [presets, setPresets] = useState<DramaStylePreset[]>([]);
     const [loading, setLoading] = useState(true);
     const [modalOpen, setModalOpen] = useState(false);
+    const [importModalOpen, setImportModalOpen] = useState(false);
     const [editingProject, setEditingProject] = useState<DramaProject | null>(null);
     const [submitting, setSubmitting] = useState(false);
 
@@ -90,17 +92,22 @@ export default function DramaProjectsPage() {
                             粘贴剧本一键后台拍完全集：自动拆镜、跨集锁脸锁声、同场景尾帧接力与质检对时；右侧支持 0 等待无缝连播与浏览器本地硬件加速合成导出 MP4（零服务器内存开销），单镜可随时送入无限画布精修。
                         </p>
                     </div>
-                    <Button
-                        type="primary"
-                        size="large"
-                        icon={<Plus className="size-4" />}
-                        onClick={() => {
-                            setEditingProject(null);
-                            setModalOpen(true);
-                        }}
-                    >
-                        新建短剧
-                    </Button>
+                    <div className="flex items-center gap-2">
+                        <Button size="large" icon={<BookOpen className="size-4" />} onClick={() => setImportModalOpen(true)}>
+                            导入小说 / 表格
+                        </Button>
+                        <Button
+                            type="primary"
+                            size="large"
+                            icon={<Plus className="size-4" />}
+                            onClick={() => {
+                                setEditingProject(null);
+                                setModalOpen(true);
+                            }}
+                        >
+                            新建短剧
+                        </Button>
+                    </div>
                 </div>
 
                 {loading ? (
@@ -193,6 +200,16 @@ export default function DramaProjectsPage() {
                     setEditingProject(null);
                 }}
                 onSubmit={handleSubmitProject}
+            />
+
+            <DramaBookImportModal
+                open={importModalOpen}
+                presets={presets}
+                onCancel={() => setImportModalOpen(false)}
+                onImported={(detail) => {
+                    setImportModalOpen(false);
+                    router.push(`/drama/${encodeURIComponent(detail.project.id)}`);
+                }}
             />
         </main>
     );

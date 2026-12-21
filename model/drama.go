@@ -87,16 +87,54 @@ type DramaAsset struct {
 	UpdatedAt          string         `json:"updatedAt"`
 }
 
+type DramaVolume struct {
+	ID             string `json:"id" gorm:"primaryKey"`
+	OrganizationID string `json:"organizationId" gorm:"not null;index"`
+	ProjectID      string `json:"projectId" gorm:"not null;index"`
+	VolumeNo       int    `json:"volumeNo" gorm:"index"`
+	Title          string `json:"title"`
+	Outline        string `json:"outline" gorm:"type:text"`
+	Highlights     string `json:"highlights" gorm:"type:text"`
+	Summary        string `json:"summary" gorm:"type:text"`
+	PaceMode       string `json:"paceMode"`
+	Status         string `json:"status" gorm:"index"`
+	AdaptMessage   string `json:"adaptMessage" gorm:"type:text"`
+	AdaptError     string `json:"adaptError" gorm:"type:text"`
+	ChapterCount   int    `json:"chapterCount" gorm:"-"`
+	WordCount      int    `json:"wordCount" gorm:"-"`
+	EpisodeCount   int    `json:"episodeCount" gorm:"-"`
+	CreatedAt      string `json:"createdAt"`
+	UpdatedAt      string `json:"updatedAt"`
+}
+
+type DramaSourceChapter struct {
+	ID             string `json:"id" gorm:"primaryKey"`
+	OrganizationID string `json:"organizationId" gorm:"not null;index"`
+	ProjectID      string `json:"projectId" gorm:"not null;index"`
+	VolumeID       string `json:"volumeId" gorm:"not null;index"`
+	ChapterNo      int    `json:"chapterNo" gorm:"index"`
+	Title          string `json:"title"`
+	Content        string `json:"content" gorm:"type:text"`
+	WordCount      int    `json:"wordCount"`
+	CreatedAt      string `json:"createdAt"`
+	UpdatedAt      string `json:"updatedAt"`
+}
+
 type DramaEpisode struct {
 	ID                 string             `json:"id" gorm:"primaryKey"`
 	OrganizationID     string             `json:"organizationId" gorm:"not null;index"`
 	ProjectID          string             `json:"projectId" gorm:"not null;index"`
+	VolumeID           string             `json:"volumeId" gorm:"index"`
 	UserID             string             `json:"userId" gorm:"index"`
 	EpisodeNo          int                `json:"episodeNo" gorm:"index"`
 	Title              string             `json:"title"`
+	SourceChapterRange string             `json:"sourceChapterRange"`
+	HookNote           string             `json:"hookNote" gorm:"type:text"`
 	Script             string             `json:"script" gorm:"type:text"`
 	Summary            string             `json:"summary" gorm:"type:text"`
 	Status             DramaEpisodeStatus `json:"status" gorm:"index"`
+	QueueStatus        string             `json:"queueStatus" gorm:"index"`
+	QueueOrder         int                `json:"queueOrder" gorm:"index"`
 	PipelineStage      DramaPipelineStage `json:"pipelineStage"`
 	PipelineMessage    string             `json:"pipelineMessage" gorm:"type:text"`
 	PipelineError      string             `json:"pipelineError" gorm:"type:text"`
@@ -180,6 +218,7 @@ type DramaShotTake struct {
 type DramaProjectDetail struct {
 	Project  DramaProject   `json:"project"`
 	Assets   []DramaAsset   `json:"assets"`
+	Volumes  []DramaVolume  `json:"volumes"`
 	Episodes []DramaEpisode `json:"episodes"`
 }
 

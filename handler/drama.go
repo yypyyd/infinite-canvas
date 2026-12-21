@@ -2,7 +2,9 @@ package handler
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/yypyyd/infinite-canvas/model"
 	"github.com/yypyyd/infinite-canvas/service"
@@ -244,5 +246,107 @@ func SyncDramaShotFromCanvas(w http.ResponseWriter, r *http.Request, shotID stri
 	decodeOptionalDramaJSON(r, &input)
 	withCommerceUser(w, r, func(user model.AuthUser) (any, error) {
 		return service.SyncDramaShotFromCanvas(r.Context(), user, shotID, input.StorageKey)
+	})
+}
+
+func PreviewDramaBookImport(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseMultipartForm(24 << 20); err != nil {
+		// Also support plain JSON body for Google Sheet URL preview
+		var input struct {
+			ProjectID         string `json:"projectId"`
+			SourceURL         string `json:"sourceUrl"`
+			ChaptersPerVolume int    `json:"chaptersPerVolume"`
+		}
+		decodeOptionalDramaJSON(r, &input)
+		withCommerceUser(w, r, func(user model.AuthUser) (any, error) {
+			return service.PreviewDramaBookImport(r.Context(), user, input.ProjectID, "", nil, input.SourceURL, input.ChaptersPerVolume)
+		})
+		return
+	}
+	projectID := r.FormValue("projectId")
+	sourceURL := r.FormValue("sourceUrl")
+	chaptersPerVol, _ := strconv.Atoi(r.FormValue("chaptersPerVolume"))
+	var filename string
+	var fileBytes []byte
+	if file, header, err := r.FormFile("file"); err == nil {
+		defer file.Close()
+		filename = header.Filename
+		data, readErr := io.ReadAll(io.LimitReader(file, (20<<20)+1))
+		if readErr != nil {
+			Fail(w, http.StatusBadRequest, "读取上传文件失败")
+			return
+		}
+		fileBytes = data
+	}
+	withCommerceUser(w, r, func(user model.AuthUser) (any, error) {
+		return service.PreviewDramaBookImport(r.Context(), user, projectID, filename, fileBytes, sourceURL, chaptersPerVol)
+	})
+}
+
+func CommitDramaBookImport(w http.ResponseWriter, r *http.Request) {
+	var input service.CommitDramaBookImportInput
+	if !decodeCommerceJSON(w, r, &input) {
+		return
+	}
+	withCommerceUser(w, r, func(user model.AuthUser) (any, error) {
+		return service.CommitDramaBookImport(user, input)
+	})
+}
+
+func ListDramaVolumeChapters(w http.ResponseWriter, r *http.Request, volumeID string) {
+	withCommerceUser(w, r, func(user model.AuthUser) (any, error) {
+		return service.ListDramaVolumeChapters(user, volumeID)
+	})
+}
+
+func AdaptDramaVolume(w http.ResponseWriter, r *http.Request, volumeID string) {
+	var input service.AdaptDramaVolumeInput
+	decodeOptionalDramaJSON(r, &input)
+	withCommerceUser(w, r, func(user model.AuthUser) (any, error) {
+		return service.StartDramaVolumeAdapt(user, volumeID, input)
+	})
+}
+
+func GeneratePendingDramaAssets(w http.ResponseWriter, r *http.Request, projectID string) {
+	withCommerceUser(w, r, func(user model.AuthUser) (any, error) {
+		count, err := service.StartGeneratePendingDramaAssets(user, projectID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int{"started": count}, nil
+	})
+}
+
+func EnqueueDramaProjectQueue(w http.ResponseWriter, r *http.Request, projectID string) {
+	var input struct {
+		EpisodeIDs []string `json:"episodeIds"`
+	}
+	if !decodeCommerceJSON(w, r, &input) {
+		return
+	}
+	withCommerceUser(w, r, func(user model.AuthUser) (any, error) {
+		count, err := service.EnqueueDramaProjectEpisodes(user, projectID, input.EpisodeIDs)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int{"queued": count}, nil
+	})
+}
+
+func PauseDramaProjectQueue(w http.ResponseWriter, r *http.Request, projectID string) {
+	withCommerceUser(w, r, func(user model.AuthUser) (any, error) {
+		return map[string]bool{"ok": true}, service.PauseDramaProjectQueue(user, projectID)
+	})
+}
+
+func ResumeDramaProjectQueue(w http.ResponseWriter, r *http.Request, projectID string) {
+	withCommerceUser(w, r, func(user model.AuthUser) (any, error) {
+		return map[string]bool{"ok": true}, service.ResumeDramaProjectQueue(user, projectID)
+	})
+}
+
+func ClearDramaProjectQueue(w http.ResponseWriter, r *http.Request, projectID string) {
+	withCommerceUser(w, r, func(user model.AuthUser) (any, error) {
+		return map[string]bool{"ok": true}, service.ClearDramaProjectQueue(user, projectID)
 	})
 }

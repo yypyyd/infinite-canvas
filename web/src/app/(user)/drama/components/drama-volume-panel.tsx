@@ -1,0 +1,270 @@
+"use client";
+
+import { useState } from "react";
+import { Button, Checkbox, Modal, Popconfirm, Segmented, Switch, Tag, Tooltip } from "antd";
+import { AlertCircle, BookOpen, CheckCircle2, ChevronDown, ChevronRight, Clock, Film, ListOrdered, Loader2, Pause, Play, Plus, Sparkles, Trash2, Wand2, X } from "lucide-react";
+
+import { cn } from "@/lib/utils";
+import type { DramaEpisode, DramaVolume } from "@/services/api/drama";
+
+type DramaVolumePanelProps = {
+    volumes: DramaVolume[];
+    episodes: DramaEpisode[];
+    activeEpisodeId: string;
+    busyKey: string | null;
+    onSelectEpisode: (epId: string) => void;
+    onCreateEpisode: () => Promise<void>;
+    onDeleteEpisode: (epId: string) => Promise<void>;
+    onAdaptVolume: (volumeId: string, paceMode: "fast" | "standard", replaceUnstarted: boolean) => Promise<void>;
+    onEnqueueEpisodes: (episodeIds: string[]) => Promise<void>;
+    onPauseQueue: () => Promise<void>;
+    onResumeQueue: () => Promise<void>;
+    onClearQueue: () => Promise<void>;
+};
+
+function formatCompactWords(n: number): string {
+    if (n >= 10000) return `${(n / 10000).toFixed(1)}万字`;
+    if (n >= 1000) return `${(n / 1000).toFixed(1)}k字`;
+    return `${n}字`;
+}
+
+export function DramaVolumePanel({ volumes, episodes, activeEpisodeId, busyKey, onSelectEpisode, onCreateEpisode, onDeleteEpisode, onAdaptVolume, onEnqueueEpisodes, onPauseQueue, onResumeQueue, onClearQueue }: DramaVolumePanelProps) {
+    const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+    const [selectedIds, setSelectedIds] = useState<string[]>([]);
+    const [adaptTarget, setAdaptTarget] = useState<DramaVolume | null>(null);
+    const [paceMode, setPaceMode] = useState<"fast" | "standard">("fast");
+    const [replaceUnstarted, setReplaceUnstarted] = useState(true);
+
+    const queuedCount = episodes.filter((e) => e.queueStatus === "queued").length;
+    const pausedCount = episodes.filter((e) => e.queueStatus === "paused").length;
+    const validSelectedIds = selectedIds.filter((id) => episodes.some((e) => e.id === id && e.status !== "running"));
+
+    const toggleSelect = (epId: string) => {
+        setSelectedIds((prev) => (prev.includes(epId) ? prev.filter((id) => id !== epId) : [...prev, epId]));
+    };
+
+    const toggleVolumeSelect = (volEps: DramaEpisode[]) => {
+        const candidates = volEps.filter((e) => e.status !== "running" && e.status !== "completed").map((e) => e.id);
+        if (!candidates.length) return;
+        const allSelected = candidates.every((id) => validSelectedIds.includes(id));
+        if (allSelected) {
+            setSelectedIds((prev) => prev.filter((id) => !candidates.includes(id)));
+        } else {
+            setSelectedIds((prev) => Array.from(new Set([...prev, ...candidates])));
+        }
+    };
+
+    const handleConfirmEnqueue = async () => {
+        if (!validSelectedIds.length) return;
+        await onEnqueueEpisodes(validSelectedIds);
+        setSelectedIds([]);
+    };
+
+    const handleConfirmAdapt = async () => {
+        if (!adaptTarget) return;
+        const targetId = adaptTarget.id;
+        setAdaptTarget(null);
+        await onAdaptVolume(targetId, paceMode, replaceUnstarted);
+    };
+
+    const renderEpisodeRow = (ep: DramaEpisode) => {
+        const active = ep.id === activeEpisodeId;
+        const checked = validSelectedIds.includes(ep.id);
+        return (
+            <div
+                key={ep.id}
+                onClick={() => onSelectEpisode(ep.id)}
+                className={cn("group flex cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 transition", active ? "bg-primary/12 text-primary" : "text-foreground hover:bg-muted")}
+            >
+                <div className="flex min-w-0 items-center gap-1.5">
+                    <span onClick={(e) => e.stopPropagation()} className="inline-flex shrink-0">
+                        <Checkbox checked={checked} disabled={ep.status === "running"} onChange={() => toggleSelect(ep.id)} />
+                    </span>
+                    {ep.status === "running" ? (
+                        <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
+                    ) : ep.status === "completed" || (ep.shotCount > 0 && ep.readyShotCount === ep.shotCount) ? (
+                        <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
+                    ) : ep.status === "failed" ? (
+                        <AlertCircle className="size-3.5 shrink-0 text-destructive" />
+                    ) : ep.queueStatus === "queued" ? (
+                        <Clock className="size-3.5 shrink-0 text-amber-500" />
+                    ) : (
+                        <Film className="size-3.5 shrink-0 opacity-55" />
+                    )}
+                    <span className="truncate text-xs font-medium">{ep.title}</span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                    {ep.queueStatus === "queued" ? (
+                        <Tag color="gold" className="!mr-0 !px-1 !text-[10px] !leading-4">
+                            排队
+                        </Tag>
+                    ) : ep.queueStatus === "paused" ? (
+                        <Tag color="default" className="!mr-0 !px-1 !text-[10px] !leading-4">
+                            暂停
+                        </Tag>
+                    ) : null}
+                    <span className="text-[11px] text-muted-foreground">
+                        {ep.readyShotCount}/{ep.shotCount}
+                    </span>
+                    {episodes.length > 1 ? (
+                        <Popconfirm title={`删除「${ep.title}」？`} onConfirm={() => void onDeleteEpisode(ep.id)}>
+                            <button type="button" className="hidden cursor-pointer rounded p-0.5 text-muted-foreground hover:text-destructive group-hover:inline-flex">
+                                <Trash2 className="size-3" />
+                            </button>
+                        </Popconfirm>
+                    ) : null}
+                </div>
+            </div>
+        );
+    };
+
+    const volumeIds = new Set(volumes.map((v) => v.id));
+    const ungroupedEpisodes = episodes.filter((e) => !e.volumeId || !volumeIds.has(e.volumeId));
+
+    return (
+        <div className="flex flex-col border-b border-border p-3">
+            <div className="mb-2 flex items-center justify-between gap-1">
+                <span className="text-xs font-semibold text-foreground">{volumes.length > 0 ? `分卷与分集 (${volumes.length}卷 · ${episodes.length}集)` : `分集目录 (${episodes.length})`}</span>
+                <Button size="small" type="text" icon={<Plus className="size-3.5" />} loading={busyKey === "ep:create"} onClick={() => void onCreateEpisode()}>
+                    新建集
+                </Button>
+            </div>
+
+            {/* Batch Queue Action Bar */}
+            {validSelectedIds.length > 0 ? (
+                <div className="mb-2 flex items-center justify-between gap-1.5 rounded-lg border border-primary/35 bg-primary/10 px-2 py-1.5">
+                    <Button size="small" type="primary" icon={<ListOrdered className="size-3" />} loading={busyKey === "queue:enqueue"} onClick={() => void handleConfirmEnqueue()}>
+                        连拍队列 ({validSelectedIds.length} 集)
+                    </Button>
+                    <Button size="small" type="text" icon={<X className="size-3" />} onClick={() => setSelectedIds([])} title="取消勾选" />
+                </div>
+            ) : queuedCount > 0 || pausedCount > 0 ? (
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[11px]">
+                    <span className="font-medium text-foreground">{queuedCount > 0 ? `连拍队列：排队 ${queuedCount} 集` : `队列已暂停 (${pausedCount} 集)`}</span>
+                    <div className="flex items-center gap-1">
+                        {queuedCount > 0 ? (
+                            <Button size="small" type="text" icon={<Pause className="size-3" />} loading={busyKey === "queue:pause"} onClick={() => void onPauseQueue()} title="暂停队列" />
+                        ) : (
+                            <Button size="small" type="text" icon={<Play className="size-3" />} loading={busyKey === "queue:resume"} onClick={() => void onResumeQueue()} title="继续队列" />
+                        )}
+                        <Button size="small" type="text" danger icon={<X className="size-3" />} loading={busyKey === "queue:clear"} onClick={() => void onClearQueue()} title="清空队列" />
+                    </div>
+                </div>
+            ) : null}
+
+            {/* Scrollable Volumes & Episodes */}
+            <div className="thin-scrollbar flex max-h-[300px] flex-col gap-1.5 overflow-y-auto pr-0.5">
+                {volumes.map((vol) => {
+                    const volEps = episodes.filter((e) => e.volumeId === vol.id);
+                    const isCollapsed = Boolean(collapsed[vol.id]);
+                    const isAdapting = vol.status === "adapting";
+                    const selectableCount = volEps.filter((e) => e.status !== "running" && e.status !== "completed").length;
+                    return (
+                        <div key={vol.id} className="flex flex-col gap-1 rounded-xl border border-border/80 bg-background/60 p-2">
+                            <div className="flex items-start justify-between gap-1">
+                                <button type="button" onClick={() => setCollapsed((prev) => ({ ...prev, [vol.id]: !prev[vol.id] }))} className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 text-left text-foreground">
+                                    {isCollapsed ? <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" /> : <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />}
+                                    <BookOpen className="size-3 shrink-0 text-primary" />
+                                    <span className="truncate text-xs font-semibold leading-snug">{vol.title}</span>
+                                </button>
+                                <span className="shrink-0 text-[10px] text-muted-foreground">
+                                    {vol.chapterCount}章 · {formatCompactWords(vol.wordCount)}
+                                </span>
+                            </div>
+
+                            {isAdapting ? (
+                                <div className="flex items-center gap-1.5 rounded-md bg-primary/10 px-2 py-1 text-[11px] text-primary">
+                                    <Loader2 className="size-3 shrink-0 animate-spin" />
+                                    <span className="line-clamp-2">{vol.adaptMessage || "AI 正在按短剧节奏分集..."}</span>
+                                </div>
+                            ) : (
+                                <div className="flex flex-wrap items-center justify-between gap-1 pt-0.5">
+                                    <div className="flex items-center gap-1">
+                                        <Button
+                                            size="small"
+                                            type={volEps.length === 0 ? "primary" : "default"}
+                                            ghost={volEps.length === 0}
+                                            icon={<Wand2 className="size-3" />}
+                                            disabled={vol.chapterCount === 0}
+                                            loading={busyKey === `vol:${vol.id}`}
+                                            onClick={() => {
+                                                setAdaptTarget(vol);
+                                                setPaceMode(vol.paceMode === "standard" ? "standard" : "fast");
+                                                setReplaceUnstarted(true);
+                                            }}
+                                            className="!h-6 !px-2 !text-[11px]"
+                                        >
+                                            {volEps.length > 0 ? "重编分集" : "AI 短剧分集"}
+                                        </Button>
+                                        {selectableCount > 0 ? (
+                                            <Button size="small" type="text" className="!h-6 !px-1.5 !text-[11px]" onClick={() => toggleVolumeSelect(volEps)}>
+                                                选未拍({selectableCount})
+                                            </Button>
+                                        ) : null}
+                                    </div>
+                                    {vol.status === "failed" && vol.adaptError ? (
+                                        <Tooltip title={vol.adaptError}>
+                                            <Tag color="error" className="!mr-0 !text-[10px]">
+                                                编剧失败
+                                            </Tag>
+                                        </Tooltip>
+                                    ) : null}
+                                </div>
+                            )}
+
+                            {!isCollapsed && volEps.length > 0 ? <div className="flex flex-col gap-0.5 pt-1">{volEps.map(renderEpisodeRow)}</div> : null}
+                        </div>
+                    );
+                })}
+
+                {ungroupedEpisodes.length > 0 ? (
+                    <div className="flex flex-col gap-0.5">
+                        {volumes.length > 0 ? <span className="px-1 pt-1 text-[10px] font-medium text-muted-foreground">独立分集</span> : null}
+                        {ungroupedEpisodes.map(renderEpisodeRow)}
+                    </div>
+                ) : null}
+            </div>
+
+            {/* Volume Adapt Pace Picker Modal */}
+            <Modal
+                open={Boolean(adaptTarget)}
+                onCancel={() => setAdaptTarget(null)}
+                onOk={() => void handleConfirmAdapt()}
+                okText="开始 AI 短剧分集"
+                cancelText="取消"
+                width={460}
+                centered
+                title={
+                    <div className="flex items-center gap-2">
+                        <Sparkles className="size-4 text-primary" />
+                        <span>AI 短剧编剧 · {adaptTarget?.title}</span>
+                    </div>
+                }
+            >
+                <div className="flex flex-col gap-3.5 pt-2">
+                    <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+                        AI 将先提炼本卷 {adaptTarget?.chapterCount} 章（{formatCompactWords(adaptTarget?.wordCount || 0)}）核心冲突与名场面，打破原文章节边界重新合并/切分成多集带「开场钩子 + 结尾卡点」的影视化剧本，并自动去重补齐本卷新核心设定。
+                    </p>
+                    <div className="flex flex-col gap-1.5">
+                        <span className="text-xs font-medium text-foreground">短剧节奏档位</span>
+                        <Segmented
+                            block
+                            value={paceMode}
+                            onChange={(v) => setPaceMode(v as "fast" | "standard")}
+                            options={[
+                                { label: "快节奏爽剧（45–60s / 集）", value: "fast" },
+                                { label: "标准动态漫（60–90s / 集）", value: "standard" },
+                            ]}
+                        />
+                    </div>
+                    {(adaptTarget?.episodeCount || 0) > 0 ? (
+                        <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-3 py-2">
+                            <span className="text-xs text-foreground">清理本卷尚未拆镜的旧草稿集（保留已拍分集）</span>
+                            <Switch size="small" checked={replaceUnstarted} onChange={setReplaceUnstarted} />
+                        </div>
+                    ) : null}
+                </div>
+            </Modal>
+        </div>
+    );
+}

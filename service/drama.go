@@ -100,13 +100,17 @@ func GetDramaProjectDetail(user model.AuthUser, projectID string) (model.DramaPr
 	if err != nil {
 		return model.DramaProjectDetail{}, err
 	}
+	volumes, err := repository.ListDramaVolumes(user.OrganizationID, project.ID)
+	if err != nil {
+		return model.DramaProjectDetail{}, err
+	}
 	episodes, err := repository.ListDramaEpisodes(user.OrganizationID, project.ID)
 	if err != nil {
 		return model.DramaProjectDetail{}, err
 	}
 	project.AssetCount = len(assets)
 	project.EpisodeCount = len(episodes)
-	return model.DramaProjectDetail{Project: project, Assets: assets, Episodes: episodes}, nil
+	return model.DramaProjectDetail{Project: project, Assets: assets, Volumes: volumes, Episodes: episodes}, nil
 }
 
 func CreateDramaProject(user model.AuthUser, input SaveDramaProjectInput) (model.DramaProjectDetail, error) {
@@ -132,7 +136,7 @@ func CreateDramaProject(user model.AuthUser, input SaveDramaProjectInput) (model
 		Resolution:      resolution,
 		StyleKey:        styleKey,
 		StylePrompt:     truncateAgentRunes(stylePrompt, 2000),
-		WorldSummary:    truncateAgentRunes(strings.TrimSpace(input.WorldSummary), 2000),
+		WorldSummary:    truncateAgentRunes(strings.TrimSpace(input.WorldSummary), 4000),
 		VoiceMode:       voiceMode,
 		TextModel:       strings.TrimSpace(input.TextModel),
 		ImageModel:      strings.TrimSpace(input.ImageModel),
@@ -164,7 +168,7 @@ func CreateDramaProject(user model.AuthUser, input SaveDramaProjectInput) (model
 		return model.DramaProjectDetail{}, err
 	}
 	project.EpisodeCount = 1
-	return model.DramaProjectDetail{Project: project, Assets: []model.DramaAsset{}, Episodes: []model.DramaEpisode{ep1}}, nil
+	return model.DramaProjectDetail{Project: project, Assets: []model.DramaAsset{}, Volumes: []model.DramaVolume{}, Episodes: []model.DramaEpisode{ep1}}, nil
 }
 
 func UpdateDramaProject(user model.AuthUser, projectID string, input SaveDramaProjectInput) (model.DramaProject, error) {
@@ -191,7 +195,7 @@ func UpdateDramaProject(user model.AuthUser, projectID string, input SaveDramaPr
 	if input.StyleKey != "" || input.StylePrompt != "" {
 		project.StyleKey, project.StylePrompt = resolveDramaStylePrompt(firstPricingNonEmpty(input.StyleKey, project.StyleKey), input.StylePrompt)
 	}
-	project.WorldSummary = truncateAgentRunes(strings.TrimSpace(input.WorldSummary), 2000)
+	project.WorldSummary = truncateAgentRunes(strings.TrimSpace(input.WorldSummary), 4000)
 	if input.VoiceMode != "" {
 		project.VoiceMode = normalizeDramaVoiceMode(input.VoiceMode)
 	}

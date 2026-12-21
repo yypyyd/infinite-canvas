@@ -147,6 +147,8 @@ func DB() (*gorm.DB, error) {
 			&model.VideoRenderJob{},
 			&model.DramaProject{},
 			&model.DramaAsset{},
+			&model.DramaVolume{},
+			&model.DramaSourceChapter{},
 			&model.DramaEpisode{},
 			&model.DramaShot{},
 			&model.DramaShotTake{},

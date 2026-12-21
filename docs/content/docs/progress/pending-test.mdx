@@ -5,6 +5,24 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## 漫剧工坊上线「电子书与多表工作簿导入 → 卷级 AI 短剧编剧重分集 → 整卷后台连拍队列」
+
+- **原著分卷与章节持久化及队列字段（`model/drama.go`、`repository/db.go`、`repository/drama.go`、`docs/content/docs/backend/backend-database.mdx`）**：
+  - 新增 `drama_volumes`（分卷目录、卷纲、必保名场面参考、卷级记忆摘要与改编状态）和 `drama_source_chapters`（原著章节正文库）；扩展 `drama_episodes` 增加 `volume_id`、`source_chapter_range`、`hook_note`、`queue_status`、`queue_order`。
+- **多格式电子书与多 Sheet 制片工作簿三层解析导入（`service/drama_ebook.go`、`handler/drama.go`、`router/router.go`）**：
+  - 新增 `POST /api/drama/import/preview` 与 `POST /api/drama/import/commit`：支持上传 `TXT`（自动识别 UTF-8 / UTF-16 / GB18030-GBK 编码）、`EPUB`、`DOCX`、`Markdown`、`XLSX`（`excelize/v2`）、`CSV`，以及直接粘贴公开 **Google 表格链接**（自动通过官方导出接口拉取整本多 Sheet `.xlsx`，私密表返回清晰授权/下载指引）。
+  - 表格解析采用「自动拆分空行子表 + 跳过标题/统计行 + 轻量文本模型按表头与样本生成列映射配方 JSON + Go 代码 0 幻觉搬运 + 模糊卷名匹配」架构，自适应提取世界观总览、分卷大纲、核心角色/场景设定、必保名场面与正文章节；纯文本文档支持原生目录 → 多模式章标题正则 → 3000 字自然段软切块三级兜底，不挑格式。
+- **卷级两阶段 AI 短剧编剧与一键批量定妆（`service/drama_adapt.go`）**：
+  - 新增 `POST /api/drama/volumes/:volumeId/adapt`：后台异步执行「阶段 A 章节节拍压缩 → 阶段 B 打破原文章节边界按短剧爽点节奏（45–60s 快节奏 / 60–90s 标准档）重新合并/切分分集大纲（强保开场钩子、结尾卡点与必保名场面）并去重提炼本卷新核心设定 → 阶段 C 按集回读对应原著正文精写 350–650 字可直接拍片的影视化剧本」。
+  - 新增 `POST /api/drama/projects/:id/assets/generate-pending`，支持在放量开队列前一键并发生成全部未定妆核心设定图。
+- **整卷后台串行连拍队列与重启续跑（`service/drama_pipeline.go`）**：
+  - 新增 `queue/enqueue`、`queue/pause`、`queue/resume`、`queue/clear` 接口；同剧目按集号严格串行自动推进，单集偶发失败自动标记并跳过继续拍下一集（不卡死挂机），仅余额/算力不足时自动暂停队列；`StartDramaPipelineWorker` 周期巡检自动恢复并推进队列。
+- **工作室前端接入（`web/src/services/api/drama.ts`、`web/src/app/(user)/drama/page.tsx`、`drama/[id]/page.tsx`、`drama-book-import-modal.tsx`、`drama-volume-panel.tsx`）**：
+  - 剧目墙与工作台顶栏新增「导入小说 / 表格」体检预览弹窗（支持文件拖拽与 Google 表格链接直连）；左侧边栏升级为按卷折叠目录、卷级 AI 短剧分集入口、一键定妆按钮，以及勾选多集加入后台连拍队列与暂停/继续/清空控制；剧本卡顶部展示来源原著章范围与钩子/卡点提示。
+- **待人工验收**：
+  - 在 `/drama` 点击「导入小说 / 表格」，分别测试粘贴公开 Google 表格链接（如《野猪突刺》5 Sheet 合集）与上传本地 `TXT` / `EPUB` / `DOCX` / `XLSX`，确认体检预览准确识别卷数、章数、世界观与角色设定，确认导入建剧。
+  - 在工作台点击「一键定妆」并选中第 1 卷点击「AI 短剧分集」，验证后台实时推进并按短剧节奏重编出多集带来源章范围与钩子/卡点的影视化剧本；再勾选第 2 集起多集加入「连拍队列」，确认按序串行跑片、支持暂停/继续/清空，单集失败不阻塞后续集数。
+
 ## 修复文件引用增量写入主键冲突（`UNIQUE constraint failed: user_file_references.id`）与漫剧视频自动回填
 
 - **修复增量文件引用主键碰撞（`repository/user_workspace.go`）**：

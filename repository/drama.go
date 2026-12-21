@@ -176,6 +176,12 @@ func DeleteDramaProject(organizationID, projectID, timestamp string) error {
 		if err := tx.Where("organization_id = ? AND project_id = ?", organizationID, projectID).Delete(&model.DramaEpisode{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("organization_id = ? AND project_id = ?", organizationID, projectID).Delete(&model.DramaSourceChapter{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("organization_id = ? AND project_id = ?", organizationID, projectID).Delete(&model.DramaVolume{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("organization_id = ? AND project_id = ?", organizationID, projectID).Delete(&model.DramaAsset{}).Error; err != nil {
 			return err
 		}
@@ -640,4 +646,267 @@ func FindLatestDramaGenerationTask(organizationID, activeRequestID, kind, entity
 		return model.GenerationTask{}, false, nil
 	}
 	return task, err == nil, err
+}
+
+func ListDramaVolumes(organizationID, projectID string) ([]model.DramaVolume, error) {
+	db, err := DB()
+	if err != nil {
+		return nil, err
+	}
+	var items []model.DramaVolume
+	if err := db.Where("organization_id = ? AND project_id = ?", organizationID, projectID).Order("volume_no asc, created_at asc").Find(&items).Error; err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return items, nil
+	}
+	volIDs := make([]string, len(items))
+	for i, v := range items {
+		volIDs[i] = v.ID
+	}
+	type chapterStat struct {
+		VolumeID string
+		Cnt      int
+		Words    int
+	}
+	var chStats []chapterStat
+	_ = db.Model(&model.DramaSourceChapter{}).
+		Select("volume_id, count(*) as cnt, coalesce(sum(word_count), 0) as words").
+		Where("organization_id = ? AND volume_id IN ?", organizationID, volIDs).
+		Group("volume_id").Scan(&chStats).Error
+	chMap := make(map[string]chapterStat, len(chStats))
+	for _, s := range chStats {
+		chMap[s.VolumeID] = s
+	}
+	type epStat struct {
+		VolumeID string
+		Cnt      int
+	}
+	var epStats []epStat
+	_ = db.Model(&model.DramaEpisode{}).
+		Select("volume_id, count(*) as cnt").
+		Where("organization_id = ? AND volume_id IN ?", organizationID, volIDs).
+		Group("volume_id").Scan(&epStats).Error
+	epMap := make(map[string]int, len(epStats))
+	for _, s := range epStats {
+		epMap[s.VolumeID] = s.Cnt
+	}
+	for i := range items {
+		st := chMap[items[i].ID]
+		items[i].ChapterCount = st.Cnt
+		items[i].WordCount = st.Words
+		items[i].EpisodeCount = epMap[items[i].ID]
+	}
+	return items, nil
+}
+
+func GetDramaVolume(organizationID, volumeID string) (model.DramaVolume, bool, error) {
+	db, err := DB()
+	if err != nil {
+		return model.DramaVolume{}, false, err
+	}
+	var item model.DramaVolume
+	err = db.Where("organization_id = ? AND id = ?", organizationID, volumeID).First(&item).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return model.DramaVolume{}, false, nil
+	}
+	return item, err == nil, err
+}
+
+func SaveDramaVolume(item model.DramaVolume) error {
+	db, err := DB()
+	if err != nil {
+		return err
+	}
+	return transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
+		return tx.Save(&item).Error
+	})
+}
+
+func UpdateDramaVolumeFields(organizationID, volumeID string, fields map[string]any) error {
+	db, err := DB()
+	if err != nil {
+		return err
+	}
+	return transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
+		return tx.Model(&model.DramaVolume{}).Where("organization_id = ? AND id = ?", organizationID, volumeID).Updates(fields).Error
+	})
+}
+
+func ListDramaSourceChapters(organizationID, volumeID string) ([]model.DramaSourceChapter, error) {
+	db, err := DB()
+	if err != nil {
+		return nil, err
+	}
+	var items []model.DramaSourceChapter
+	err = db.Where("organization_id = ? AND volume_id = ?", organizationID, volumeID).Order("chapter_no asc, created_at asc").Find(&items).Error
+	return items, err
+}
+
+func SaveDramaSourceChapters(items []model.DramaSourceChapter) error {
+	if len(items) == 0 {
+		return nil
+	}
+	db, err := DB()
+	if err != nil {
+		return err
+	}
+	return transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
+		return tx.CreateInBatches(&items, 100).Error
+	})
+}
+
+func DeleteProjectVolumesAndChapters(organizationID, projectID string) error {
+	db, err := DB()
+	if err != nil {
+		return err
+	}
+	return transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
+		if err := tx.Where("organization_id = ? AND project_id = ?", organizationID, projectID).Delete(&model.DramaSourceChapter{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("organization_id = ? AND project_id = ?", organizationID, projectID).Delete(&model.DramaVolume{}).Error
+	})
+}
+
+// DeleteUnstartedEpisodesForVolume 在重新对某一卷执行 AI 编剧时，清理该卷尚未拆镜的草稿分集，保留已拍出分镜/视频的成品集。
+func DeleteUnstartedEpisodesForVolume(organizationID, volumeID, timestamp string) error {
+	db, err := DB()
+	if err != nil {
+		return err
+	}
+	return transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
+		var eps []model.DramaEpisode
+		if err := tx.Where("organization_id = ? AND volume_id = ?", organizationID, volumeID).Find(&eps).Error; err != nil {
+			return err
+		}
+		for _, ep := range eps {
+			if ep.Status == model.DramaEpisodeStatusRunning || ep.Status == model.DramaEpisodeStatusCompleted {
+				continue
+			}
+			var shotCnt int64
+			if err := tx.Model(&model.DramaShot{}).Where("organization_id = ? AND episode_id = ?", organizationID, ep.ID).Count(&shotCnt).Error; err != nil {
+				return err
+			}
+			if shotCnt > 0 {
+				continue
+			}
+			if err := replaceUserFileReferences(tx, organizationID, "drama_episode", ep.ID, "de-"+ep.ID, nil, true, timestamp); err != nil {
+				return err
+			}
+			if err := tx.Where("organization_id = ? AND id = ?", organizationID, ep.ID).Delete(&model.DramaEpisode{}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func EnqueueDramaEpisodes(organizationID, projectID string, episodeIDs []string, timestamp string) (int, error) {
+	if len(episodeIDs) == 0 {
+		return 0, nil
+	}
+	db, err := DB()
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	err = transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
+		var maxOrder int
+		_ = tx.Model(&model.DramaEpisode{}).
+			Select("coalesce(max(queue_order), 0)").
+			Where("organization_id = ? AND project_id = ?", organizationID, projectID).
+			Scan(&maxOrder).Error
+		order := maxOrder
+		for _, id := range episodeIDs {
+			var ep model.DramaEpisode
+			if err := tx.Where("organization_id = ? AND project_id = ? AND id = ?", organizationID, projectID, id).First(&ep).Error; err != nil {
+				continue
+			}
+			if ep.Status == model.DramaEpisodeStatusRunning {
+				continue
+			}
+			order++
+			if err := tx.Model(&model.DramaEpisode{}).
+				Where("organization_id = ? AND id = ?", organizationID, ep.ID).
+				Updates(map[string]any{"queue_status": "queued", "queue_order": order, "updated_at": timestamp}).Error; err != nil {
+				return err
+			}
+			count++
+		}
+		return nil
+	})
+	return count, err
+}
+
+func SetProjectDramaQueueStatus(organizationID, projectID, fromStatus, toStatus, timestamp string) error {
+	db, err := DB()
+	if err != nil {
+		return err
+	}
+	return transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
+		q := tx.Model(&model.DramaEpisode{}).Where("organization_id = ? AND project_id = ?", organizationID, projectID)
+		if fromStatus != "" {
+			q = q.Where("queue_status = ?", fromStatus)
+		} else {
+			q = q.Where("queue_status <> ''")
+		}
+		updates := map[string]any{"queue_status": toStatus, "updated_at": timestamp}
+		if toStatus == "" {
+			updates["queue_order"] = 0
+		}
+		return q.Updates(updates).Error
+	})
+}
+
+func NextQueuedDramaEpisodeForProject(organizationID, projectID string) (model.DramaEpisode, bool, error) {
+	db, err := DB()
+	if err != nil {
+		return model.DramaEpisode{}, false, err
+	}
+	var runningCount int64
+	if err := db.Model(&model.DramaEpisode{}).Where("organization_id = ? AND project_id = ? AND status = ?", organizationID, projectID, model.DramaEpisodeStatusRunning).Count(&runningCount).Error; err != nil {
+		return model.DramaEpisode{}, false, err
+	}
+	if runningCount > 0 {
+		return model.DramaEpisode{}, false, nil
+	}
+	var ep model.DramaEpisode
+	err = db.Where("organization_id = ? AND project_id = ? AND queue_status = ?", organizationID, projectID, "queued").
+		Order("queue_order asc, episode_no asc").First(&ep).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return model.DramaEpisode{}, false, nil
+	}
+	return ep, err == nil, err
+}
+
+func ListReadyQueuedDramaEpisodes(limit int) ([]model.DramaEpisode, error) {
+	db, err := DB()
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	var queued []model.DramaEpisode
+	if err := db.Where("queue_status = ?", "queued").Order("queue_order asc, episode_no asc").Limit(limit * 4).Find(&queued).Error; err != nil {
+		return nil, err
+	}
+	out := make([]model.DramaEpisode, 0, min(limit, len(queued)))
+	seenProject := map[string]bool{}
+	for _, ep := range queued {
+		if seenProject[ep.ProjectID] {
+			continue
+		}
+		seenProject[ep.ProjectID] = true
+		var runningCnt int64
+		if err := db.Model(&model.DramaEpisode{}).Where("organization_id = ? AND project_id = ? AND status = ?", ep.OrganizationID, ep.ProjectID, model.DramaEpisodeStatusRunning).Count(&runningCnt).Error; err != nil || runningCnt > 0 {
+			continue
+		}
+		out = append(out, ep)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
 }

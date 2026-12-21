@@ -1,4 +1,6 @@
-import { apiDelete, apiGet, apiPost } from "@/services/api/request";
+import axios from "axios";
+
+import { apiDelete, apiGet, apiPost, organizationHeaders } from "@/services/api/request";
 
 export type DramaAssetKind = "character" | "scene" | "prop";
 export type DramaEpisodeStatus = "draft" | "running" | "completed" | "failed" | "cancelled";
@@ -59,16 +61,54 @@ export type DramaAsset = {
     updatedAt: string;
 };
 
+export type DramaVolume = {
+    id: string;
+    organizationId: string;
+    projectId: string;
+    volumeNo: number;
+    title: string;
+    outline: string;
+    highlights: string;
+    summary: string;
+    paceMode: "fast" | "standard" | string;
+    status: "raw" | "adapting" | "adapted" | "failed" | string;
+    adaptMessage: string;
+    adaptError: string;
+    chapterCount: number;
+    wordCount: number;
+    episodeCount: number;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type DramaSourceChapter = {
+    id: string;
+    organizationId: string;
+    projectId: string;
+    volumeId: string;
+    chapterNo: number;
+    title: string;
+    content: string;
+    wordCount: number;
+    createdAt: string;
+    updatedAt: string;
+};
+
 export type DramaEpisode = {
     id: string;
     organizationId: string;
     projectId: string;
+    volumeId?: string;
     userId: string;
     episodeNo: number;
     title: string;
+    sourceChapterRange?: string;
+    hookNote?: string;
     script: string;
     summary: string;
     status: DramaEpisodeStatus;
+    queueStatus?: "" | "queued" | "paused" | string;
+    queueOrder?: number;
     pipelineStage: DramaPipelineStage;
     pipelineMessage: string;
     pipelineError: string;
@@ -146,7 +186,61 @@ export type DramaShot = {
 export type DramaProjectDetail = {
     project: DramaProject;
     assets: DramaAsset[];
+    volumes: DramaVolume[];
     episodes: DramaEpisode[];
+};
+
+export type DramaBookImportAsset = {
+    kind: DramaAssetKind;
+    name: string;
+    description: string;
+    lockPrompt: string;
+};
+
+export type DramaBookImportChapter = {
+    chapterNo: number;
+    title: string;
+    excerpt?: string;
+    wordCount: number;
+};
+
+export type DramaBookImportVolume = {
+    volumeNo: number;
+    title: string;
+    outline: string;
+    highlights: string;
+    wordCount: number;
+    chapters: DramaBookImportChapter[];
+};
+
+export type DramaBookImportPlan = {
+    previewId: string;
+    sourceType: string;
+    title: string;
+    worldSummary: string;
+    assets: DramaBookImportAsset[];
+    volumes: DramaBookImportVolume[];
+    totalChapters: number;
+    totalWords: number;
+    warnings?: string[];
+};
+
+export type CommitDramaBookImportPayload = {
+    previewId: string;
+    projectId?: string;
+    title?: string;
+    aspectRatio?: string;
+    resolution?: string;
+    styleKey?: string;
+    stylePrompt?: string;
+    voiceMode?: string;
+    textModel?: string;
+    imageModel?: string;
+    videoModel?: string;
+    audioModel?: string;
+    worldSummary?: string;
+    replaceExisting?: boolean;
+    importAssets?: boolean;
 };
 
 export type DramaEpisodeDetail = {
@@ -263,3 +357,34 @@ export const generateDramaShotAudio = (shotId: string) => apiPost<DramaShot>(`/a
 export const inspectDramaShot = (shotId: string) => apiPost<{ shot: DramaShot }>(`/api/drama/shots/${encodeURIComponent(shotId)}/inspect`, {}, undefined, { timeout: 300_000 });
 export const sendDramaShotToCanvas = (shotId: string) => apiPost<{ canvasProjectId: string }>(`/api/drama/shots/${encodeURIComponent(shotId)}/send-to-canvas`, {});
 export const syncDramaShotFromCanvas = (shotId: string, storageKey?: string) => apiPost<DramaShot>(`/api/drama/shots/${encodeURIComponent(shotId)}/sync-from-canvas`, storageKey ? { storageKey } : {});
+
+export async function previewDramaBookImport(params: { file?: File; sourceUrl?: string; projectId?: string; chaptersPerVolume?: number }): Promise<DramaBookImportPlan> {
+    const formData = new FormData();
+    if (params.file) formData.append("file", params.file);
+    if (params.sourceUrl) formData.append("sourceUrl", params.sourceUrl);
+    if (params.projectId) formData.append("projectId", params.projectId);
+    if (params.chaptersPerVolume) formData.append("chaptersPerVolume", String(params.chaptersPerVolume));
+
+    const res = await axios.post<{ code: number; data: DramaBookImportPlan; msg: string }>("/api/drama/import/preview", formData, {
+        headers: organizationHeaders(),
+        timeout: 180_000,
+        validateStatus: () => true,
+    });
+    const payload = res.data;
+    if (!payload || typeof payload !== "object") {
+        throw new Error("解析接口返回异常，请稍后重试");
+    }
+    if (res.status < 200 || res.status >= 300 || payload.code !== 0) {
+        throw new Error(payload.msg || "解析失败");
+    }
+    return payload.data;
+}
+
+export const commitDramaBookImport = (payload: CommitDramaBookImportPayload) => apiPost<DramaProjectDetail>("/api/drama/import/commit", payload, undefined, { timeout: 120_000 });
+export const fetchDramaVolumeChapters = (volumeId: string) => apiGet<DramaSourceChapter[]>(`/api/drama/volumes/${encodeURIComponent(volumeId)}/chapters`);
+export const adaptDramaVolume = (volumeId: string, payload: { paceMode?: "fast" | "standard"; replaceUnstarted?: boolean }) => apiPost<DramaVolume>(`/api/drama/volumes/${encodeURIComponent(volumeId)}/adapt`, payload);
+export const generatePendingDramaAssets = (projectId: string) => apiPost<{ started: number }>(`/api/drama/projects/${encodeURIComponent(projectId)}/assets/generate-pending`, {});
+export const enqueueDramaProjectQueue = (projectId: string, episodeIds: string[]) => apiPost<{ queued: number }>(`/api/drama/projects/${encodeURIComponent(projectId)}/queue/enqueue`, { episodeIds });
+export const pauseDramaProjectQueue = (projectId: string) => apiPost<{ ok: boolean }>(`/api/drama/projects/${encodeURIComponent(projectId)}/queue/pause`, {});
+export const resumeDramaProjectQueue = (projectId: string) => apiPost<{ ok: boolean }>(`/api/drama/projects/${encodeURIComponent(projectId)}/queue/resume`, {});
+export const clearDramaProjectQueue = (projectId: string) => apiPost<{ ok: boolean }>(`/api/drama/projects/${encodeURIComponent(projectId)}/queue/clear`, {});

@@ -8,13 +8,13 @@ import {
     ArrowDown,
     ArrowLeft,
     ArrowUp,
+    BookOpen,
     Box,
     CheckCircle2,
     ChevronDown,
     ChevronUp,
     Clapperboard,
     ExternalLink,
-    Film,
     ImagePlus,
     Link2,
     Loader2,
@@ -38,12 +38,15 @@ import {
 import { flushActiveWorkspaceChanges } from "@/components/layout/workspace-provider";
 import { cn } from "@/lib/utils";
 import {
+    adaptDramaVolume,
     cancelDramaEpisodePipeline,
+    clearDramaProjectQueue,
     createDramaEpisode,
     createDramaShot,
     deleteDramaAsset,
     deleteDramaEpisode,
     deleteDramaShot,
+    enqueueDramaProjectQueue,
     fetchDramaEpisodeDetail,
     fetchDramaPresets,
     fetchDramaProjectDetail,
@@ -51,9 +54,12 @@ import {
     generateDramaShotAudio,
     generateDramaShotKeyframe,
     generateDramaShotVideo,
+    generatePendingDramaAssets,
     inspectDramaShot,
     parseDramaEpisodeScript,
+    pauseDramaProjectQueue,
     reorderDramaShots,
+    resumeDramaProjectQueue,
     runDramaEpisodePipeline,
     selectDramaShotTake,
     sendDramaShotToCanvas,
@@ -68,6 +74,7 @@ import {
     type DramaProject,
     type DramaShot,
     type DramaStylePreset,
+    type DramaVolume,
     type SaveDramaEpisodePayload,
     type SaveDramaProjectPayload,
     type SaveDramaShotPayload,
@@ -75,8 +82,10 @@ import {
 import { workspaceFileUrl } from "@/services/api/workspace";
 import { useUserStore } from "@/stores/use-user-store";
 import { DramaAssetModal } from "../components/drama-asset-modal";
+import { DramaBookImportModal } from "../components/drama-book-import-modal";
 import { DramaProjectModal } from "../components/drama-project-modal";
 import { DramaShotInspector } from "../components/drama-shot-inspector";
+import { DramaVolumePanel } from "../components/drama-volume-panel";
 
 const PIPELINE_STEPS: Array<{ key: DramaPipelineStage; label: string }> = [
     { key: "script", label: "①拆镜" },
@@ -117,6 +126,7 @@ export default function DramaStudioPage() {
     const [presets, setPresets] = useState<DramaStylePreset[]>([]);
     const [project, setProject] = useState<DramaProject | null>(null);
     const [assets, setAssets] = useState<DramaAsset[]>([]);
+    const [volumes, setVolumes] = useState<DramaVolume[]>([]);
     const [episodes, setEpisodes] = useState<DramaEpisode[]>([]);
     const [activeEpisodeId, setActiveEpisodeId] = useState("");
     const [episode, setEpisode] = useState<DramaEpisode | null>(null);
@@ -130,10 +140,12 @@ export default function DramaStudioPage() {
     const [nowMs, setNowMs] = useState(() => Date.now());
 
     const [projectModalOpen, setProjectModalOpen] = useState(false);
+    const [importModalOpen, setImportModalOpen] = useState(false);
     const [assetModalOpen, setAssetModalOpen] = useState(false);
     const [editingAsset, setEditingAsset] = useState<DramaAsset | null>(null);
     const [newAssetKind, setNewAssetKind] = useState<DramaAssetKind>("character");
     const pollInFlightRef = useRef(false);
+    const projectPollRef = useRef(false);
 
     const loadEpisode = useCallback(
         async (epId: string, silent = false) => {
@@ -159,6 +171,26 @@ export default function DramaStudioPage() {
         [message],
     );
 
+    const refreshProjectOverview = useCallback(async () => {
+        if (!projectId || projectPollRef.current) return;
+        projectPollRef.current = true;
+        try {
+            const detail = await fetchDramaProjectDetail(projectId);
+            setProject(detail.project);
+            setAssets(detail.assets || []);
+            setVolumes(detail.volumes || []);
+            setEpisodes(detail.episodes || []);
+            if (!activeEpisodeId && detail.episodes?.[0]) {
+                setActiveEpisodeId(detail.episodes[0].id);
+                await loadEpisode(detail.episodes[0].id);
+            }
+        } catch {
+            // Silent poll failure
+        } finally {
+            projectPollRef.current = false;
+        }
+    }, [activeEpisodeId, loadEpisode, projectId]);
+
     const loadProject = useCallback(async () => {
         if (!projectId) return;
         setLoading(true);
@@ -167,11 +199,16 @@ export default function DramaStudioPage() {
             setPresets(presetList || []);
             setProject(detail.project);
             setAssets(detail.assets || []);
+            setVolumes(detail.volumes || []);
             setEpisodes(detail.episodes || []);
             const firstEp = detail.episodes?.[0];
             if (firstEp) {
                 setActiveEpisodeId(firstEp.id);
                 await loadEpisode(firstEp.id);
+            } else {
+                setActiveEpisodeId("");
+                setEpisode(null);
+                setShots([]);
             }
         } catch (error) {
             message.error(error instanceof Error ? error.message : "加载剧目失败");
@@ -184,17 +221,19 @@ export default function DramaStudioPage() {
         if (organizationId && projectId) void loadProject();
     }, [loadProject, organizationId, projectId]);
 
-    const hasInFlight = episode?.status === "running" || assets.some((a) => a.status === "generating") || shots.some((s) => s.status === "keyframe_running" || s.status === "video_running" || s.status === "inspecting");
+    const hasProjectBgActivity = volumes.some((v) => v.status === "adapting") || episodes.some((e) => e.status === "running" || e.queueStatus === "queued");
+    const hasInFlight = hasProjectBgActivity || episode?.status === "running" || assets.some((a) => a.status === "generating") || shots.some((s) => s.status === "keyframe_running" || s.status === "video_running" || s.status === "inspecting");
 
-    // Auto-poll every 2.5s whenever the pipeline OR any single asset/shot is generating in the background!
+    // Auto-poll every 2.5s whenever the pipeline, volume adapt, queue, or any single asset/shot is generating in the background!
     useEffect(() => {
+        if (!hasInFlight) return;
         const epId = episode?.id;
-        if (!epId || !hasInFlight) return;
         const timer = setInterval(() => {
-            void loadEpisode(epId, true);
+            if (epId) void loadEpisode(epId, true);
+            if (hasProjectBgActivity || !epId) void refreshProjectOverview();
         }, 2500);
         return () => clearInterval(timer);
-    }, [episode?.id, hasInFlight, loadEpisode]);
+    }, [episode?.id, hasInFlight, hasProjectBgActivity, loadEpisode, refreshProjectOverview]);
 
     useEffect(() => {
         if (!hasInFlight) return;
@@ -433,6 +472,73 @@ export default function DramaStudioPage() {
         }
     };
 
+    const handleGeneratePendingAssets = async () => {
+        if (!project) return;
+        setBusyKey("assets:batch");
+        try {
+            const res = await generatePendingDramaAssets(project.id);
+            if (res.started === 0) {
+                message.info("全部设定均已定妆或正在生成中");
+            } else {
+                message.success(`已提交后台批量定妆 ${res.started} 个设定，完成后自动刷新`);
+                await refreshProjectOverview();
+            }
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "批量定妆失败");
+        } finally {
+            setBusyKey(null);
+        }
+    };
+
+    const handleAdaptVolume = async (volumeId: string, paceMode: "fast" | "standard", replaceUnstarted: boolean) => {
+        setBusyKey(`vol:${volumeId}`);
+        try {
+            const updated = await adaptDramaVolume(volumeId, { paceMode, replaceUnstarted });
+            setVolumes((prev) => prev.map((v) => (v.id === updated.id ? { ...v, ...updated } : v)));
+            message.success("已启动后台 AI 短剧编剧，将按短剧节奏自动合并/切分本卷分集");
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "启动卷级编剧失败");
+        } finally {
+            setBusyKey(null);
+        }
+    };
+
+    const handleEnqueueEpisodes = async (episodeIds: string[]) => {
+        if (!project) return;
+        setBusyKey("queue:enqueue");
+        try {
+            const res = await enqueueDramaProjectQueue(project.id, episodeIds);
+            message.success(`已将 ${res.queued} 集加入后台连拍队列，服务端按集号串行自动出片`);
+            await refreshProjectOverview();
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "加入队列失败");
+        } finally {
+            setBusyKey(null);
+        }
+    };
+
+    const handleQueueControl = async (action: "pause" | "resume" | "clear") => {
+        if (!project) return;
+        setBusyKey(`queue:${action}`);
+        try {
+            if (action === "pause") {
+                await pauseDramaProjectQueue(project.id);
+                message.info("已暂停连拍队列（当前正在拍的一集将继续完成）");
+            } else if (action === "resume") {
+                await resumeDramaProjectQueue(project.id);
+                message.success("已恢复后台连拍队列");
+            } else {
+                await clearDramaProjectQueue(project.id);
+                message.info("已清空未开始的连拍队列");
+            }
+            await refreshProjectOverview();
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "队列操作失败");
+        } finally {
+            setBusyKey(null);
+        }
+    };
+
     if (loading) {
         return (
             <div className="flex h-full items-center justify-center">
@@ -462,6 +568,9 @@ export default function DramaStudioPage() {
                     <Clapperboard className="size-4.5 shrink-0 text-primary" />
                     <span className="max-w-[200px] truncate text-sm font-bold text-foreground">{project.title}</span>
                     <Tag className="!mr-0">{project.aspectRatio}</Tag>
+                    <Button size="small" type="text" icon={<BookOpen className="size-3.5" />} onClick={() => setImportModalOpen(true)}>
+                        导入原著
+                    </Button>
                     <Button size="small" type="text" icon={<Settings2 className="size-3.5" />} onClick={() => setProjectModalOpen(true)}>
                         剧目设置
                     </Button>
@@ -509,74 +618,51 @@ export default function DramaStudioPage() {
 
             {/* 3-Column Studio Body */}
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-                {/* Left Sidebar: Episodes + Shared Bible Assets */}
-                <aside className="thin-scrollbar hidden w-[256px] shrink-0 flex-col border-r border-border bg-card/60 md:flex">
-                    {/* Episodes */}
-                    <div className="flex flex-col border-b border-border p-3">
-                        <div className="mb-2 flex items-center justify-between">
-                            <span className="text-xs font-semibold text-foreground">分集目录 ({episodes.length})</span>
-                            <Button size="small" type="text" icon={<Plus className="size-3.5" />} loading={busyKey === "ep:create"} onClick={() => void handleCreateEpisode()}>
-                                新建集
-                            </Button>
-                        </div>
-                        <div className="flex max-h-[210px] flex-col gap-1 overflow-y-auto">
-                            {episodes.map((ep) => {
-                                const active = ep.id === activeEpisodeId;
-                                return (
-                                    <div
-                                        key={ep.id}
-                                        onClick={() => {
-                                            setActiveEpisodeId(ep.id);
-                                            setSelectedShotId("");
-                                            setPanelTab("compose");
-                                            void loadEpisode(ep.id);
-                                        }}
-                                        className={cn("group flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 transition", active ? "bg-primary/12 text-primary" : "text-foreground hover:bg-muted")}
-                                    >
-                                        <div className="flex min-w-0 items-center gap-2">
-                                            {ep.status === "running" ? (
-                                                <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
-                                            ) : ep.status === "completed" || (ep.shotCount > 0 && ep.readyShotCount === ep.shotCount) ? (
-                                                <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
-                                            ) : (
-                                                <Film className="size-3.5 shrink-0 opacity-60" />
-                                            )}
-                                            <span className="truncate text-xs font-medium">{ep.title}</span>
-                                        </div>
-                                        <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                                            <span className="text-[11px] text-muted-foreground">
-                                                {ep.readyShotCount}/{ep.shotCount}
-                                            </span>
-                                            {episodes.length > 1 ? (
-                                                <Popconfirm title={`删除「${ep.title}」？`} onConfirm={() => void handleDeleteEpisode(ep.id)}>
-                                                    <button type="button" className="hidden cursor-pointer rounded p-0.5 text-muted-foreground hover:text-destructive group-hover:inline-flex">
-                                                        <Trash2 className="size-3" />
-                                                    </button>
-                                                </Popconfirm>
-                                            ) : null}
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    </div>
+                {/* Left Sidebar: Volumes & Episodes + Shared Bible Assets */}
+                <aside className="thin-scrollbar hidden w-[276px] shrink-0 flex-col border-r border-border bg-card/60 md:flex">
+                    <DramaVolumePanel
+                        volumes={volumes}
+                        episodes={episodes}
+                        activeEpisodeId={activeEpisodeId}
+                        busyKey={busyKey}
+                        onSelectEpisode={(epId) => {
+                            setActiveEpisodeId(epId);
+                            setSelectedShotId("");
+                            setPanelTab("compose");
+                            void loadEpisode(epId);
+                        }}
+                        onCreateEpisode={handleCreateEpisode}
+                        onDeleteEpisode={handleDeleteEpisode}
+                        onAdaptVolume={handleAdaptVolume}
+                        onEnqueueEpisodes={handleEnqueueEpisodes}
+                        onPauseQueue={() => handleQueueControl("pause")}
+                        onResumeQueue={() => handleQueueControl("resume")}
+                        onClearQueue={() => handleQueueControl("clear")}
+                    />
 
                     {/* Shared Assets Bible */}
                     <div className="flex min-h-0 flex-1 flex-col p-3">
-                        <div className="mb-2 flex items-center justify-between">
+                        <div className="mb-2 flex items-center justify-between gap-1">
                             <span className="text-xs font-semibold text-foreground">全剧设定集 ({assets.length})</span>
-                            <Button
-                                size="small"
-                                type="text"
-                                icon={<Plus className="size-3.5" />}
-                                onClick={() => {
-                                    setEditingAsset(null);
-                                    setNewAssetKind("character");
-                                    setAssetModalOpen(true);
-                                }}
-                            >
-                                新建
-                            </Button>
+                            <div className="flex items-center gap-0.5">
+                                {assets.some((a) => !a.locked && !a.imageStorageKey && a.status !== "generating") ? (
+                                    <Button size="small" type="text" icon={<Sparkles className="size-3" />} loading={busyKey === "assets:batch"} onClick={() => void handleGeneratePendingAssets()}>
+                                        一键定妆
+                                    </Button>
+                                ) : null}
+                                <Button
+                                    size="small"
+                                    type="text"
+                                    icon={<Plus className="size-3.5" />}
+                                    onClick={() => {
+                                        setEditingAsset(null);
+                                        setNewAssetKind("character");
+                                        setAssetModalOpen(true);
+                                    }}
+                                >
+                                    新建
+                                </Button>
+                            </div>
                         </div>
                         <div className="thin-scrollbar flex flex-1 flex-col gap-2 overflow-y-auto pr-0.5">
                             {assets.length === 0 ? (
@@ -712,13 +798,25 @@ export default function DramaStudioPage() {
                                     </div>
                                 </div>
                                 {scriptExpanded ? (
-                                    <Input.TextArea
-                                        rows={4}
-                                        value={scriptDraft}
-                                        onChange={(e) => setScriptDraft(e.target.value)}
-                                        onBlur={() => void saveScriptIfDirty()}
-                                        placeholder="粘贴一集小说片段、故事大纲或完整对白剧本（建议 200–1500 字）... 粘贴后直接点「一键后台出片」，系统自动拆镜、生成角色定妆、首帧、连续视频与质检对时；拍完后可在右侧 0 等待无缝连播并在浏览器本地导出 MP4（不占服务器内存）。"
-                                    />
+                                    <>
+                                        {episode.sourceChapterRange || episode.hookNote ? (
+                                            <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                                                {episode.sourceChapterRange ? (
+                                                    <Tag color="blue" className="!mr-0">
+                                                        {episode.sourceChapterRange}
+                                                    </Tag>
+                                                ) : null}
+                                                {episode.hookNote ? <span className="line-clamp-2">{episode.hookNote}</span> : null}
+                                            </div>
+                                        ) : null}
+                                        <Input.TextArea
+                                            rows={4}
+                                            value={scriptDraft}
+                                            onChange={(e) => setScriptDraft(e.target.value)}
+                                            onBlur={() => void saveScriptIfDirty()}
+                                            placeholder="粘贴一集小说片段、故事大纲或完整对白剧本（建议 200–1500 字）... 粘贴后直接点「一键后台出片」，系统自动拆镜、生成角色定妆、首帧、连续视频与质检对时；拍完后可在右侧 0 等待无缝连播并在浏览器本地导出 MP4（不占服务器内存）。"
+                                        />
+                                    </>
                                 ) : null}
                             </div>
 
@@ -917,9 +1015,33 @@ export default function DramaStudioPage() {
                                 </div>
                             )}
                         </>
+                    ) : volumes.length > 0 ? (
+                        <div className="flex flex-1 flex-col items-center justify-center gap-4 rounded-2xl border border-dashed border-border bg-card/50 p-8 text-center">
+                            <div className="flex size-12 items-center justify-center rounded-2xl bg-primary/12 text-primary">
+                                <BookOpen className="size-6" />
+                            </div>
+                            <div className="flex max-w-md flex-col gap-1.5">
+                                <h3 className="m-0 text-base font-semibold text-foreground">
+                                    原著已导入（共 {volumes.length} 卷 · {assets.length} 个设定）
+                                </h3>
+                                <p className="m-0 text-xs leading-relaxed text-muted-foreground">推荐工作室流程：先批量为全剧角色定妆锁脸，再点击第 1 卷「AI 短剧分集」按爽剧节奏自动合并/切分剧本，试拍第 1 集确认画风后即可勾选整卷加入后台连拍队列。</p>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-center gap-2">
+                                {volumes[0] && volumes[0].chapterCount > 0 ? (
+                                    <Button type="primary" icon={<Wand2 className="size-3.5" />} loading={volumes[0].status === "adapting" || busyKey === `vol:${volumes[0].id}`} onClick={() => void handleAdaptVolume(volumes[0].id, "fast", true)}>
+                                        {volumes[0].status === "adapting" ? volumes[0].adaptMessage || "AI 编剧中..." : `第 1 卷 · 启动 AI 短剧分集`}
+                                    </Button>
+                                ) : null}
+                                {assets.some((a) => !a.locked && !a.imageStorageKey && a.status !== "generating") ? (
+                                    <Button icon={<Sparkles className="size-3.5" />} loading={busyKey === "assets:batch"} onClick={() => void handleGeneratePendingAssets()}>
+                                        一键批量定妆 ({assets.filter((a) => !a.locked && !a.imageStorageKey).length})
+                                    </Button>
+                                ) : null}
+                            </div>
+                        </div>
                     ) : (
                         <div className="flex flex-1 items-center justify-center">
-                            <Empty description="请在左侧新建分集" />
+                            <Empty description="请在左侧新建分集或点击顶部「导入原著」上传小说/表格" />
                         </div>
                     )}
                 </section>
@@ -956,6 +1078,21 @@ export default function DramaStudioPage() {
             </div>
 
             <DramaProjectModal open={projectModalOpen} presets={presets} initial={project} submitting={busyKey === "project:save"} onCancel={() => setProjectModalOpen(false)} onSubmit={handleUpdateProject} />
+
+            <DramaBookImportModal
+                open={importModalOpen}
+                presets={presets}
+                projectId={project.id}
+                hasExistingVolumes={volumes.length > 0}
+                onCancel={() => setImportModalOpen(false)}
+                onImported={(detail) => {
+                    setImportModalOpen(false);
+                    setProject(detail.project);
+                    setAssets(detail.assets || []);
+                    setVolumes(detail.volumes || []);
+                    setEpisodes(detail.episodes || []);
+                }}
+            />
 
             <DramaAssetModal
                 open={assetModalOpen}

@@ -43,6 +43,11 @@ func StartDramaPipelineWorker() {
 			for _, ep := range orphans {
 				launchDramaPipeline(ep.OrganizationID, ep.UserID, ep.ID, ep.PipelineRunID, RunDramaPipelineInput{})
 			}
+			if queued, qErr := repository.ListReadyQueuedDramaEpisodes(20); qErr == nil {
+				for _, ep := range queued {
+					advanceDramaProjectQueue(ep.OrganizationID, ep.ProjectID)
+				}
+			}
 			time.Sleep(dramaPipelineScanInterval)
 		}
 	}()
@@ -98,6 +103,8 @@ func StartDramaEpisodePipeline(user model.AuthUser, episodeID string, input RunD
 	ep.PipelineRunID = runID
 	ep.PipelineLeaseToken = ""
 	ep.PipelineLeaseAt = ""
+	ep.QueueStatus = ""
+	ep.QueueOrder = 0
 	ep.UpdatedAt = timestamp
 	if err := repository.SaveDramaEpisode(ep, timestamp); err != nil {
 		return model.DramaEpisode{}, err
@@ -120,6 +127,8 @@ func CancelDramaEpisodePipeline(user model.AuthUser, episodeID string) (model.Dr
 	ep.PipelineRunID = ""
 	ep.PipelineLeaseToken = ""
 	ep.PipelineLeaseAt = ""
+	ep.QueueStatus = ""
+	ep.QueueOrder = 0
 	ep.UpdatedAt = timestamp
 	if err := repository.SaveDramaEpisode(ep, timestamp); err != nil {
 		return model.DramaEpisode{}, err
@@ -210,6 +219,11 @@ func executeDramaEpisodePipeline(organizationID, userID, episodeID, runID string
 		})
 		if curEp, ok, _ := repository.GetDramaEpisode(organizationID, episodeID); ok {
 			_ = repository.ResetInFlightDramaStatuses(organizationID, curEp.ProjectID, episodeID, ts)
+			if isDramaBalanceShortageMessage(msg) {
+				_ = repository.SetProjectDramaQueueStatus(organizationID, curEp.ProjectID, "queued", "paused", ts)
+			} else if curEp.Status != model.DramaEpisodeStatusCancelled {
+				go advanceDramaProjectQueue(organizationID, curEp.ProjectID)
+			}
 		}
 	}
 
@@ -539,8 +553,112 @@ func executeDramaEpisodePipeline(organizationID, userID, episodeID, runID string
 		"pipeline_message":     fmt.Sprintf("全部分镜已拍完（%d 镜 · 共 %.1f 秒），右侧可直接无缝连播预览，或在浏览器本地合成导出 MP4", readyCount, float64(totalDurMS)/1000.0),
 		"pipeline_error":       "",
 		"pipeline_lease_token": "",
+		"queue_status":         "",
+		"queue_order":          0,
 		"updated_at":           now(),
 	})
+	go advanceDramaProjectQueue(organizationID, ep.ProjectID)
+}
+
+func isDramaBalanceShortageMessage(msg string) bool {
+	lower := strings.ToLower(msg)
+	return strings.Contains(lower, "算力不足") || strings.Contains(lower, "余额不足") || strings.Contains(lower, "额度不足")
+}
+
+// EnqueueDramaProjectEpisodes 将勾选的多集加入同剧目后台串行连拍队列；若当前剧目空闲则立即启动第 1 集。
+func EnqueueDramaProjectEpisodes(user model.AuthUser, projectID string, episodeIDs []string) (int, error) {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return 0, err
+	}
+	project, ok, err := repository.GetDramaProject(user.OrganizationID, strings.TrimSpace(projectID))
+	if err != nil || !ok {
+		return 0, safeMessageError{message: "剧目不存在"}
+	}
+	models, err := resolveDramaModels(user, project)
+	if err != nil {
+		return 0, err
+	}
+	if models.ImageModel == "" || models.VideoModel == "" {
+		return 0, safeMessageError{message: "请先在剧目设置中配置可用的图片与视频模型"}
+	}
+	allEps, err := repository.ListDramaEpisodes(user.OrganizationID, project.ID)
+	if err != nil {
+		return 0, err
+	}
+	wanted := map[string]bool{}
+	for _, id := range episodeIDs {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			wanted[trimmed] = true
+		}
+	}
+	orderedIDs := make([]string, 0, len(wanted))
+	for _, ep := range allEps {
+		if wanted[ep.ID] && ep.Status != model.DramaEpisodeStatusRunning {
+			orderedIDs = append(orderedIDs, ep.ID)
+		}
+	}
+	if len(orderedIDs) == 0 {
+		return 0, safeMessageError{message: "请选择至少一个可排队的分集"}
+	}
+	count, err := repository.EnqueueDramaEpisodes(user.OrganizationID, project.ID, orderedIDs, now())
+	if err != nil {
+		return 0, err
+	}
+	go advanceDramaProjectQueue(user.OrganizationID, project.ID)
+	return count, nil
+}
+
+func PauseDramaProjectQueue(user model.AuthUser, projectID string) error {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return err
+	}
+	return repository.SetProjectDramaQueueStatus(user.OrganizationID, strings.TrimSpace(projectID), "queued", "paused", now())
+}
+
+func ResumeDramaProjectQueue(user model.AuthUser, projectID string) error {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return err
+	}
+	pid := strings.TrimSpace(projectID)
+	if err := repository.SetProjectDramaQueueStatus(user.OrganizationID, pid, "paused", "queued", now()); err != nil {
+		return err
+	}
+	go advanceDramaProjectQueue(user.OrganizationID, pid)
+	return nil
+}
+
+func ClearDramaProjectQueue(user model.AuthUser, projectID string) error {
+	if err := RequireOrganizationWrite(user); err != nil {
+		return err
+	}
+	return repository.SetProjectDramaQueueStatus(user.OrganizationID, strings.TrimSpace(projectID), "", "", now())
+}
+
+var dramaQueueAdvanceMu sync.Mutex
+
+func advanceDramaProjectQueue(organizationID, projectID string) {
+	dramaQueueAdvanceMu.Lock()
+	defer dramaQueueAdvanceMu.Unlock()
+
+	nextEp, found, err := repository.NextQueuedDramaEpisodeForProject(organizationID, projectID)
+	if err != nil || !found {
+		return
+	}
+	if _, parsing := dramaParseInFlight.Load(nextEp.ID); parsing {
+		return
+	}
+	userID := nextEp.UserID
+	if userID == "" {
+		if proj, ok, _ := repository.GetDramaProject(organizationID, projectID); ok {
+			userID = proj.UserID
+		}
+	}
+	user, err := agentRunUser(model.AgentRun{OrganizationID: organizationID, UserID: userID})
+	if err != nil {
+		_ = repository.SetProjectDramaQueueStatus(organizationID, projectID, "queued", "paused", now())
+		return
+	}
+	_, _ = StartDramaEpisodePipeline(user, nextEp.ID, RunDramaPipelineInput{})
 }
 
 func dramaPipelineShouldRetry(err error) bool {

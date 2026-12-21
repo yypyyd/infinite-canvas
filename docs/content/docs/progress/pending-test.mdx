@@ -5,6 +5,17 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## 修复文件引用增量写入主键冲突（`UNIQUE constraint failed: user_file_references.id`）与漫剧视频自动回填
+
+- **修复增量文件引用主键碰撞（`repository/user_workspace.go`）**：
+  - 修复 `replaceUserFileReferences` 在增量新增文件引用时复用 `referencePrefix + "-" + strconv.Itoa(index)`（`index` 恒从 `0` 起算）导致已有首帧/主图的对象（如漫剧分镜拍完视频、角色补配音、分集补 BGM、画布新增媒体）二次写入直接触发 `UNIQUE constraint failed: user_file_references.id (1555)` 并回滚丢失成片的问题。
+  - 改为基于 `(organizationID, domain, objectID, storageKey)` 的确定性 SHA-256 摘要生成全局唯一引用 ID，并配合 `OnConflict{DoNothing: true}` 幂等写入，彻底消除增量保存冲突。
+- **失败分镜已完成任务自动补录与剧本安全措辞约束（`service/drama.go`）**：
+  - `reconcileInFlightDramaState` 新增对 `status = "failed"` 且尚未挂载视频的分镜检查最新归档视频任务，若上游此前已成功出片（例如曾因主键冲突回滚的镜头），刷新页面即自动回填成片无需重拍。
+  - `ParseDramaEpisodeScript` 增加视觉安全措辞引导，指导剧本拆镜在打斗、受伤或野兽冲突场景下用动作张力、尘雪飞溅与光影剪影替代血痂、撕咬流血、裸露上身等易触发视频模型安全拒单的直白描写。
+- **待人工验收**：
+  - 刷新已有首帧并曾因 `user_file_references.id` 报错的漫剧分集（如《野猪突刺》镜 6），确认此前已拍完的视频自动回填显示且可正常播放；再对任意带首帧分镜点击「拍视频」确认落库无冲突。
+
 ## 漫剧工坊导演摄影内核升级、高光封面与发布文案、浏览器端 BGM 鼓点卡点
 
 - **导演与摄影提示词内核升级（`service/drama.go`、`service/drama_compile.go`、`service/agent_skills/models/muse-video.md`、`service/agent_skills/one-shot-film.md`）**：

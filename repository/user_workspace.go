@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"strconv"
 
 	"github.com/yypyyd/infinite-canvas/model"
 	"gorm.io/gorm"
@@ -249,10 +248,18 @@ func replaceUserFileReferences(tx *gorm.DB, organizationID string, domain string
 	}
 	if len(added) > 0 {
 		items := make([]model.UserFileReference, 0, len(added))
-		for index, storageKey := range added {
-			items = append(items, model.UserFileReference{ID: referencePrefix + "-" + strconv.Itoa(index), OrganizationID: organizationID, Domain: domain, ObjectID: objectID, StorageKey: storageKey, CreatedAt: timestamp})
+		for _, storageKey := range added {
+			sum := sha256.Sum256([]byte(organizationID + "\x00" + domain + "\x00" + objectID + "\x00" + storageKey))
+			items = append(items, model.UserFileReference{
+				ID:             referencePrefix + "-" + hex.EncodeToString(sum[:12]),
+				OrganizationID: organizationID,
+				Domain:         domain,
+				ObjectID:       objectID,
+				StorageKey:     storageKey,
+				CreatedAt:      timestamp,
+			})
 		}
-		if err := tx.CreateInBatches(&items, 200).Error; err != nil {
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&items, 200).Error; err != nil {
 			return err
 		}
 	}

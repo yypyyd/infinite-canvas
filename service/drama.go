@@ -1535,6 +1535,14 @@ func reconcileInFlightDramaState(user model.AuthUser, project model.DramaProject
 
 	for i := range shots {
 		s := shots[i]
+		if s.Status == "failed" && s.VideoStorageKey == "" && !isDramaActiveJob("vid:"+s.ID) {
+			if task, found, err := repository.FindLatestDramaGenerationTask(user.OrganizationID, s.ActiveRequestID, "vid", s.ID); err == nil && found && task.Status == model.GenerationTaskStatusSuccess && len(task.StorageKeys) > 0 && !dramaShotAlreadyAttachedTask(s, task) {
+				if updated, saveErr := finalizeDramaShotVideo(ctx, user.OrganizationID, s, firstPricingNonEmpty(task.Model, s.VideoModel, project.VideoModel), "", "auto", task.ID, task.StorageKeys[0], s.DurationSec); saveErr == nil {
+					shots[i] = updated
+				}
+			}
+			continue
+		}
 		if s.Status != "keyframe_running" && s.Status != "video_running" {
 			continue
 		}
@@ -1858,7 +1866,7 @@ func ParseDramaEpisodeScript(ctx context.Context, user model.AuthUser, episodeID
 ` + durRule + `
 3. 【同场景连续镜标记】：如果镜 N 与镜 N-1 在同一场景且动作时间紧接着延续，必须把 continueFromPrev 设为 true（系统会自动抽取上一镜尾帧接力续拍）；若切换了地点或时间跳跃，设为 false。
 4. 【视觉锁词与画风服从】：newAssets 的 lockPrompt 必须用简洁精准的中文写清五官、发型、标志性服装配色（角色）或建筑空间、真实主光源方向与色彩基调（场景），严格服从剧目既定画风，不要堆砌“8K、大师杰作、赛博青橙”等空洞或串味标签。
-5. 【表演动机与动作克制】：不要往单镜硬塞过多跳跃动作；用具体可见的微事件驱动表演——按「外界触发 → 视线观察/停顿呼吸 → 微表情变化 → 动作预备、发力与惯性缓冲落定」描写人物动作，并顺带交代衣料、发丝、器物与环境的真实物理响应，拒绝“非常愤怒”“场面震撼”等抽象形容词。
+5. 【表演动机与动作克制】：不要往单镜硬塞过多跳跃动作；用具体可见的微事件驱动表演——按「外界触发 → 视线观察/停顿呼吸 → 微表情变化 → 动作预备、发力与惯性缓冲落定」描写人物动作，并顺带交代衣料、发丝、器物与环境的真实物理响应，拒绝“非常愤怒”“场面震撼”等抽象形容词；涉及打斗、受伤或野兽冲突时，用动作张力、尘雪飞溅、神情压迫与光影剪影表现力量感，避免血迹血痂、撕咬流血、裸露上身等易触发视频模型审核拒单的直白措辞。
 6. 【有动机的运镜与声音叙事】：cameraMove 必须服务于视线引导、情绪推进或空间揭示，无需每镜硬加复杂摇臂（克制静止镜同样高级）；涉及大幅动作/打斗/走位时优先中景或全景留足身体重心与缓冲空间。在 visualPrompt 中融入真实物理主光源、前景/主体/背景层次，以及贴合场景的脚步、风声、器物或呼吸等环境音效线索。
 7. 【台词纯粹】：dialogue 字段只写本镜人物要说出的纯台词或旁白，不带「男主：」「旁白：」前缀，长度要能在 durationSec 内自然说完（约每秒 3.5–4.5 字，留出真实停顿气息）。
 8. 只输出一个合法 JSON 对象，禁止 Markdown 代码块或额外解释文字。

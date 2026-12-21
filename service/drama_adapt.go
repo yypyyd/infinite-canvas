@@ -46,7 +46,7 @@ type volumeAdaptBlueprint struct {
 
 // ListDramaVolumeChapters 返回某卷下的原著原始章节列表（用于工作室快速查阅）。
 func ListDramaVolumeChapters(user model.AuthUser, volumeID string) ([]model.DramaSourceChapter, error) {
-	if err := RequireOrganizationRead(user); err != nil {
+	if _, _, err := EnsureOrganization(user); err != nil {
 		return nil, err
 	}
 	return repository.ListDramaSourceChapters(user.OrganizationID, strings.TrimSpace(volumeID))

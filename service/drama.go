@@ -633,6 +633,7 @@ var (
 	errDramaStepTimeout = errors.New("drama media attempt timeout")
 	dramaActiveJobs     sync.Map // key ("asset:"+id | "kf:"+id | "vid:"+id) -> requestID
 	dramaTaskReconciles sync.Map // generation task ID -> struct{}
+	dramaParseInFlight  sync.Map // episodeID -> struct{}
 )
 
 func beginDramaActiveJob(key, requestID string) func() {
@@ -1819,6 +1820,10 @@ func ParseDramaEpisodeScript(ctx context.Context, user model.AuthUser, episodeID
 	if strings.TrimSpace(ep.Script) == "" {
 		return model.DramaEpisodeDetail{}, safeMessageError{message: "请先输入或粘贴本集剧本/故事文本"}
 	}
+	if _, loaded := dramaParseInFlight.LoadOrStore(ep.ID, struct{}{}); loaded {
+		return model.DramaEpisodeDetail{}, safeMessageError{message: "本集正在拆镜中，请等待当前拆镜完成"}
+	}
+	defer dramaParseInFlight.Delete(ep.ID)
 	project, ok, err := repository.GetDramaProject(user.OrganizationID, ep.ProjectID)
 	if err != nil || !ok {
 		return model.DramaEpisodeDetail{}, safeMessageError{message: "剧目不存在"}
@@ -1924,10 +1929,17 @@ JSON 结构：
 	}
 
 	timestamp := now()
-	// Build lookup map by name (case-insensitive)
+	// Re-read latest assets from DB after LLM call to prevent duplicate creation under concurrent edits.
+	if freshAssets, listErr := repository.ListDramaAssets(user.OrganizationID, project.ID); listErr == nil {
+		assets = freshAssets
+	}
+	// Build lookup map by normalized name, preferring assets that already have a generated anchor image.
 	assetByName := map[string]model.DramaAsset{}
 	for _, a := range assets {
-		assetByName[strings.ToLower(strings.TrimSpace(a.Name))] = a
+		key := strings.ToLower(strings.TrimSpace(a.Name))
+		if prev, exists := assetByName[key]; !exists || (prev.ImageStorageKey == "" && a.ImageStorageKey != "") {
+			assetByName[key] = a
+		}
 	}
 	for _, na := range parsed.NewAssets {
 		name := strings.TrimSpace(na.Name)

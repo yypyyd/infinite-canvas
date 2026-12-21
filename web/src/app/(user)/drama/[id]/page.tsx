@@ -213,7 +213,7 @@ export default function DramaStudioPage() {
     };
 
     const handleRunPipeline = async (reparseScript = false) => {
-        if (!episode) return;
+        if (!episode || busyKey === "pipeline:parse" || busyKey === "pipeline:run") return;
         setBusyKey("pipeline:run");
         try {
             await saveScriptIfDirty();
@@ -243,7 +243,7 @@ export default function DramaStudioPage() {
     };
 
     const handleParseScriptOnly = async () => {
-        if (!episode) return;
+        if (!episode || busyKey === "pipeline:parse" || busyKey === "pipeline:run") return;
         setBusyKey("pipeline:parse");
         try {
             await saveScriptIfDirty();
@@ -499,7 +499,7 @@ export default function DramaStudioPage() {
                                 停止生成
                             </Button>
                         ) : (
-                            <Button type="primary" icon={<Play className="size-3.5" />} loading={busyKey === "pipeline:run"} onClick={() => void handleRunPipeline(false)}>
+                            <Button type="primary" icon={<Play className="size-3.5" />} loading={busyKey === "pipeline:run"} disabled={busyKey === "pipeline:parse"} onClick={() => void handleRunPipeline(false)}>
                                 {episode.status === "failed" || episode.status === "cancelled" ? "继续 / 重试未完成" : shots.length > 0 ? "一键补全分镜" : "一键全自动生成全集"}
                             </Button>
                         )
@@ -696,10 +696,17 @@ export default function DramaStudioPage() {
                                         {scriptExpanded ? <ChevronUp className="size-4 text-muted-foreground" /> : <ChevronDown className="size-4 text-muted-foreground" />}
                                     </button>
                                     <div className="flex flex-wrap items-center gap-2">
-                                        <Button size="small" icon={<Sparkles className="size-3.5" />} loading={busyKey === "pipeline:parse"} disabled={isRunning} onClick={() => void handleParseScriptOnly()}>
+                                        <Button size="small" icon={<Sparkles className="size-3.5" />} loading={busyKey === "pipeline:parse"} disabled={isRunning || busyKey === "pipeline:run"} onClick={() => void handleParseScriptOnly()}>
                                             AI 拆镜（先审再拍）
                                         </Button>
-                                        <Button size="small" type="primary" icon={<Play className="size-3.5" />} loading={busyKey === "pipeline:run"} disabled={isRunning} onClick={() => void handleRunPipeline(shots.length === 0)}>
+                                        <Button
+                                            size="small"
+                                            type="primary"
+                                            icon={<Play className="size-3.5" />}
+                                            loading={busyKey === "pipeline:run"}
+                                            disabled={isRunning || busyKey === "pipeline:parse"}
+                                            onClick={() => void handleRunPipeline(shots.length === 0)}
+                                        >
                                             一键后台出片
                                         </Button>
                                     </div>

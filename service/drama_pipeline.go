@@ -60,6 +60,9 @@ func StartDramaEpisodePipeline(user model.AuthUser, episodeID string, input RunD
 	if ep.Status == model.DramaEpisodeStatusRunning {
 		return ep, nil
 	}
+	if _, parsing := dramaParseInFlight.Load(ep.ID); parsing {
+		return model.DramaEpisode{}, safeMessageError{message: "本集正在拆镜中，请稍候拆镜完成后再启动一键出片"}
+	}
 	shots, err := repository.ListDramaShots(user.OrganizationID, ep.ID)
 	if err != nil {
 		return model.DramaEpisode{}, err

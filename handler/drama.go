@@ -273,7 +273,7 @@ func PreviewDramaBookImport(w http.ResponseWriter, r *http.Request) {
 		filename = header.Filename
 		data, readErr := io.ReadAll(io.LimitReader(file, (20<<20)+1))
 		if readErr != nil {
-			Fail(w, http.StatusBadRequest, "读取上传文件失败")
+			Fail(w, "读取上传文件失败")
 			return
 		}
 		fileBytes = data

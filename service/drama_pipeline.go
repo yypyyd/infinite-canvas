@@ -501,19 +501,39 @@ func executeDramaEpisodePipeline(organizationID, userID, episodeID, runID string
 		}
 	}
 
-	// Stage 6: FFmpeg compose final episode MP4 (0 credits)
-	if !setStage(model.DramaPipelineStageCompose, "⑥ 正在通过 FFmpeg 合成整集带字幕成片 MP4（0 算力）...") {
-		return
-	}
-	composed, err := ComposeDramaEpisode(ctx, user, episodeID)
+	// Stage 6: 汇总整集时长并交付前端无缝连播与浏览器本地硬件合成导出 MP4（不再在服务端运行重型 FFmpeg 合片，彻底消除服务器 OOM 风险）
+	shots, err = repository.ListDramaShots(organizationID, episodeID)
 	if err != nil {
 		failPipeline(err)
+		return
+	}
+	readyCount := 0
+	totalDurMS := 0
+	for _, s := range shots {
+		if s.VideoStorageKey == "" {
+			continue
+		}
+		readyCount++
+		durSec := float64(max(s.VideoDurationMS, s.DurationSec*1000)) / 1000.0
+		trimStart := 0.0
+		if s.TrimStartSec != nil && *s.TrimStartSec > 0 && *s.TrimStartSec < durSec {
+			trimStart = *s.TrimStartSec
+		}
+		trimEnd := durSec
+		if s.TrimEndSec != nil && *s.TrimEndSec > trimStart+0.25 && *s.TrimEndSec <= durSec {
+			trimEnd = *s.TrimEndSec
+		}
+		totalDurMS += int((trimEnd - trimStart) * 1000)
+	}
+	if readyCount == 0 {
+		failPipeline(safeMessageError{message: "本集没有已拍摄完成的视频分镜"})
 		return
 	}
 	_, _ = repository.UpdateDramaEpisodePipeline(organizationID, episodeID, runID, map[string]any{
 		"status":               model.DramaEpisodeStatusCompleted,
 		"pipeline_stage":       model.DramaPipelineStageDone,
-		"pipeline_message":     fmt.Sprintf("整集成片已完成（时长 %.1f 秒），可随时播放、下载或局部精修重新合片", float64(composed.ComposedDurationMS)/1000.0),
+		"composed_duration_ms": totalDurMS,
+		"pipeline_message":     fmt.Sprintf("全部分镜已拍完（%d 镜 · 共 %.1f 秒），右侧可直接无缝连播预览，或在浏览器本地合成导出 MP4", readyCount, float64(totalDurMS)/1000.0),
 		"pipeline_error":       "",
 		"pipeline_lease_token": "",
 		"updated_at":           now(),

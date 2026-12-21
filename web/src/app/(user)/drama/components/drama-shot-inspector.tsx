@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { App, Button, Input, InputNumber, Popconfirm, Segmented, Select, Slider, Switch, Tag } from "antd";
-import { Clapperboard, Download, ExternalLink, Film, ImagePlus, Link2, Lock, Mic, Music2, Plus, RefreshCw, Scissors, ShieldCheck, Trash2, Unlock, Upload, Video } from "lucide-react";
+import { Clapperboard, ExternalLink, ImagePlus, Link2, Lock, Mic, Music2, Plus, Scissors, ShieldCheck, Trash2, Unlock, Upload, Video } from "lucide-react";
 import { nanoid } from "nanoid";
 
 import { ModelPicker } from "@/components/model-picker";
@@ -10,17 +10,19 @@ import type { DramaAsset, DramaEpisode, DramaProject, DramaShot, DramaSubtitleLi
 import { uploadWorkspaceFile, workspaceFileUrl } from "@/services/api/workspace";
 import { useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
+import { DramaEpisodePlayer } from "./drama-episode-player";
 
 type DramaShotInspectorProps = {
     project: DramaProject;
     episode: DramaEpisode;
     assets: DramaAsset[];
+    shots: DramaShot[];
     shot: DramaShot | null;
     panelTab: "compose" | "shot";
     onPanelTabChange: (tab: "compose" | "shot") => void;
+    onSelectShot: (shotId: string) => void;
     busyKey: string | null;
     onUpdateEpisode: (payload: SaveDramaEpisodePayload) => Promise<void>;
-    onComposeEpisode: () => Promise<void>;
     onUpdateShot: (shotId: string, payload: SaveDramaShotPayload) => Promise<void>;
     onDeleteShot: (shotId: string) => Promise<void>;
     onSelectTake: (shotId: string, takeId: string) => Promise<void>;
@@ -36,12 +38,13 @@ export function DramaShotInspector({
     project,
     episode,
     assets,
+    shots,
     shot,
     panelTab,
     onPanelTabChange,
+    onSelectShot,
     busyKey,
     onUpdateEpisode,
-    onComposeEpisode,
     onUpdateShot,
     onDeleteShot,
     onSelectTake,
@@ -148,8 +151,6 @@ export function DramaShotInspector({
         await onUpdateShot(shot.id, payload);
     };
 
-    const composedUrl = episode.composedStorageKey ? workspaceFileUrl(episode.composedStorageKey, userId, organizationId) : "";
-
     return (
         <aside className="flex h-full w-full shrink-0 flex-col border-l border-border bg-card lg:w-[360px] xl:w-[390px]">
             <div className="border-b border-border px-3 py-2.5">
@@ -158,7 +159,7 @@ export function DramaShotInspector({
                     value={panelTab}
                     onChange={(v) => onPanelTabChange(v as "compose" | "shot")}
                     options={[
-                        { label: "整集成片", value: "compose" },
+                        { label: "整集连播与导出", value: "compose" },
                         { label: shot ? `分镜 #${shot.sortOrder}` : "当前分镜", value: "shot", disabled: !shot },
                     ]}
                 />
@@ -166,33 +167,7 @@ export function DramaShotInspector({
 
             {panelTab === "compose" || !shot ? (
                 <div className="thin-scrollbar flex flex-1 flex-col gap-4 overflow-y-auto p-4">
-                    <div className="flex flex-col gap-2">
-                        <div className="flex items-center justify-between">
-                            <span className="text-xs font-semibold text-foreground">整集成片预览（MP4）</span>
-                            {episode.composedDurationMs > 0 ? <Tag color="blue">{(episode.composedDurationMs / 1000).toFixed(1)}s</Tag> : null}
-                        </div>
-                        {composedUrl ? (
-                            <div className="overflow-hidden rounded-xl border border-border bg-black">
-                                <video key={episode.composedStorageKey} controls preload="metadata" src={composedUrl} className="max-h-[360px] w-full object-contain" />
-                            </div>
-                        ) : (
-                            <div className="flex h-48 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/30 text-center text-xs text-muted-foreground">
-                                <Film className="size-6 opacity-50" />
-                                <span>暂无整集成片</span>
-                                <span className="px-4 text-[11px]">一键全自动跑完后自动生成，或点下方按钮 0 算力合成</span>
-                            </div>
-                        )}
-                        <div className="flex items-center gap-2">
-                            <Button type="primary" block icon={<RefreshCw className="size-3.5" />} loading={busyKey === `compose:${episode.id}`} onClick={() => void onComposeEpisode()}>
-                                0 算力合成整集 MP4
-                            </Button>
-                            {composedUrl ? (
-                                <a href={composedUrl} download={`${project.title}-${episode.title}.mp4`} className="shrink-0">
-                                    <Button icon={<Download className="size-3.5" />}>下载</Button>
-                                </a>
-                            ) : null}
-                        </div>
-                    </div>
+                    <DramaEpisodePlayer project={project} episode={episode} shots={shots} onSelectShot={onSelectShot} />
 
                     <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-muted/20 p-3">
                         <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">

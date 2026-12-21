@@ -86,7 +86,9 @@ export default function DramaProjectsPage() {
                             <h1 className="m-0 text-xl font-bold tracking-tight text-foreground">漫剧工坊</h1>
                             <Tag color="purple">全 AI 动态短剧</Tag>
                         </div>
-                        <p className="m-0 text-sm text-muted-foreground">粘贴剧本一键后台跑完全集：自动拆镜、跨集锁脸锁声、同场景尾帧接力、质检对时与 0 算力合成 MP4，单镜可随时送入无限画布精修。</p>
+                        <p className="m-0 text-sm text-muted-foreground">
+                            粘贴剧本一键后台拍完全集：自动拆镜、跨集锁脸锁声、同场景尾帧接力与质检对时；右侧支持 0 等待无缝连播与浏览器本地硬件加速合成导出 MP4（零服务器内存开销），单镜可随时送入无限画布精修。
+                        </p>
                     </div>
                     <Button
                         type="primary"

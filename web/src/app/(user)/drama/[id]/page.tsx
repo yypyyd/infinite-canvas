@@ -39,7 +39,6 @@ import { flushActiveWorkspaceChanges } from "@/components/layout/workspace-provi
 import { cn } from "@/lib/utils";
 import {
     cancelDramaEpisodePipeline,
-    composeDramaEpisode,
     createDramaEpisode,
     createDramaShot,
     deleteDramaAsset,
@@ -85,7 +84,7 @@ const PIPELINE_STEPS: Array<{ key: DramaPipelineStage; label: string }> = [
     { key: "keyframes", label: "③首帧" },
     { key: "videos", label: "④视频" },
     { key: "inspect", label: "⑤质检" },
-    { key: "compose", label: "⑥合片" },
+    { key: "compose", label: "⑥交付" },
 ];
 
 function stageIndex(stage: DramaPipelineStage): number {
@@ -319,21 +318,6 @@ export default function DramaStudioPage() {
         }
     };
 
-    const handleComposeEpisode = async () => {
-        if (!episode) return;
-        setBusyKey(`compose:${episode.id}`);
-        try {
-            const updated = await composeDramaEpisode(episode.id);
-            setEpisode(updated);
-            setPanelTab("compose");
-            message.success("整集 MP4 合成完成（0 算力）");
-        } catch (error) {
-            message.error(error instanceof Error ? error.message : "合片失败");
-        } finally {
-            setBusyKey(null);
-        }
-    };
-
     const handleAddShot = async () => {
         if (!episode) return;
         try {
@@ -508,7 +492,7 @@ export default function DramaStudioPage() {
                             </Button>
                         ) : (
                             <Button type="primary" icon={<Play className="size-3.5" />} loading={busyKey === "pipeline:run"} onClick={() => void handleRunPipeline(false)}>
-                                {episode.status === "failed" || episode.status === "cancelled" ? "继续 / 重试未完成" : shots.length > 0 ? "一键补全并合片" : "一键全自动生成全集"}
+                                {episode.status === "failed" || episode.status === "cancelled" ? "继续 / 重试未完成" : shots.length > 0 ? "一键补全分镜" : "一键全自动生成全集"}
                             </Button>
                         )
                     ) : null}
@@ -544,7 +528,7 @@ export default function DramaStudioPage() {
                                         <div className="flex min-w-0 items-center gap-2">
                                             {ep.status === "running" ? (
                                                 <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
-                                            ) : ep.composedStorageKey ? (
+                                            ) : ep.status === "completed" || (ep.shotCount > 0 && ep.readyShotCount === ep.shotCount) ? (
                                                 <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
                                             ) : (
                                                 <Film className="size-3.5 shrink-0 opacity-60" />
@@ -718,7 +702,7 @@ export default function DramaStudioPage() {
                                         value={scriptDraft}
                                         onChange={(e) => setScriptDraft(e.target.value)}
                                         onBlur={() => void saveScriptIfDirty()}
-                                        placeholder="粘贴一集小说片段、故事大纲或完整对白剧本（建议 200–1500 字）... 粘贴后直接点「一键后台出片」，系统自动拆镜、生成角色定妆、首帧、连续视频、质检对时并合成整集 MP4。"
+                                        placeholder="粘贴一集小说片段、故事大纲或完整对白剧本（建议 200–1500 字）... 粘贴后直接点「一键后台出片」，系统自动拆镜、生成角色定妆、首帧、连续视频与质检对时；拍完后可在右侧 0 等待无缝连播并在浏览器本地导出 MP4（不占服务器内存）。"
                                     />
                                 ) : null}
                             </div>
@@ -931,12 +915,16 @@ export default function DramaStudioPage() {
                         project={project}
                         episode={episode}
                         assets={assets}
+                        shots={shots}
                         shot={selectedShot}
                         panelTab={panelTab}
                         onPanelTabChange={setPanelTab}
+                        onSelectShot={(id) => {
+                            setSelectedShotId(id);
+                            setPanelTab("shot");
+                        }}
                         busyKey={busyKey}
                         onUpdateEpisode={handleUpdateEpisode}
-                        onComposeEpisode={handleComposeEpisode}
                         onUpdateShot={handleUpdateShot}
                         onDeleteShot={handleDeleteShot}
                         onSelectTake={async (shotId, takeId) => {

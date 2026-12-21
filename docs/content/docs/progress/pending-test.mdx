@@ -5,6 +5,18 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## 漫剧工坊改为「浏览器本地硬件加速合成导出 MP4 + 无缝连播预览」（脱离服务器 FFmpeg 合片）
+
+- **全自动流水线剥离服务端 FFmpeg 整片合成（`service/drama_pipeline.go`）**：
+  - 漫剧全自动流水线在第 5 步（分镜视频拍摄 + 质检对时）完成后直接汇总有效时长并交付，不再在服务端容器执行重型 FFmpeg 全片编码，彻底消除漫剧合片占用服务器内存与触发 OOM 的风险。
+- **浏览器端 WebCodecs 硬件合成引擎（`web/src/lib/browser-video-compose.ts`、`web/package.json`）**：
+  - 引入成熟 TypeScript 媒体封装库 `mediabunny`，基于浏览器原生 `WebCodecs`（`VideoEncoder` / `AudioEncoder`）+ `Canvas 2D`（直接使用系统字体烧录居中描边中文字幕，零字体包下载）+ `OfflineAudioContext`（离线混音原声、角色 TTS 配音与循环渐入渐出 BGM），在用户本地设备完成 MP4 合成并直接下载，服务器 0 内存 / 0 CPU 开销；支持实时进度百分比与随时取消。
+- **整集 0 等待无缝连播预览（`web/src/app/(user)/drama/components/drama-episode-player.tsx`、`drama-shot-inspector.tsx`、`drama/[id]/page.tsx`）**：
+  - 漫剧工作台右侧新增多镜无缝连播播放器，实时应用各镜首尾裁切（Trim）、同步叠加分时中文字幕、自动切换角色 TTS 配音与同步播放 BGM，并支持分段进度条点选任意镜头跳转；改完字幕或裁切即可实时预览效果，无需等待合成。
+- **待人工验收**：
+  - 在 Chrome / Edge / Safari 16.4+ 打开 `/drama/[id]`，对已拍完多镜视频的分集直接点击右侧播放按钮，验证多镜无缝连播、首尾裁切、字幕同步、BGM 与 TTS 配音切换均无需等待且正常播放。
+  - 点击「浏览器本地合成导出 MP4」，观察编码进度推进并成功下载 `.mp4` 文件，确认下载的 MP4 音画同步、中文字幕清晰且播放期间服务器内存保持平稳。
+
 ## 修复 FFmpeg 成片合片内存暴涨导致服务器 OOM（改为逐镜分段低内存渲染 + 流拷贝拼接）
 
 - **两阶段分段低内存合片与全局单并发限流（`service/agent_film_tools.go`）**：

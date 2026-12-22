@@ -199,4 +199,11 @@ func TestDramaFlashCutAndPreflight(t *testing.T) {
 	if dramaVisionModelScore("byok:utp_test:gpt-6.3-astra") != 2 {
 		t.Fatal("gpt-6 视觉模型应归为高优先级")
 	}
+	patched, err := applyDramaPlanReview(silent, `{"approved":false,"shotPatches":[{"index":2,"durationSec":10,"endState":"剑尖指向擂台"}],"newAssets":[{"kind":"character","name":"周齐","voiceId":"echo","voiceInstructions":"轻薄男声"}]}`)
+	if err != nil || patched.Shots[1].DurationSec != 10 || patched.Shots[1].EndState != "剑尖指向擂台" || patched.Shots[0].EndState != "落叶满地" || len(patched.NewAssets) != 1 {
+		t.Fatalf("场记局部补丁应用失败: %v %+v", err, patched)
+	}
+	if _, err := applyDramaPlanReview(silent, `{"approved":false,"correctedPlan":null}`); err == nil {
+		t.Fatal("无效复核结论不应通过")
+	}
 }

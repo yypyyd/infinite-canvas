@@ -139,6 +139,26 @@ type ScheduledAudioSegment = {
     fadeOutSec?: number;
 };
 
+function computeSegmentsRmsGain(segments: ScheduledAudioSegment[], targetRms = 0.16): number {
+    let sumSq = 0;
+    let totalSamples = 0;
+    for (const seg of segments) {
+        const ch = seg.buffer.getChannelData(0);
+        const startIdx = Math.max(0, Math.floor(seg.offsetSec * seg.buffer.sampleRate));
+        const endIdx = Math.min(ch.length, startIdx + Math.floor(seg.durationSec * seg.buffer.sampleRate));
+        const step = Math.max(1, Math.floor((endIdx - startIdx) / 4000));
+        for (let i = startIdx; i < endIdx; i += step) {
+            const v = ch[i];
+            sumSq += v * v;
+            totalSamples++;
+        }
+    }
+    if (totalSamples === 0) return 1.0;
+    const rms = Math.sqrt(sumSq / totalSamples);
+    if (!Number.isFinite(rms) || rms < 0.004) return 1.0;
+    return Math.min(2.5, Math.max(0.45, targetRms / rms));
+}
+
 function throwIfAborted(signal?: AbortSignal) {
     if (signal?.aborted) throw new Error("已取消本地合成");
 }
@@ -230,12 +250,13 @@ export async function composeVideosInBrowser(options: BrowserComposeOptions): Pr
                 const clipDur = Math.max(0.25, trimEnd - trimStart);
                 const clipStartGlobal = globalCursorSec;
 
-                // Extract audio chunks from clip if original audio is kept
+                // Extract audio chunks from clip if original audio is kept, with per-clip loudness leveling
                 if (audioSource && !clip.muteOriginal) {
                     const audioTrack = await input.getPrimaryAudioTrack();
                     if (audioTrack) {
                         const audioSink = new AudioBufferSink(audioTrack);
                         const origVol = clip.voiceUrl ? 0.28 : 1.0;
+                        const clipSegments: ScheduledAudioSegment[] = [];
                         for await (const wrapped of audioSink.buffers(trimStart, trimEnd)) {
                             throwIfAborted(options.signal);
                             const relStart = wrapped.timestamp - trimStart;
@@ -243,13 +264,20 @@ export async function composeVideosInBrowser(options: BrowserComposeOptions): Pr
                             const targetStart = Math.max(0, relStart);
                             const maxAvail = Math.min(wrapped.buffer.duration - offset, clipDur - targetStart);
                             if (maxAvail > 0.005) {
-                                scheduledAudio.push({
+                                clipSegments.push({
                                     buffer: wrapped.buffer,
                                     startSec: clipStartGlobal + targetStart,
                                     offsetSec: offset,
                                     durationSec: maxAvail,
                                     volume: origVol,
                                 });
+                            }
+                        }
+                        if (clipSegments.length > 0) {
+                            const levelGain = clip.voiceUrl ? 1.0 : computeSegmentsRmsGain(clipSegments);
+                            for (const seg of clipSegments) {
+                                seg.volume *= levelGain;
+                                scheduledAudio.push(seg);
                             }
                         }
                     }
@@ -334,6 +362,13 @@ export async function composeVideosInBrowser(options: BrowserComposeOptions): Pr
             const sampleRate = 44100;
             const totalSamples = Math.max(1, Math.ceil(globalCursorSec * sampleRate));
             const offlineCtx = new OfflineAudioContext(2, totalSamples, sampleRate);
+            const limiter = offlineCtx.createDynamicsCompressor();
+            limiter.threshold.setValueAtTime(-3, 0);
+            limiter.knee.setValueAtTime(6, 0);
+            limiter.ratio.setValueAtTime(8, 0);
+            limiter.attack.setValueAtTime(0.003, 0);
+            limiter.release.setValueAtTime(0.12, 0);
+            limiter.connect(offlineCtx.destination);
 
             for (const seg of scheduledAudio) {
                 const srcNode = offlineCtx.createBufferSource();
@@ -341,7 +376,7 @@ export async function composeVideosInBrowser(options: BrowserComposeOptions): Pr
                 const gainNode = offlineCtx.createGain();
                 gainNode.gain.setValueAtTime(seg.volume, seg.startSec);
                 srcNode.connect(gainNode);
-                gainNode.connect(offlineCtx.destination);
+                gainNode.connect(limiter);
                 srcNode.start(seg.startSec, seg.offsetSec, seg.durationSec);
             }
 

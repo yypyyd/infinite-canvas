@@ -133,12 +133,29 @@ func runDramaVolumeAdapt(ctx context.Context, user model.AuthUser, project model
 		}
 	}()
 
-	totalWords := 0
-	chapterByNo := make(map[int]model.DramaSourceChapter, len(chapters))
+	// Defensive dedup & monotonic sort by chapterNo (handles already-imported volumes with duplicate chapter numbers)
+	dedupedByNo := map[int]model.DramaSourceChapter{}
+	dedupOrder := make([]int, 0, len(chapters))
 	for _, ch := range chapters {
-		totalWords += ch.WordCount
-		chapterByNo[ch.ChapterNo] = ch
+		if prev, exists := dedupedByNo[ch.ChapterNo]; exists {
+			if ch.WordCount > prev.WordCount {
+				dedupedByNo[ch.ChapterNo] = ch
+			}
+			continue
+		}
+		dedupedByNo[ch.ChapterNo] = ch
+		dedupOrder = append(dedupOrder, ch.ChapterNo)
 	}
+	slices.Sort(dedupOrder)
+	cleanChapters := make([]model.DramaSourceChapter, 0, len(dedupOrder))
+	totalWords := 0
+	for _, no := range dedupOrder {
+		ch := dedupedByNo[no]
+		cleanChapters = append(cleanChapters, ch)
+		totalWords += ch.WordCount
+	}
+	chapters = cleanChapters
+	chapterByNo := dedupedByNo
 
 	// Stage A: Compress chapters into crisp beat cards if volume > 5000 words (so 50k-word volumes never overflow context!)
 	var materialDigest string
@@ -187,22 +204,28 @@ func runDramaVolumeAdapt(ctx context.Context, user model.AuthUser, project model
 	}
 
 	// Stage B: AI Short-Drama Repacing (break chapter boundaries, merge filler, split climaxes, lock hooks & cliffhangers)
-	setProgress("② AI 总编剧正在打破原章节边界，按短剧爽点节奏重新合并与切分分集...")
-	paceDesc := "快节奏竖屏爽剧（每集 45–60 秒，约 800–1300 字原著重编为 1 集，节奏紧凑、冲突密集）"
-	estEpisodes := max(1, min(20, (totalWords+950)/1050))
+	setProgress("② AI 总编剧正在打破原章节边界，按爆款漫剧冲突块重新合并与切分分集...")
+	paceDesc := "快节奏爆款竖屏漫剧（每集 50–70 秒，约 1400–2200 字原著压缩为 1 集，高密度冲突、绝不注水）"
+	estEpisodes := max(1, min(18, (totalWords+1600)/1750))
 	if vol.PaceMode == "standard" {
-		paceDesc = "标准动态漫剧（每集 60–90 秒，约 1200–1800 字原著重编为 1 集，兼顾氛围铺垫与高潮）"
-		estEpisodes = max(1, min(18, (totalWords+1350)/1500))
+		paceDesc = "标准连载动态漫剧（每集 70–95 秒，约 1800–2800 字原著压缩为 1 集，兼顾前因交代与爽点爆发）"
+		estEpisodes = max(1, min(16, (totalWords+2100)/2300))
 	}
 
-	blueprintSys := `你是爆款全 AI 动态短剧总编剧。你的任务是把一整卷小说按短剧强节奏**重新合并与切分**成多集连载大纲，绝不要生硬按原章 1:1 照搬！
+	blueprintSys := `你是爆款全 AI 动态漫剧总编剧。你的任务是把一整卷小说按强戏剧冲突块**重新合并与切分**成多集连载大纲，绝不能机械按原章 1:1 照搬！
 
 编剧硬规则：
-1. 【打破章节边界重组】：水铺垫的相邻章节可以合并进 1 集；情绪密度极高的打脸/打斗/反转名场面可以拆成上下 2 集拍透。
-2. 【每集强四段结构】：每一集必须有明确的「开场 3 秒钩子（openingHook）」「核心冲突推进（beatOutline）」「结尾悬念卡点（endingCliffhanger）」，让人立刻想看下一集。
-3. 【精准标注原著章号】：每集的 chapterNos 必须填入该集覆盖的原著整数章号列表（如 [1, 2] 或 [3]），全卷所有正文章节都应被覆盖且按时间顺序推进。
-4. 【必保名场面】：若提供了本卷「必保名场面参考」，必须在对应集数的大纲里重点保留并展开，绝不能略过。
-5. 【精简跨集资产去重】：已有设定集里存在的角色/场景绝不要重复建档！newAssets 仅提炼本卷**高频出场的新核心人物（最多 4 个）与核心场景（最多 4 个）**，不要建龙套或无关小道具；lockPrompt 用中文写清五官、发型、标志服饰或空间光影特征。
+1. 【第 1 集必有完整爽点闭环，严禁把纯铺垫序章拉成一整集】：
+   - 观众没有读过原著！如果原著第 1 章只是铺垫立人设、口头挑衅、还没真正开打或反转，**必须果断把第 1–2 章甚至第 1–3 章合并进第 1 集**，确保第 1 集在 60 秒内完成「3 秒强反差开场 + 清晰处境交代 → 遭受打压/挑衅 → 第一次实质出手/打脸反转 → 强悬念卡点」，绝不能拍成没头没尾的哑剧！
+2. 【按戏剧事件块重组，严格单调不重复】：
+   - 水铺垫的相邻章节坚决合并；信息量极大、连续两次以上大高潮的长章可合理拆成上下两集。
+   - 各集 chapterNos 必须严格按原著时间顺序单调推进，已演过的冲突绝不在后面集数倒回重演！
+3. 【每集强四段结构】：每集必须有明确的「开场 3 秒钩子（openingHook）」「核心冲突推进与因果交代（beatOutline）」「结尾悬念卡点（endingCliffhanger）」。
+4. 【必保名场面】：若提供了本卷「必保名场面参考」，必须在对应集数的大纲里重点保留并展开。
+5. 【精简跨集资产去重与纯视觉锁词】：已有设定集里存在的角色/场景绝不重复建档！newAssets 仅提炼本卷**高频出场的新核心人物（最多 4 个）与核心场景（最多 4 个）**；
+   - 人类角色 lockPrompt 只写肉眼可见的年龄、五官、发型、固定服饰材质与配色；
+   - 非人动物/坐骑/灵兽必须在 lockPrompt 开头写明「四足自然野兽/动物，绝不拟人化、不穿人类衣物」；
+   - 场景 lockPrompt 只写建筑材质与空间布局，**不要写死白天/黑夜/夕阳**（由具体分镜控制时段光影）。
 6. 只输出一个合法 JSON 对象，禁止 Markdown 代码块或任何额外解释文字。
 
 JSON 结构：
@@ -213,17 +236,17 @@ JSON 结构：
       "kind": "character|scene|prop",
       "name": "名称",
       "description": "简短定位",
-      "lockPrompt": "外貌服装或空间主光源视觉锁词",
+      "lockPrompt": "纯视觉外貌服装或空间结构锁词（不含性格解说，场景不写死昼夜）",
       "voiceId": "alloy|echo|fable|onyx|nova|shimmer",
-      "voiceInstructions": "配音语气提示"
+      "voiceInstructions": "稳定声线音色特征（如：低沉沙哑少年男声）"
     }
   ],
   "episodes": [
     {
       "title": "简短有钩子的集名（不带第X集前缀，如：泥地里的钝矛）",
       "chapterNos": [1, 2],
-      "openingHook": "开场 3 秒抓人画面或冲突",
-      "beatOutline": "80–140 字本集核心冲突推进与爽点反转摘要",
+      "openingHook": "开场 3 秒抓人画面+一句核心独白钩子",
+      "beatOutline": "90–150 字本集完整起承转合、因果交代与爽点反转摘要",
       "endingCliffhanger": "结尾卡点悬念或下一集钩子"
     }
   ]
@@ -326,19 +349,26 @@ JSON 结构：
 	totalPlanned := len(blueprint.Episodes)
 	createdCount := 0
 	prevEndingTail := ""
-	targetWordRange := "350–520 字"
+	targetWordRange := "380–540 字"
 	if vol.PaceMode == "standard" {
-		targetWordRange = "480–680 字"
+		targetWordRange = "520–720 字"
 	}
 
-	writerSys := fmt.Sprintf(`你是全 AI 动态短剧影视改编编剧。请把提供的原著片段改写为可直接投入分镜拍摄的单集影视化剧本（%s）。
+	writerSys := fmt.Sprintf(`你是爆款全 AI 动态漫剧改编编剧。请把提供的原著片段改写为**陌生观众无需读过原著也能一秒看懂、因果严密、爽点密集**的单集影视化短剧剧本（%s）。
 
-写作要求：
-1. 【高度可视化】：把小说的内心独白、背景说明彻底翻译成看得见的画面动作、神情反应、环境细节与精炼口语对白。
-2. 【严格兑现钩子与卡点】：开场第一段立刻抛出指定的「开场钩子」，结尾精准收在「结尾卡点」留出强追更悬念。
-3. 【台词短促有戏】：人物对白贴合性格、朗朗上口，便于配音和视频原生口型同步。
-4. 【视觉审核安全】：打斗、受伤与野兽冲突用动作冲击力、尘雪飞溅、神情压迫与光影剪影表现，避免血淋淋、撕咬流血、裸露上身等易触发视频模型审核拒单的直白描写。
-5. 直接输出精炼的纯剧本正文（不要输出 Markdown 标题、解释性废话或 JSON）。`, targetWordRange)
+写作硬规则：
+1. 【善用精炼第一人称独白/旁白串起因果，严禁拍成没头没脑的哑剧】：
+   - 开场第一场前 3 秒，务必用画面动作 + 1 句精炼主角内心独白/旁白（12–28 字）直接交代「他是谁、在什么处境、为什么要拼命」；
+   - 凡是出现闪回、时间跳跃或换场景，**必须用 1 句简洁旁白或前场台词自然引出因果**（例如「十六岁前我在黑风岭当了六年猎户，见过最狠的武功不是仙剑，而是雪夜里那头独牙老野猪」），绝不允许无铺垫硬切画面让观众一头雾水！
+2. 【明确剧本格式，便于下游精准分镜与锁声】：
+   - 每个场次开头用一行标明统一地点与时段天气，例如：【场景：杂役院老槐树 · 黎明前冷青微雾】；同一场戏内不随意突变天气昼夜。
+   - 人物出镜说话严格写成：[角色名]：“短促口语台词”
+   - 画外音/内心独白/闪回解说严格写成：[角色名·旁白]：“精炼独白”
+   - 画面动作描写简洁具象，聚焦核心动作与表情反转，不写拖沓发呆空镜。
+3. 【严格兑现钩子、冲突与卡点】：开场即冲突，中段推进矛盾与反转，结尾精准收在「结尾卡点」留强追更悬念。
+4. 【台词短促有戏】：每句台词 8–26 字为宜，一问一答清晰分开，便于单镜单说话人与口型同步。
+5. 【视觉审核安全】：打斗、受伤与野兽冲突用动作冲击力、尘雪飞溅、神情压迫与光影剪影表现，避免血淋淋、撕咬流血、裸露上身等易触发视频模型审核拒单的直白描写。
+6. 直接输出纯剧本正文（不要输出 Markdown 标题、解释废话或 JSON）。`, targetWordRange)
 
 	for idx, epPlan := range blueprint.Episodes {
 		if ctx.Err() != nil {

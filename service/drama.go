@@ -62,9 +62,12 @@ type SaveDramaShotInput struct {
 	CharacterAssetIDs  *[]string                  `json:"characterAssetIds"`
 	PropAssetIDs       *[]string                  `json:"propAssetIds"`
 	SpeakerAssetID     *string                    `json:"speakerAssetId"`
+	DialogueMode       *string                    `json:"dialogueMode"`
 	ContinueFromPrev   *bool                      `json:"continueFromPrev"`
 	DurationSec        *int                       `json:"durationSec"`
 	CameraMove         *string                    `json:"cameraMove"`
+	LightingNote       *string                    `json:"lightingNote"`
+	KeyframePrompt     *string                    `json:"keyframePrompt"`
 	VisualPrompt       *string                    `json:"visualPrompt"`
 	Dialogue           *string                    `json:"dialogue"`
 	AudioMode          *string                    `json:"audioMode"`
@@ -498,6 +501,13 @@ func applyDramaShotPatch(shot *model.DramaShot, input SaveDramaShotInput) {
 	if input.SpeakerAssetID != nil {
 		shot.SpeakerAssetID = strings.TrimSpace(*input.SpeakerAssetID)
 	}
+	if input.DialogueMode != nil {
+		dm := strings.ToLower(strings.TrimSpace(*input.DialogueMode))
+		if dm != "voiceover" && dm != "onscreen" {
+			dm = ""
+		}
+		shot.DialogueMode = dm
+	}
 	if input.ContinueFromPrev != nil {
 		shot.ContinueFromPrev = *input.ContinueFromPrev
 	}
@@ -506,6 +516,12 @@ func applyDramaShotPatch(shot *model.DramaShot, input SaveDramaShotInput) {
 	}
 	if input.CameraMove != nil {
 		shot.CameraMove = truncateAgentRunes(strings.TrimSpace(*input.CameraMove), 120)
+	}
+	if input.LightingNote != nil {
+		shot.LightingNote = truncateAgentRunes(strings.TrimSpace(*input.LightingNote), 240)
+	}
+	if input.KeyframePrompt != nil {
+		shot.KeyframePrompt = truncateAgentRunes(strings.TrimSpace(*input.KeyframePrompt), 1500)
 	}
 	if input.VisualPrompt != nil {
 		shot.VisualPrompt = truncateAgentRunes(strings.TrimSpace(*input.VisualPrompt), 4000)
@@ -1676,19 +1692,30 @@ func InspectDramaShot(ctx context.Context, user model.AuthUser, shotID string) (
 
 	frames, _, audioNote, frameErr := agentVideoKeyFrames(ctx, user.OrganizationID, shot.VideoStorageKey)
 	var inspection AgentToolInspection
-	if frameErr != nil || models.TextModel == "" {
-		inspection = agentUnavailableInspection("已探测音频对时，视觉验收模型不可用")
+	if frameErr != nil || models.VisionModel == "" {
+		inspection = agentUnavailableInspection("已探测音频对时，当前未配置支持视觉看图的质检模型")
 	} else {
 		criteria := fmt.Sprintf("分镜标题：%s\n目标画面与动作：%s\n画风要求：%s", shot.Title, shot.VisualPrompt, project.StylePrompt)
-		if cleanDramaDialogueText(shot.Dialogue) != "" {
-			criteria += "\n台词：" + cleanDramaDialogueText(shot.Dialogue)
+		if strings.TrimSpace(shot.LightingNote) != "" {
+			criteria += "\n时段光影锁定：" + strings.TrimSpace(shot.LightingNote)
 		}
+		if strings.TrimSpace(shot.DialogueMode) == "voiceover" || (shot.SpeakerAssetID != "" && !slices.Contains(shot.CharacterAssetIDs, shot.SpeakerAssetID)) {
+			criteria += "\n画外音约束：本镜为画外音旁白，说话人不应违背剧情乱入画面。"
+		}
+		if cleanDramaDialogueText(shot.Dialogue) != "" {
+			criteria += "\n台词/旁白：" + cleanDramaDialogueText(shot.Dialogue)
+		}
+		criteria += "\n额外硬伤排查：必须排查多格分屏/漫画拼图、非人动物被画成穿衣人形、错人乱入闪回、与锁定光影明显矛盾的昼夜跳变、以及张冠李戴的穿帮动作。"
 		sourceDesc := fmt.Sprintf("按时间顺序提取的 %d 张视频关键帧（总时长约 %.1f 秒）", len(frames), duration)
 		if audioNote != "" {
 			sourceDesc += "；" + audioNote
 		}
-		dummyRun := model.AgentRun{ID: "drama-inspect-" + shot.ID, OrganizationID: user.OrganizationID, UserID: user.ID, Model: models.TextModel}
+		dummyRun := model.AgentRun{ID: "drama-inspect-" + shot.ID, OrganizationID: user.OrganizationID, UserID: user.ID, Model: models.VisionModel}
 		inspection = requestAgentVisualInspection(ctx, user, dummyRun, newID("ins"), criteria, sourceDesc, true, duration, frames)
+		if inspection.Status == "unavailable" && models.VisionFallbackModel != "" && models.VisionFallbackModel != models.VisionModel {
+			dummyRun.Model = models.VisionFallbackModel
+			inspection = requestAgentVisualInspection(ctx, user, dummyRun, newID("ins"), criteria, sourceDesc, true, duration, frames)
+		}
 		if audioNote != "" && inspection.Status != "unavailable" {
 			inspection.Summary = truncateAgentRunes(strings.TrimSpace(inspection.Summary)+"（"+audioNote+"）", 1000)
 		}
@@ -1860,24 +1887,37 @@ func ParseDramaEpisodeScript(ctx context.Context, user model.AuthUser, episodeID
 	}
 	vidDef, _ := agentModelDefinition(models.Settings.ModelChannel.Models, models.VideoModel)
 	minDur, maxDur := dramaModelDurationRange(vidDef)
-	videoFamily := dramaVideoModelFamily(models.VideoModel)
-
-	durRule := fmt.Sprintf("2. 【镜组时长规划】：全 AI 动态短剧优先使用 6–15 秒高密度镜组（严格落在模型允许区间 %d–%d 秒内），一集通常拆成 4–8 个镜组，把同角色同一轮对话或连贯动作放进同一镜组，避免切太碎导致变声跳戏。", minDur, maxDur)
-	if videoFamily == "muse" && maxDur >= 18 {
-		recMax := min(maxDur, 24)
-		durRule = fmt.Sprintf("2. 【Muse 长镜多拍规划】：当前视频模型支持长达 %d 秒原生音画直出，一集优先拆成 3–5 个 12–%d 秒的连续多拍镜组（严格落在 %d–%d 秒内），把同一场景内的完整对话交锋或连续情绪起承转合放进同一镜组，在 visualPrompt 中用清晰节拍推进（起势→转折→落定/内部切景），显著减少跨镜变声、跳戏与尾帧串行等待。", maxDur, recMax, minDur, maxDur)
+	recLo := max(minDur, 6)
+	recHi := min(maxDur, 10)
+	if recLo > recHi {
+		recLo, recHi = minDur, maxDur
 	}
 
-	sysPrompt := `你是资深全 AI 动态短剧导演、摄影指导与分镜统筹师。请把用户提供的单集剧本拆解为高密度、强情绪张力、画面连贯且具备电影级表演与视听质感的分镜 JSON。
+	durRule := fmt.Sprintf("2. 【爆款漫剧快节奏单镜规划（严禁 16–24 秒大乱炖长镜）】：一集拆成 **6–10 个紧凑分镜**，每镜时长控制在 **%d–%d 秒**（严格落在模型允许区间 %d–%d 秒内，单人连贯高潮动作最多 12 秒）。**硬铁律：一镜只演 1 个清晰动作/情绪节拍，一镜最多只安排 1 位说话人！**绝不把甲乙两人的来回对话或跨机位走位硬塞进同一镜（会导致反派替主角念台词、人物动作张冠李戴）；禁止出现超过 3 秒无信息推进的纯喘气/发呆空镜。", recLo, recHi, minDur, maxDur)
 
-严格遵守以下工业与导演规则：
-1. 【跨集资产复用与精简建档】：如果已有设定集里已经存在同名角色/场景/道具，必须直接复用它的 id 或 name，绝不要在 newAssets 里重复新建！只为本集**核心出场人物（2–4 个）**与**核心场景（1–3 个）**建档；普通一闪而过的武器、路人、野生动物或背景物件直接写在分镜 visualPrompt 里即可，不要滥建道具资产（最多 1 个贯穿全剧的关键信物道具），避免拖慢全集出片速度。
+	sysPrompt := `你是爆款全 AI 动态漫剧总导演与分镜统筹师。你的首要任务是让**没读过原著的陌生观众每一秒都看得懂前因后果、人物不错位、台词不串声、光影不跳戏**。
+
+严格遵守以下 8 条导演硬铁律：
+1. 【跨集资产复用、纯视觉锁词与道具持续绑定】：
+   - 已有设定集里存在的角色/场景/道具直接复用原名，绝不重复建档！只为本集核心人物与核心场景建档；
+   - 人类角色 lockPrompt 只写肉眼可见的年龄、五官、发型、固定服饰材质配色；非人动物/坐骑/灵兽必须在 lockPrompt 开头写明「四足自然动物/野兽，绝不拟人化、不穿人类衣物」；场景 lockPrompt 只写建筑结构陈设，**禁止写死白天/黑夜/斜阳**；
+   - **关键道具防消失**：如果主角在本场戏拿着标志性武器/道具（如钝铁短矛），每个他持械出镜的分镜都必须在 propNames 里绑定该道具，避免前 3 镜空手、最后一镜凭空掏出武器！
 ` + durRule + `
-3. 【同场景连续镜标记】：如果镜 N 与镜 N-1 在同一场景且动作时间紧接着延续，必须把 continueFromPrev 设为 true（系统会自动抽取上一镜尾帧接力续拍）；若切换了地点或时间跳跃，设为 false。
-4. 【视觉锁词与画风服从】：newAssets 的 lockPrompt 必须用简洁精准的中文写清五官、发型、标志性服装配色（角色）或建筑空间、真实主光源方向与色彩基调（场景），严格服从剧目既定画风，不要堆砌“8K、大师杰作、赛博青橙”等空洞或串味标签。
-5. 【表演动机与动作克制】：不要往单镜硬塞过多跳跃动作；用具体可见的微事件驱动表演——按「外界触发 → 视线观察/停顿呼吸 → 微表情变化 → 动作预备、发力与惯性缓冲落定」描写人物动作，并顺带交代衣料、发丝、器物与环境的真实物理响应，拒绝“非常愤怒”“场面震撼”等抽象形容词；涉及打斗、受伤或野兽冲突时，用动作张力、尘雪飞溅、神情压迫与光影剪影表现力量感，避免血迹血痂、撕咬流血、裸露上身等易触发视频模型审核拒单的直白措辞。
-6. 【有动机的运镜与声音叙事】：cameraMove 必须服务于视线引导、情绪推进或空间揭示，无需每镜硬加复杂摇臂（克制静止镜同样高级）；涉及大幅动作/打斗/走位时优先中景或全景留足身体重心与缓冲空间。在 visualPrompt 中融入真实物理主光源、前景/主体/背景层次，以及贴合场景的脚步、风声、器物或呼吸等环境音效线索。
-7. 【台词纯粹】：dialogue 字段只写本镜人物要说出的纯台词或旁白，不带「男主：」「旁白：」前缀，长度要能在 durationSec 内自然说完（约每秒 3.5–4.5 字，留出真实停顿气息）。
+3. 【严格区分「出镜对白」与「画外音旁白」+ 杜绝画外音人物闯入闪回】：
+   - 每镜必须填 dialogueMode："onscreen"（画面中角色开口说话）或 "voiceover"（画外音/内心独白/闪回解说，画面中人物不张嘴）。
+   - **当镜头是闪回/空镜/野兽画面配主角画外音时，characterNames 只填真正在该画面里出现的人或动物，绝不要把仅负责旁白画外音的主角填进 characterNames！**（只把主角填在 speakerName，把 dialogueMode 设为 "voiceover"）。
+   - **善用开场独白与转场旁白**：如果第 1 镜或闪回镜需要交代前因后果，务必在对应分镜的 dialogue 写上精炼旁白（dialogueMode="voiceover"），绝不拍没头没脑的无声哑剧！
+4. 【静帧与动镜严格分离（彻底消灭多格漫画分屏）】：
+   - keyframePrompt 只写**第 0 秒定格的那一帧单幅静态画面**（单一机位、单一景别、单一瞬间，60–110 字），**绝不能出现「先特写再上摇再后拉大远景」「随后」「接着切换」等时间顺序或运镜变化词**！
+   - visualPrompt 才写从 t=0 首帧开始在这 6–10 秒内发生的连续动作与神情推进，不要在一镜里塞进 2 个以上空间机位。
+5. 【同场时段与物理光影绝对锁定（lightingNote）】：
+   - 同一场戏（同一时间同一地点）的所有相邻分镜，**lightingNote 必须保持完全一致的时段、天气与主光源色温**（例如全部写「黎明前冷青蓝阴天微光，湿泥地面反冷光，无直射暖阳」），严禁前 3 镜阴冷黑夜、第 5 镜突然变大晴天金黄斜阳！
+6. 【严格收紧尾帧接力（continueFromPrev）边界】：
+   - **仅当本镜与上一镜在同一场景 + 同一机位侧/轴线 + 紧接连续动作**时，才把 continueFromPrev 设为 true；
+   - 只要**切换了说话人正反打机位、越过篱笆/门墙、大跨度切换景别、或切入闪回/换场景**，必须把 continueFromPrev 设为 **false**（靠共享场景母图 + 统一 lightingNote + 角色定妆图自然正反打剪辑，绝不硬拿前镜尾帧生拼）。
+7. 【台词短促纯粹、一镜一人】：
+   - dialogue 只写这一位说话人的纯台词/旁白，不带「陆莽：」「旁白：」前缀，不把两个人的对话拼在一起；字数严格匹配 durationSec（约每秒 3.2–4.2 字，例如 6s 镜 15–24 字、8s 镜 22–32 字）。
+   - 视觉审核安全：打斗与野兽冲突用动作冲击力、尘雪飞溅、神情压迫表现，避免血淋淋、撕咬流血、裸露上身等易触发审核拒单的直白描写。
 8. 只输出一个合法 JSON 对象，禁止 Markdown 代码块或额外解释文字。
 
 JSON 结构：
@@ -1888,23 +1928,26 @@ JSON 结构：
       "kind": "character|scene|prop",
       "name": "名称",
       "description": "简短定位",
-      "lockPrompt": "外貌服装或空间环境与主光源锁定描述",
+      "lockPrompt": "纯视觉外貌或空间结构锁词（场景不写死昼夜，动物注明四足不拟人）",
       "voiceId": "alloy|echo|fable|onyx|nova|shimmer",
-      "voiceInstructions": "语气温柔/冷峻/热血等配音提示"
+      "voiceInstructions": "稳定声线特征（如：低沉略沙哑的年轻男声）"
     }
   ],
   "shots": [
     {
       "title": "镜1·简短场次标题",
       "sceneName": "场景名称（必须对应已有资产或 newAssets 中的 scene）",
-      "characterNames": ["出场角色名1"],
-      "propNames": [],
-      "speakerName": "主说话角色名（无台词可空）",
+      "characterNames": ["仅填本镜真正出镜的角色名，纯画外音主角不要填在这里"],
+      "propNames": ["本镜出镜的关键道具名"],
+      "speakerName": "本镜唯一说话人/旁白角色名（无台词可空）",
+      "dialogueMode": "onscreen|voiceover",
       "continueFromPrev": false,
-      "durationSec": 12,
-      "cameraMove": "景别与有动机的运镜（如：固定中景起幅，随人物抬头缓慢推进至近景）",
-      "visualPrompt": "详细中文画面描写：前景/主体/背景与物理主光源 + 人物具体触发、停顿呼吸、动作预备/发力/缓冲与衣发物理响应 + 关键环境音效",
-      "dialogue": "纯台词文本（无对白则空字符串）"
+      "durationSec": 8,
+      "lightingNote": "本场次锁定的统一时段、天气与主光源色温（同场所有分镜保持一致）",
+      "cameraMove": "单一景别与克制运镜（如：固定中景起幅，随撞击轻微震动）",
+      "keyframePrompt": "第0秒静态定格画面描述：单一机位与景别、人物站位姿态、道具握持、前景背景与光线，绝不含运镜过程与时间先后",
+      "visualPrompt": "从首帧起的6-10秒连续动作推进、微表情与物理反馈 + 关键环境音效",
+      "dialogue": "单人纯台词或旁白文本（无对白则空字符串）"
     }
   ]
 }`
@@ -2007,11 +2050,29 @@ JSON 结构：
 		speakerID := ""
 		if a, ok := assetByName[strings.ToLower(strings.TrimSpace(s.SpeakerName))]; ok {
 			speakerID = a.ID
-		} else if len(charIDs) > 0 {
+		} else if len(charIDs) > 0 && strings.TrimSpace(s.Dialogue) != "" {
 			speakerID = charIDs[0]
+		}
+		dialogueMode := strings.ToLower(strings.TrimSpace(s.DialogueMode))
+		if dialogueMode != "voiceover" && dialogueMode != "onscreen" {
+			if speakerID != "" && !slices.Contains(charIDs, speakerID) {
+				dialogueMode = "voiceover"
+			} else {
+				dialogueMode = "onscreen"
+			}
 		}
 		dur := dramaSnapDuration(vidDef, s.DurationSec)
 		continuePrev := s.ContinueFromPrev && (startOrder+i > 0)
+		if continuePrev && i > 0 {
+			// Guardrail: never force tail-frame continuity across different scenes!
+			prevScene := ""
+			if prevA, ok := assetByName[strings.ToLower(strings.TrimSpace(parsed.Shots[i-1].SceneName))]; ok {
+				prevScene = prevA.ID
+			}
+			if sceneID != "" && prevScene != "" && sceneID != prevScene {
+				continuePrev = false
+			}
+		}
 		title := strings.TrimSpace(s.Title)
 		if title == "" {
 			title = fmt.Sprintf("镜 %d", startOrder+i+1)
@@ -2028,9 +2089,12 @@ JSON 结构：
 			CharacterAssetIDs: charIDs,
 			PropAssetIDs:      propIDs,
 			SpeakerAssetID:    speakerID,
+			DialogueMode:      dialogueMode,
 			ContinueFromPrev:  continuePrev,
 			DurationSec:       dur,
 			CameraMove:        truncateAgentRunes(strings.TrimSpace(s.CameraMove), 120),
+			LightingNote:      truncateAgentRunes(strings.TrimSpace(s.LightingNote), 240),
+			KeyframePrompt:    truncateAgentRunes(strings.TrimSpace(s.KeyframePrompt), 1500),
 			VisualPrompt:      truncateAgentRunes(strings.TrimSpace(s.VisualPrompt), 4000),
 			Dialogue:          truncateAgentRunes(dialogue, 1000),
 			Subtitles:         buildDramaShotSubtitles(dialogue, float64(dur), nil),
@@ -2067,9 +2131,12 @@ type dramaScriptPlan struct {
 		CharacterNames   []string `json:"characterNames"`
 		PropNames        []string `json:"propNames"`
 		SpeakerName      string   `json:"speakerName"`
+		DialogueMode     string   `json:"dialogueMode"`
 		ContinueFromPrev bool     `json:"continueFromPrev"`
 		DurationSec      int      `json:"durationSec"`
+		LightingNote     string   `json:"lightingNote"`
 		CameraMove       string   `json:"cameraMove"`
+		KeyframePrompt   string   `json:"keyframePrompt"`
 		VisualPrompt     string   `json:"visualPrompt"`
 		Dialogue         string   `json:"dialogue"`
 	} `json:"shots"`

@@ -959,7 +959,16 @@ export default function DramaStudioPage() {
                                                     </div>
 
                                                     <p className="m-0 line-clamp-2 text-xs leading-relaxed text-muted-foreground">{shot.visualPrompt || "未填写画面动作描写"}</p>
-                                                    {shot.dialogue ? <p className="m-0 line-clamp-1 rounded-md bg-muted/40 px-2 py-1 text-xs text-foreground">「{shot.dialogue}」</p> : null}
+                                                    {shot.dialogue ? (
+                                                        <p className="m-0 flex items-center gap-1.5 rounded-md bg-muted/40 px-2 py-1 text-xs text-foreground">
+                                                            {shot.dialogueMode === "voiceover" ? (
+                                                                <Tag color="purple" className="!mr-0 shrink-0">
+                                                                    旁白
+                                                                </Tag>
+                                                            ) : null}
+                                                            <span className="truncate">「{shot.dialogue}」</span>
+                                                        </p>
+                                                    ) : null}
                                                     {shot.errorMessage ? <p className="m-0 text-xs text-destructive">{shot.errorMessage}</p> : null}
 
                                                     {/* Bottom Action Bar */}

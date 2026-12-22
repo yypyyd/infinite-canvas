@@ -155,9 +155,12 @@ export type DramaShot = {
     characterAssetIds: string[];
     propAssetIds: string[];
     speakerAssetId: string;
+    dialogueMode?: "onscreen" | "voiceover" | string;
     continueFromPrev: boolean;
     durationSec: number;
     cameraMove: string;
+    lightingNote?: string;
+    keyframePrompt?: string;
     visualPrompt: string;
     dialogue: string;
     audioMode: string;
@@ -308,9 +311,12 @@ export type SaveDramaShotPayload = {
     characterAssetIds?: string[];
     propAssetIds?: string[];
     speakerAssetId?: string;
+    dialogueMode?: string;
     continueFromPrev?: boolean;
     durationSec?: number;
     cameraMove?: string;
+    lightingNote?: string;
+    keyframePrompt?: string;
     visualPrompt?: string;
     dialogue?: string;
     audioMode?: string;

@@ -205,35 +205,46 @@ func agentVideoKeyFrames(ctx context.Context, organizationID, storageKey string)
 	return frames, duration, audioNote, nil
 }
 
-// agentVideoAudioSegments 用 ffmpeg silencedetect 提取视频音频的活跃发声区间，供裁切避开截断台词与字幕对时参考。
+// agentVideoAudioSegments 用 ffmpeg 语音频段滤波 + silencedetect 提取视频音频的活跃发声区间，供裁切避开截断台词与字幕对时参考。
 func agentVideoAudioSegments(ctx context.Context, source string, duration float64) []string {
 	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	out, _ := exec.CommandContext(probeCtx, ffmpegBinary(), "-hide_banner", "-threads", "1", "-i", source, "-vn", "-af", "silencedetect=n=-28dB:d=0.35", "-f", "null", "-").CombinedOutput()
+	runDetect := func(filter string) []byte {
+		out, _ := exec.CommandContext(probeCtx, ffmpegBinary(), "-hide_banner", "-threads", "1", "-i", source, "-vn", "-af", filter, "-f", "null", "-").CombinedOutput()
+		return out
+	}
 	type interval struct{ start, end float64 }
-	var silences []interval
-	curStart := -1.0
-	for _, line := range strings.Split(string(out), "\n") {
-		if m := agentSilenceStartPattern.FindStringSubmatch(line); m != nil {
-			if v, err := strconv.ParseFloat(m[1], 64); err == nil {
-				curStart = max(0.0, min(v, duration))
-			}
-		} else if m := agentSilenceEndPattern.FindStringSubmatch(line); m != nil {
-			if v, err := strconv.ParseFloat(m[1], 64); err == nil {
-				end := max(0.0, min(v, duration))
-				start := curStart
-				if start < 0 {
-					start = 0
+	parseSilences := func(raw []byte) []interval {
+		var silences []interval
+		curStart := -1.0
+		for _, line := range strings.Split(string(raw), "\n") {
+			if m := agentSilenceStartPattern.FindStringSubmatch(line); m != nil {
+				if v, err := strconv.ParseFloat(m[1], 64); err == nil {
+					curStart = max(0.0, min(v, duration))
 				}
-				if end > start {
-					silences = append(silences, interval{start: start, end: end})
+			} else if m := agentSilenceEndPattern.FindStringSubmatch(line); m != nil {
+				if v, err := strconv.ParseFloat(m[1], 64); err == nil {
+					end := max(0.0, min(v, duration))
+					start := curStart
+					if start < 0 {
+						start = 0
+					}
+					if end > start {
+						silences = append(silences, interval{start: start, end: end})
+					}
+					curStart = -1
 				}
-				curStart = -1
 			}
 		}
+		if curStart >= 0 && duration > curStart {
+			silences = append(silences, interval{start: curStart, end: duration})
+		}
+		return silences
 	}
-	if curStart >= 0 && duration > curStart {
-		silences = append(silences, interval{start: curStart, end: duration})
+	// Strip low-frequency rumble/wind so speech boundaries stay clear even in stormy scenes
+	silences := parseSilences(runDetect("highpass=f=220,lowpass=f=3400,silencedetect=n=-26dB:d=0.3"))
+	if len(silences) == 0 {
+		silences = parseSilences(runDetect("highpass=f=240,lowpass=f=3400,silencedetect=n=-20dB:d=0.3"))
 	}
 	if len(silences) == 0 {
 		return nil

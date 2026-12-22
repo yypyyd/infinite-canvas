@@ -76,9 +76,12 @@ export function DramaShotInspector({
     const [sceneAssetId, setSceneAssetId] = useState("");
     const [characterAssetIds, setCharacterAssetIds] = useState<string[]>([]);
     const [speakerAssetId, setSpeakerAssetId] = useState("");
+    const [dialogueMode, setDialogueMode] = useState("onscreen");
     const [continueFromPrev, setContinueFromPrev] = useState(false);
-    const [durationSec, setDurationSec] = useState(10);
+    const [durationSec, setDurationSec] = useState(8);
     const [cameraMove, setCameraMove] = useState("");
+    const [lightingNote, setLightingNote] = useState("");
+    const [keyframePrompt, setKeyframePrompt] = useState("");
     const [visualPrompt, setVisualPrompt] = useState("");
     const [dialogue, setDialogue] = useState("");
     const [audioMode, setAudioMode] = useState("");
@@ -100,9 +103,12 @@ export function DramaShotInspector({
         setSceneAssetId(shot.sceneAssetId || "");
         setCharacterAssetIds(shot.characterAssetIds || []);
         setSpeakerAssetId(shot.speakerAssetId || "");
+        setDialogueMode(shot.dialogueMode || "onscreen");
         setContinueFromPrev(Boolean(shot.continueFromPrev));
-        setDurationSec(shot.durationSec || 10);
+        setDurationSec(shot.durationSec || 8);
         setCameraMove(shot.cameraMove || "");
+        setLightingNote(shot.lightingNote || "");
+        setKeyframePrompt(shot.keyframePrompt || "");
         setVisualPrompt(shot.visualPrompt || "");
         setDialogue(shot.dialogue || "");
         setAudioMode(shot.audioMode || "");
@@ -184,9 +190,12 @@ export function DramaShotInspector({
             sceneAssetId,
             characterAssetIds,
             speakerAssetId,
+            dialogueMode,
             continueFromPrev,
             durationSec,
             cameraMove,
+            lightingNote,
+            keyframePrompt,
             visualPrompt,
             dialogue,
             audioMode,
@@ -434,15 +443,34 @@ export function DramaShotInspector({
                     </div>
 
                     <div className="flex flex-col gap-1">
-                        <span className="text-[11px] text-muted-foreground">运镜与景别</span>
-                        <Input size="small" value={cameraMove} onChange={(e) => setCameraMove(e.target.value)} placeholder="例如：中近景缓慢推进转特写" />
+                        <span className="text-[11px] text-muted-foreground">场次时段与物理光影锁（同场所有镜保持一致防昼夜跳变）</span>
+                        <Input size="small" value={lightingNote} onChange={(e) => setLightingNote(e.target.value)} placeholder="例如：黎明前冷青蓝阴天微光，湿泥地面反冷光" />
                     </div>
                     <div className="flex flex-col gap-1">
-                        <span className="text-[11px] text-muted-foreground">画面动作与剧情描写（提交时按模型自动编译）</span>
+                        <span className="text-[11px] text-muted-foreground">运镜与景别</span>
+                        <Input size="small" value={cameraMove} onChange={(e) => setCameraMove(e.target.value)} placeholder="例如：固定中景起幅，随人物抬头缓推至近景" />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                        <span className="text-[11px] text-muted-foreground">首帧静态画面（仅描 t=0 单幅定格，防分屏漫画）</span>
+                        <Input.TextArea rows={2} value={keyframePrompt} onChange={(e) => setKeyframePrompt(e.target.value)} placeholder="单一机位、单一瞬间的静态构图描述..." />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                        <span className="text-[11px] text-muted-foreground">视频连续动作推进（6–10s 单一动作节拍）</span>
                         <Input.TextArea rows={3} value={visualPrompt} onChange={(e) => setVisualPrompt(e.target.value)} />
                     </div>
-                    <div className="flex flex-col gap-1">
-                        <span className="text-[11px] text-muted-foreground">纯台词 / 旁白（不带角色名前缀）</span>
+                    <div className="flex flex-col gap-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] text-muted-foreground">本镜唯一说话人台词 / 旁白</span>
+                            <Segmented
+                                size="small"
+                                value={dialogueMode}
+                                onChange={(v) => setDialogueMode(String(v))}
+                                options={[
+                                    { label: "出镜对白", value: "onscreen" },
+                                    { label: "画外音旁白", value: "voiceover" },
+                                ]}
+                            />
+                        </div>
                         <Input.TextArea rows={2} value={dialogue} onChange={(e) => setDialogue(e.target.value)} />
                     </div>
 

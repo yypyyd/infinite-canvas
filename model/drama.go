@@ -165,9 +165,12 @@ type DramaShot struct {
 	PropAssetIDsJSON      string              `json:"-" gorm:"type:text"`
 	PropAssetIDs          []string            `json:"propAssetIds" gorm:"-"`
 	SpeakerAssetID        string              `json:"speakerAssetId"`
+	DialogueMode          string              `json:"dialogueMode"` // onscreen | voiceover
 	ContinueFromPrev      bool                `json:"continueFromPrev"`
 	DurationSec           int                 `json:"durationSec"`
 	CameraMove            string              `json:"cameraMove"`
+	LightingNote          string              `json:"lightingNote"`
+	KeyframePrompt        string              `json:"keyframePrompt" gorm:"type:text"`
 	VisualPrompt          string              `json:"visualPrompt" gorm:"type:text"`
 	Dialogue              string              `json:"dialogue" gorm:"type:text"`
 	AudioMode             string              `json:"audioMode"`

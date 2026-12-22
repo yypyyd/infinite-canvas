@@ -42,11 +42,14 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
     const userId = useUserStore((s) => s.user?.id || "");
     const organizationId = useUserStore((s) => s.user?.organizationId || "");
 
-    const videoRef = useRef<HTMLVideoElement>(null);
+    const videoRefA = useRef<HTMLVideoElement>(null);
+    const videoRefB = useRef<HTMLVideoElement>(null);
     const voiceRef = useRef<HTMLAudioElement>(null);
     const bgmRef = useRef<HTMLAudioElement>(null);
     const abortRef = useRef<AbortController | null>(null);
 
+    const [activeSlot, setActiveSlot] = useState<0 | 1>(0);
+    const activeSlotRef = useRef<0 | 1>(0);
     const [activeIdx, setActiveIdx] = useState(0);
     const [playing, setPlaying] = useState(false);
     const [clipRelTime, setClipRelTime] = useState(0);
@@ -96,12 +99,44 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
         if (activeIdx >= items.length && items.length > 0) setActiveIdx(0);
     }, [activeIdx, items.length]);
 
+    const getVideoEl = useCallback((slot: 0 | 1) => (slot === 0 ? videoRefA.current : videoRefB.current), []);
+
+    const preloadSlot = useCallback(
+        (slot: 0 | 1, item: TimelineItem | undefined) => {
+            const el = getVideoEl(slot);
+            if (!el || !item) return;
+            if (el.getAttribute("data-src") !== item.videoUrl) {
+                el.src = item.videoUrl;
+                el.setAttribute("data-src", item.videoUrl);
+                el.load();
+            }
+            el.muted = item.muteOriginal;
+            try {
+                if (Math.abs(el.currentTime - item.trimStart) > 0.08) el.currentTime = item.trimStart;
+            } catch {
+                // Will seek once metadata loads
+            }
+        },
+        [getVideoEl],
+    );
+
     const stopAll = useCallback(() => {
-        videoRef.current?.pause();
+        videoRefA.current?.pause();
+        videoRefB.current?.pause();
         voiceRef.current?.pause();
         bgmRef.current?.pause();
         setPlaying(false);
     }, []);
+
+    // Keep first clip & next standby clip preloaded so shot transitions never flash black
+    useEffect(() => {
+        const cur = items[Math.min(activeIdx, Math.max(0, items.length - 1))];
+        const next = items[activeIdx + 1];
+        const curSlot = activeSlotRef.current;
+        const standbySlot: 0 | 1 = curSlot === 0 ? 1 : 0;
+        if (cur && !playing) preloadSlot(curSlot, cur);
+        if (next) preloadSlot(standbySlot, next);
+    }, [activeIdx, items, playing, preloadSlot]);
 
     const startItem = useCallback(
         (idx: number, autoPlay: boolean) => {
@@ -110,18 +145,44 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
                 stopAll();
                 return;
             }
+            const curSlot = activeSlotRef.current;
+            const standbySlot: 0 | 1 = curSlot === 0 ? 1 : 0;
+            const curEl = getVideoEl(curSlot);
+            const standbyEl = getVideoEl(standbySlot);
+
+            // If standby slot already has target preloaded, swap cleanly with zero flicker
+            let nextSlot: 0 | 1 = curSlot;
+            if (standbyEl && standbyEl.getAttribute("data-src") === target.videoUrl && curSlot !== standbySlot) {
+                curEl?.pause();
+                nextSlot = standbySlot;
+                activeSlotRef.current = nextSlot;
+                setActiveSlot(nextSlot);
+            } else if (standbyEl) {
+                standbyEl.pause();
+            }
+
             setActiveIdx(idx);
             setClipRelTime(0);
-            const vid = videoRef.current;
+            const vid = getVideoEl(nextSlot);
             if (vid) {
                 if (vid.getAttribute("data-src") !== target.videoUrl) {
                     vid.src = target.videoUrl;
                     vid.setAttribute("data-src", target.videoUrl);
                 }
                 vid.muted = target.muteOriginal;
-                vid.currentTime = target.trimStart;
+                if (Math.abs(vid.currentTime - target.trimStart) > 0.08) {
+                    try {
+                        vid.currentTime = target.trimStart;
+                    } catch {
+                        // Seek on loadedmetadata
+                    }
+                }
                 if (autoPlay) void vid.play().catch(() => undefined);
             }
+            // Immediately warm up the following shot in the other slot
+            const upcomingSlot: 0 | 1 = nextSlot === 0 ? 1 : 0;
+            preloadSlot(upcomingSlot, items[idx + 1]);
+
             const vo = voiceRef.current;
             if (vo) {
                 if (target.voiceUrl) {
@@ -146,7 +207,7 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
                 }
             }
         },
-        [bgmUrl, episode.bgmVolume, items, stopAll],
+        [bgmUrl, episode.bgmVolume, getVideoEl, items, preloadSlot, stopAll],
     );
 
     const handleTogglePlay = () => {
@@ -165,12 +226,13 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
         startItem(0, true);
     };
 
-    const handleTimeUpdate = () => {
-        const vid = videoRef.current;
+    const handleSlotTimeUpdate = (slot: 0 | 1) => {
+        if (slot !== activeSlotRef.current) return;
+        const vid = getVideoEl(slot);
         if (!vid || !currentItem) return;
         const rel = Math.max(0, vid.currentTime - currentItem.trimStart);
         setClipRelTime(rel);
-        if (playing && vid.currentTime >= currentItem.trimEnd - 0.04) {
+        if (playing && vid.currentTime >= currentItem.trimEnd - 0.05) {
             if (activeIdx + 1 < items.length) {
                 startItem(activeIdx + 1, true);
             } else {
@@ -179,8 +241,8 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
         }
     };
 
-    const handleVideoEnded = () => {
-        if (!playing) return;
+    const handleSlotEnded = (slot: 0 | 1) => {
+        if (slot !== activeSlotRef.current || !playing) return;
         if (activeIdx + 1 < items.length) {
             startItem(activeIdx + 1, true);
         } else {
@@ -279,18 +341,26 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
             {items.length > 0 && currentItem ? (
                 <>
                     <div className="relative overflow-hidden rounded-xl border border-border bg-black">
-                        <video
-                            ref={videoRef}
-                            playsInline
-                            preload="metadata"
-                            src={currentItem.videoUrl}
-                            data-src={currentItem.videoUrl}
-                            muted={currentItem.muteOriginal}
-                            onTimeUpdate={handleTimeUpdate}
-                            onEnded={handleVideoEnded}
-                            onClick={handleTogglePlay}
-                            className={cn("mx-auto cursor-pointer object-contain", isPortrait ? "h-[360px] w-full" : "h-[210px] w-full")}
-                        />
+                        <div className={cn("relative mx-auto w-full", isPortrait ? "h-[360px]" : "h-[210px]")}>
+                            <video
+                                ref={videoRefA}
+                                playsInline
+                                preload="auto"
+                                onTimeUpdate={() => handleSlotTimeUpdate(0)}
+                                onEnded={() => handleSlotEnded(0)}
+                                onClick={handleTogglePlay}
+                                className={cn("absolute inset-0 h-full w-full cursor-pointer object-contain", activeSlot === 0 ? "z-10 opacity-100" : "pointer-events-none z-0 opacity-0")}
+                            />
+                            <video
+                                ref={videoRefB}
+                                playsInline
+                                preload="auto"
+                                onTimeUpdate={() => handleSlotTimeUpdate(1)}
+                                onEnded={() => handleSlotEnded(1)}
+                                onClick={handleTogglePlay}
+                                className={cn("absolute inset-0 h-full w-full cursor-pointer object-contain", activeSlot === 1 ? "z-10 opacity-100" : "pointer-events-none z-0 opacity-0")}
+                            />
+                        </div>
                         <audio ref={voiceRef} preload="auto" />
                         {bgmUrl ? <audio ref={bgmRef} src={bgmUrl} loop preload="auto" /> : null}
 

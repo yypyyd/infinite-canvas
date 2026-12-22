@@ -457,22 +457,31 @@ func ResolveUserProviderModelChannel(userID, modelID, requiredModality string) (
 }
 
 func FirstEnabledUserProviderModel(userID, modality string) string {
-	items, err := repository.ListUserTextProviders(strings.TrimSpace(userID))
-	if err != nil {
+	models := ListEnabledUserProviderModels(userID, modality)
+	if len(models) == 0 {
 		return ""
 	}
+	return models[0]
+}
+
+func ListEnabledUserProviderModels(userID, modality string) []string {
+	items, err := repository.ListUserTextProviders(strings.TrimSpace(userID))
+	if err != nil {
+		return nil
+	}
 	target := normalizeUserProviderModality(modality)
+	out := make([]string, 0, len(items))
 	for _, item := range items {
 		if !item.Enabled || normalizeUserProviderModality(item.Modality) != target {
 			continue
 		}
 		for _, m := range item.Models {
 			if trimmed := strings.TrimSpace(m); trimmed != "" {
-				return UserTextModelPrefix + item.ID + ":" + trimmed
+				out = append(out, UserTextModelPrefix+item.ID+":"+trimmed)
 			}
 		}
 	}
-	return ""
+	return out
 }
 
 func UserTextModelPricingResult(modelID string) PricingResult {

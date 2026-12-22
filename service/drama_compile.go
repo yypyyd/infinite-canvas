@@ -75,12 +75,77 @@ func resolveDramaStylePrompt(styleKey, customPrompt string) (string, string) {
 }
 
 type resolvedDramaModels struct {
-	TextModel  string
-	ImageModel string
-	VideoModel string
-	AudioModel string
-	AudioVoice string
-	Settings   model.PublicSetting
+	TextModel           string
+	VisionModel         string
+	VisionFallbackModel string
+	ImageModel          string
+	VideoModel          string
+	AudioModel          string
+	AudioVoice          string
+	Settings            model.PublicSetting
+}
+
+func dramaVisionModelScore(modelID string) int {
+	lower := strings.ToLower(strings.TrimSpace(modelID))
+	if lower == "" {
+		return -1
+	}
+	if idx := strings.LastIndex(lower, ":"); idx >= 0 {
+		lower = lower[idx+1:]
+	}
+	if strings.Contains(lower, "vl") || strings.Contains(lower, "vision") || strings.Contains(lower, "omni") ||
+		strings.Contains(lower, "gemini") || strings.Contains(lower, "gpt-4o") || strings.Contains(lower, "gpt-4.1") ||
+		strings.Contains(lower, "gpt-5") || strings.Contains(lower, "claude-3") || strings.Contains(lower, "claude-4") ||
+		strings.Contains(lower, "claude-sonnet") || strings.Contains(lower, "claude-opus") || strings.Contains(lower, "grok") ||
+		strings.Contains(lower, "pixtral") || strings.Contains(lower, "llava") || strings.Contains(lower, "glm-4v") ||
+		strings.Contains(lower, "kimi-k2.5") || strings.Contains(lower, "doubao-seed-1-6") {
+		return 2
+	}
+	if strings.Contains(lower, "deepseek") || strings.Contains(lower, "o1-mini") || strings.Contains(lower, "o3-mini") ||
+		strings.Contains(lower, "qwen-turbo") || strings.Contains(lower, "qwen-plus") || strings.Contains(lower, "qwen-max") {
+		return 0
+	}
+	return 1
+}
+
+func resolveDramaVisionModels(userID, preferredText string, settings model.PublicSetting) (string, string) {
+	candidates := []string{}
+	seen := map[string]bool{}
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id != "" && !seen[id] {
+			seen[id] = true
+			candidates = append(candidates, id)
+		}
+	}
+	add(preferredText)
+	for _, item := range settings.ModelChannel.Models {
+		if item.Enabled && item.Modality == "text" {
+			add(item.ID)
+		}
+	}
+	for _, id := range ListEnabledUserProviderModels(userID, "text") {
+		add(id)
+	}
+	// Pick top 2 models ordered by vision capability score (preserving preference order within same tier)
+	best := make([]string, 0, 2)
+	for tier := 2; tier >= 1; tier-- {
+		for _, id := range candidates {
+			if dramaVisionModelScore(id) == tier {
+				best = append(best, id)
+				if len(best) == 2 {
+					return best[0], best[1]
+				}
+			}
+		}
+	}
+	if len(best) == 1 {
+		return best[0], ""
+	}
+	if preferredText != "" {
+		return preferredText, ""
+	}
+	return "", ""
 }
 
 func resolveDramaModels(user model.AuthUser, project model.DramaProject) (resolvedDramaModels, error) {
@@ -105,13 +170,17 @@ func resolveDramaModels(user model.AuthUser, project model.DramaProject) (resolv
 		}
 		return ""
 	}
+	textModel := firstPricingNonEmpty(strings.TrimSpace(project.TextModel), strings.TrimSpace(prefAI["textModel"]), firstPublic("text"), FirstEnabledUserProviderModel(user.ID, "text"))
+	visionModel, visionFallback := resolveDramaVisionModels(user.ID, textModel, settings)
 	res := resolvedDramaModels{
-		TextModel:  firstPricingNonEmpty(strings.TrimSpace(project.TextModel), strings.TrimSpace(prefAI["textModel"]), firstPublic("text"), FirstEnabledUserProviderModel(user.ID, "text")),
-		ImageModel: firstPricingNonEmpty(strings.TrimSpace(project.ImageModel), strings.TrimSpace(prefAI["imageModel"]), strings.TrimSpace(prefAI["model"]), firstPublic("image")),
-		VideoModel: firstPricingNonEmpty(strings.TrimSpace(project.VideoModel), strings.TrimSpace(prefAI["videoModel"]), firstPublic("video")),
-		AudioModel: firstPricingNonEmpty(strings.TrimSpace(project.AudioModel), strings.TrimSpace(prefAI["audioModel"]), firstPublic("audio"), FirstEnabledUserProviderModel(user.ID, "audio")),
-		AudioVoice: firstPricingNonEmpty(strings.TrimSpace(prefAI["audioVoice"]), "alloy"),
-		Settings:   settings,
+		TextModel:           textModel,
+		VisionModel:         visionModel,
+		VisionFallbackModel: visionFallback,
+		ImageModel:          firstPricingNonEmpty(strings.TrimSpace(project.ImageModel), strings.TrimSpace(prefAI["imageModel"]), strings.TrimSpace(prefAI["model"]), firstPublic("image")),
+		VideoModel:          firstPricingNonEmpty(strings.TrimSpace(project.VideoModel), strings.TrimSpace(prefAI["videoModel"]), firstPublic("video")),
+		AudioModel:          firstPricingNonEmpty(strings.TrimSpace(project.AudioModel), strings.TrimSpace(prefAI["audioModel"]), firstPublic("audio"), FirstEnabledUserProviderModel(user.ID, "audio")),
+		AudioVoice:          firstPricingNonEmpty(strings.TrimSpace(prefAI["audioVoice"]), "alloy"),
+		Settings:            settings,
 	}
 	return res, nil
 }
@@ -169,18 +238,32 @@ func dramaModelDurationRange(def model.ModelDefinition) (int, int) {
 	return lo, hi
 }
 
+func isNonHumanCreatureAsset(asset model.DramaAsset) bool {
+	text := strings.ToLower(asset.Name + " " + asset.Description + " " + asset.LockPrompt)
+	if containsAny(text, "化形", "人形", "少女", "少年", "青年", "老者", "老头", "长老", "叔父", "猎户", "剑客", "弟子", "修士") && !containsAny(text, "四足", "绝不拟人", "非人", "坐骑", "战宠") {
+		return false
+	}
+	return containsAny(text, "四足", "绝不拟人", "非人", "野猪", "坐骑", "战宠", "灵兽", "妖兽", "凶彘", "恶狼", "狼王", "猛虎", "巨龙", "异兽", "妖王真身", "黑狗", "老黄狗", "骏马")
+}
+
 func compileDramaAssetImagePrompt(project model.DramaProject, asset model.DramaAsset) string {
 	style := strings.TrimSpace(project.StylePrompt)
 	lock := strings.TrimSpace(firstPricingNonEmpty(asset.LockPrompt, asset.Description, asset.Name))
 	switch asset.Kind {
 	case model.DramaAssetKindCharacter:
+		if isNonHumanCreatureAsset(asset) {
+			return strings.TrimSpace(fmt.Sprintf(
+				"自然动物/灵兽视觉设定图，生物：%s。外观特征锁定：%s。构图：纯色简洁中性背景，真实四足自然动物完整侧正面全身姿态，毛发、獠牙、体型与伤疤纹理清晰；严禁拟人化、严禁直立行走、严禁穿戴人类衣物铠甲或配饰。画风：%s。画面干净，禁止出现任何文字、标签、编号、边框或水印。",
+				asset.Name, lock, style,
+			))
+		}
 		return strings.TrimSpace(fmt.Sprintf(
 			"角色视觉定妆设定图，人物：%s。外貌与服装锁定：%s。构图：纯色简洁柔和背景，正面半身至全身清晰人像，五官端正、服装结构与配饰清晰完整，自然均匀布光，便于后续影视分镜多角度保持角色一致。画风：%s。画面干净，禁止出现任何文字、标签、编号、边框或水印。",
 			asset.Name, lock, style,
 		))
 	case model.DramaAssetKindScene:
 		return strings.TrimSpace(fmt.Sprintf(
-			"影视级场景空镜锚点图，场景：%s。环境与氛围锁定：%s。构图：开阔清晰的空间结构、建筑/陈设布局与光线层次，画面中不出现无关主角人物，便于后续分镜保持同一空间一致。画风：%s。画面干净，禁止出现文字、边框或水印。",
+			"影视级场景空镜锚点图，场景：%s。环境与建筑结构锁定：%s。构图：开阔清晰的空间结构、建筑/陈设布局与景深层次，中性自然天光（便于不同分镜按时段调整冷暖光影），画面中不出现无关主角人物。画风：%s。画面干净，禁止出现文字、边框或水印。",
 			asset.Name, lock, style,
 		))
 	default:
@@ -245,10 +328,13 @@ func compileDramaKeyframePrompt(project model.DramaProject, shot model.DramaShot
 		for i, r := range refs {
 			mapping = append(mapping, fmt.Sprintf("图片%d为%s", i+1, r.Role))
 		}
-		parts = append(parts, "参考图映射："+strings.Join(mapping, "；")+"。严格保持参考人物的五官发型服装以及场景布局一致。")
+		parts = append(parts, "参考图映射："+strings.Join(mapping, "；")+"。严格保持参考人物的五官发型服装以及场景建筑结构一致。")
 	}
 	if scene, ok := assets[shot.SceneAssetID]; ok {
-		parts = append(parts, fmt.Sprintf("场景：%s（%s）", scene.Name, firstPricingNonEmpty(scene.LockPrompt, scene.Description)))
+		parts = append(parts, fmt.Sprintf("场景空间：%s（%s）", scene.Name, firstPricingNonEmpty(scene.LockPrompt, scene.Description)))
+	}
+	if lighting := strings.TrimSpace(shot.LightingNote); lighting != "" {
+		parts = append(parts, "当前场次时段与物理光影（强制覆盖场景参考图默认光线）："+lighting)
 	}
 	if len(shot.CharacterAssetIDs) > 0 {
 		chars := []string{}
@@ -258,38 +344,64 @@ func compileDramaKeyframePrompt(project model.DramaProject, shot model.DramaShot
 			}
 		}
 		if len(chars) > 0 {
-			parts = append(parts, "出场角色："+strings.Join(chars, "；"))
+			parts = append(parts, "本帧出镜角色："+strings.Join(chars, "；"))
 		}
+	} else {
+		parts = append(parts, "本帧出镜角色：无人类主角出镜，只呈现画面主体（环境或动物/物件）。")
 	}
-	parts = append(parts, "分镜画面："+strings.TrimSpace(shot.VisualPrompt))
-	if strings.TrimSpace(shot.CameraMove) != "" {
-		parts = append(parts, "景别构图："+strings.TrimSpace(shot.CameraMove))
+	// Prefer dedicated static single-frame keyframePrompt so multi-beat camera pans never cause 3-panel comic grids!
+	staticDesc := strings.TrimSpace(shot.KeyframePrompt)
+	if staticDesc == "" {
+		staticDesc = firstStaticMoment(shot.VisualPrompt)
 	}
+	parts = append(parts, "单幅静态首帧画面（定格在 t=0 起幅瞬间，仅限单一机位与单一景别）："+staticDesc)
 	if strings.TrimSpace(project.StylePrompt) != "" {
 		parts = append(parts, "画风锁定："+strings.TrimSpace(project.StylePrompt))
 	}
-	parts = append(parts, "摄影与光影：明确物理主光方向与前景/主体/背景空间纵深，定格在人物动作起势或情绪停顿的真实瞬间，表情肢体自然克制；严格服从所选画风，单幅全屏分镜画面，不要宫格分屏、不要边框、不要任何字幕、对白气泡或文字水印。")
+	parts = append(parts, "硬性构图约束：必须是整张连续的单一电影剧照画面，只画这一个定格瞬间，严禁多格漫画、严禁上下分屏/左右分屏/画中画、严禁任何边框、字幕、对白气泡或文字水印。")
 	return strings.Join(parts, "\n")
+}
+
+func firstStaticMoment(visualPrompt string) string {
+	s := strings.TrimSpace(visualPrompt)
+	if s == "" {
+		return ""
+	}
+	// Strip trailing sound cues and truncate to opening moment so static image models don't draw multi-panel sequences
+	if idx := strings.Index(s, "环境音"); idx > 15 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	return truncateAgentRunes(s, 180)
 }
 
 func compileDramaVideoPrompt(project model.DramaProject, shot model.DramaShot, videoModel string, assets map[string]model.DramaAsset, imgRefs []dramaRefEntry, audioRefs []dramaRefEntry, durationSec int, generateAudio bool) string {
 	family := dramaVideoModelFamily(videoModel)
 	speakerName := ""
+	speakerVoiceHint := ""
 	if sp, ok := assets[shot.SpeakerAssetID]; ok {
 		speakerName = sp.Name
+		speakerVoiceHint = strings.TrimSpace(sp.VoiceInstructions)
 	} else if len(shot.CharacterAssetIDs) > 0 {
 		if sp, ok := assets[shot.CharacterAssetIDs[0]]; ok {
 			speakerName = sp.Name
+			speakerVoiceHint = strings.TrimSpace(sp.VoiceInstructions)
 		}
 	}
 	dialogue := cleanDramaDialogueText(shot.Dialogue)
+	isVoiceover := strings.EqualFold(strings.TrimSpace(shot.DialogueMode), "voiceover") ||
+		(shot.SpeakerAssetID != "" && !slices.Contains(shot.CharacterAssetIDs, shot.SpeakerAssetID))
 	camera := strings.TrimSpace(shot.CameraMove)
+	lighting := strings.TrimSpace(shot.LightingNote)
 	visual := strings.TrimSpace(shot.VisualPrompt)
 	style := strings.TrimSpace(project.StylePrompt)
 
+	voiceTag := ""
+	if speakerVoiceHint != "" {
+		voiceTag = "（声线锁定：" + truncateAgentRunes(speakerVoiceHint, 40) + "）"
+	}
+
 	switch family {
 	case "seedance":
-		// 严格遵循 seedance-2.0.md：中文自然语言、500字以内、@图片N / @音频N 点名、{角色用中文说：“台词”}、无字幕叠加
 		lines := []string{}
 		if len(imgRefs) > 0 {
 			refParts := make([]string, 0, len(imgRefs))
@@ -301,14 +413,20 @@ func compileDramaVideoPrompt(project model.DramaProject, shot model.DramaShot, v
 		if len(audioRefs) > 0 {
 			lines = append(lines, fmt.Sprintf("角色说话音色严格参考@音频1（%s）。", audioRefs[0].Name))
 		}
+		if lighting != "" {
+			lines = append(lines, "统一时段光影："+truncateAgentRunes(lighting, 55)+"。")
+		}
 		action := visual
 		if camera != "" && !strings.Contains(action, camera) {
 			action = camera + "，" + action
 		}
 		lines = append(lines, action)
 		if generateAudio && dialogue != "" {
-			if speakerName != "" {
-				lines = append(lines, fmt.Sprintf("{%s用中文说：“%s”}", speakerName, dialogue))
+			if isVoiceover {
+				who := firstPricingNonEmpty(speakerName, "主角")
+				lines = append(lines, fmt.Sprintf("{%s%s画外音旁白用中文说（画面中人物不张嘴）：“%s”}", who, voiceTag, dialogue))
+			} else if speakerName != "" {
+				lines = append(lines, fmt.Sprintf("{%s%s用中文说：“%s”，画面中其余人物闭嘴倾听}", speakerName, voiceTag, dialogue))
 			} else {
 				lines = append(lines, fmt.Sprintf("{角色用中文说：“%s”}", dialogue))
 			}
@@ -316,11 +434,10 @@ func compileDramaVideoPrompt(project model.DramaProject, shot model.DramaShot, v
 		if style != "" {
 			lines = append(lines, "整体画风保持"+truncateAgentRunes(style, 60)+"。")
 		}
-		lines = append(lines, "表演克制自然，动作具起势与惯性缓冲，物理光影统一，画面连贯无字幕叠加、无画面文字、无水印。")
+		lines = append(lines, "单一连续镜头、人物服装与空间光线严格稳定，画面干净无分屏、无字幕叠加、无水印。")
 		return truncateAgentRunes(strings.Join(lines, ""), 490)
 
 	case "kling":
-		// 遵循 kling-4.0.md：四段结构 + @ImageN + No subtitles, no background music.
 		sections := []string{}
 		if len(imgRefs) > 0 {
 			roles := make([]string, 0, len(imgRefs))
@@ -330,51 +447,63 @@ func compileDramaVideoPrompt(project model.DramaProject, shot model.DramaShot, v
 			sections = append(sections, "[Asset Roles]\n"+strings.Join(roles, "\n"))
 		}
 		overall := fmt.Sprintf("[Overall Settings]\nOne continuous %d-second cinematic shot in %s aspect ratio.", durationSec, firstPricingNonEmpty(project.AspectRatio, "9:16"))
+		if lighting != "" {
+			overall += " Locked lighting & atmosphere: " + lighting + "."
+		}
 		if camera != "" {
 			overall += " Camera movement: " + camera + "."
 		}
 		if style != "" {
 			overall += " Visual style: " + style + "."
 		}
-		overall += " Grounded physical motion with natural anticipation, pauses, follow-through, subtle micro-expressions, coherent physical lighting, and motivated camera pacing. Maintain strict character face, hair, costume, and scene architecture consistency. No subtitles, no on-screen text, no watermark, no background music."
+		overall += " Grounded physical motion with natural anticipation and follow-through, strict character face, hair, costume, and scene architecture consistency. Single full-frame image, no split-screen, no subtitles, no on-screen text, no watermark."
 		sections = append(sections, overall)
 		sections = append(sections, fmt.Sprintf("[Sequence of Events]\n0–%ds: %s", durationSec, visual))
 		if generateAudio && dialogue != "" {
-			speaker := firstPricingNonEmpty(speakerName, "The main character")
-			sections = append(sections, fmt.Sprintf("[Audio]\n%s speaks naturally in Chinese: \"%s\". Subtle realistic ambient sound and foley matching the action. Other characters in frame listen silently with lips closed.", speaker, dialogue))
+			speaker := firstPricingNonEmpty(speakerName, "The narrator")
+			if isVoiceover {
+				sections = append(sections, fmt.Sprintf("[Audio]\nOff-screen voiceover narration in Chinese by %s%s (characters on screen keep lips closed, no lip movement): \"%s\". Realistic ambient atmosphere and foley matching the action.", speaker, voiceTag, dialogue))
+			} else {
+				sections = append(sections, fmt.Sprintf("[Audio]\n%s%s speaks naturally in Chinese with synced lip movement: \"%s\". Realistic ambient sound and foley matching the action. Other characters in frame listen silently with lips closed.", speaker, voiceTag, dialogue))
+			}
 		} else if generateAudio {
-			sections = append(sections, "[Audio]\nNatural ambient atmosphere and realistic foley sound effects matching the action. No speech, no background music.")
+			sections = append(sections, "[Audio]\nNatural ambient atmosphere and realistic foley sound effects matching the action. No speech, no narration, no background music.")
 		}
 		return strings.Join(sections, "\n\n")
 
 	case "muse":
-		// 遵循 muse-video.md 与导演内核：主体锚定 + 表演动机与动作预备/缓冲 + 有动机运镜 + 现场声音/台词 + 严禁文字水印
 		parts := []string{}
 		if len(imgRefs) > 0 {
 			refDesc := make([]string, 0, len(imgRefs))
 			for i, r := range imgRefs {
 				refDesc = append(refDesc, fmt.Sprintf("图%d为%s", i+1, r.Role))
 			}
-			parts = append(parts, "参考图约束："+strings.Join(refDesc, "，")+"，严格保持人物相貌服装与场景结构一致。")
+			parts = append(parts, "参考图约束："+strings.Join(refDesc, "，")+"，严格保持人物相貌服装与场景结构一致，绝不把未出镜角色画入画面。")
+		}
+		if lighting != "" {
+			parts = append(parts, "时段与光影锁定（全程严格统一，不得跳变昼夜色温）："+lighting+"。")
 		}
 		if camera != "" {
 			parts = append(parts, "景别与运镜："+camera+"。")
 		}
-		parts = append(parts, "连续表演与动作推进："+visual)
-		parts = append(parts, "导演与物理质感：人物动作遵循起势预备、重心发力与惯性缓冲，保留真实停顿呼吸与细腻微表情，衣褶、发丝及周围环境同步做出物理反应；光影服从场景真实主光源与纵深层次，运镜克制有动机，不无故晃动或跳切。")
+		parts = append(parts, "本镜连续动作推进："+visual)
+		parts = append(parts, "表演与物理质感：人物动作遵循起势预备、发力与惯性缓冲，衣褶、发丝及环境同步响应；空间结构与人物站位稳定不瞬移，无分屏或莫名跳切。")
 		if generateAudio && dialogue != "" {
-			if speakerName != "" {
-				parts = append(parts, fmt.Sprintf("现场对白与声音：%s以自然气息与口型说出中文台词：“%s”，并融合贴合场景的环境底噪与脚步/器物拟音。", speakerName, dialogue))
+			if isVoiceover {
+				who := firstPricingNonEmpty(speakerName, "男主")
+				parts = append(parts, fmt.Sprintf("画外音旁白与环境声：以%s%s清晰沉稳的中文画外音旁白说出：“%s”（说话人不出镜，画面中人物或动物保持自然动作不张嘴对口型），并融合贴合画面的真实环境音与动作拟音。", who, voiceTag, dialogue))
+			} else if speakerName != "" {
+				parts = append(parts, fmt.Sprintf("现场对白与声音：仅由出镜角色%s%s以自然气息与口型说出中文台词：“%s”，画面中其余人物闭嘴倾听不抢话；同时融合贴合场景的环境底噪与动作拟音。", speakerName, voiceTag, dialogue))
 			} else {
 				parts = append(parts, fmt.Sprintf("现场对白与声音：自然说出中文台词：“%s”，并融合贴合场景的环境底噪与动作拟音。", dialogue))
 			}
 		} else if generateAudio {
-			parts = append(parts, "现场音效：仅保留贴合环境的真实底噪、风声、呼吸与动作拟音，不加无关背景音乐，不出现旁白。")
+			parts = append(parts, "现场音效：纯动作无对白镜，仅保留贴合环境的真实底噪、风声、呼吸与动作拟音，不加旁白、不加无关背景音乐。")
 		}
 		if style != "" {
 			parts = append(parts, "画风锁定："+style+"。")
 		}
-		parts = append(parts, "画面干净流畅，无文字、无水印、无自带字幕条。")
+		parts = append(parts, "单幅全屏流畅电影画面，无分屏、无文字、无水印、无自带字幕条。")
 		return strings.Join(parts, "\n")
 
 	default:
@@ -386,13 +515,18 @@ func compileDramaVideoPrompt(project model.DramaProject, shot model.DramaShot, v
 			}
 			parts = append(parts, "参考素材："+strings.Join(refDesc, "、")+"，严格保持人物与场景一致。")
 		}
+		if lighting != "" {
+			parts = append(parts, "时段光影："+lighting+"。")
+		}
 		if camera != "" {
 			parts = append(parts, "运镜："+camera+"。")
 		}
 		parts = append(parts, visual)
 		if generateAudio && dialogue != "" {
-			if speakerName != "" {
-				parts = append(parts, fmt.Sprintf("%s说：“%s”", speakerName, dialogue))
+			if isVoiceover {
+				parts = append(parts, fmt.Sprintf("画外音旁白（%s%s）：“%s”", firstPricingNonEmpty(speakerName, "旁白"), voiceTag, dialogue))
+			} else if speakerName != "" {
+				parts = append(parts, fmt.Sprintf("%s%s说：“%s”", speakerName, voiceTag, dialogue))
 			} else {
 				parts = append(parts, fmt.Sprintf("台词：“%s”", dialogue))
 			}
@@ -400,7 +534,7 @@ func compileDramaVideoPrompt(project model.DramaProject, shot model.DramaShot, v
 		if style != "" {
 			parts = append(parts, "画风："+style)
 		}
-		parts = append(parts, "动作自然具起势与缓冲，光影稳定连贯，画面干净无字幕无水印。")
+		parts = append(parts, "动作自然具起势与缓冲，光影稳定连贯，单幅全屏画面干净无分屏无字幕无水印。")
 		return strings.Join(parts, "\n")
 	}
 }
@@ -418,11 +552,23 @@ func cleanDramaDialogueText(raw string) string {
 	for _, line := range lines {
 		line = strings.TrimSpace(dramaSpeakerPrefixPattern.ReplaceAllString(strings.TrimSpace(line), ""))
 		line = strings.Trim(line, `“”"'「」`)
+		line = strings.TrimSpace(line)
 		if line != "" {
 			cleaned = append(cleaned, line)
 		}
 	}
-	return strings.Join(cleaned, "。")
+	var sb strings.Builder
+	for i, part := range cleaned {
+		if i > 0 {
+			prev := cleaned[i-1]
+			if !strings.HasSuffix(prev, "。") && !strings.HasSuffix(prev, "！") && !strings.HasSuffix(prev, "？") &&
+				!strings.HasSuffix(prev, "!") && !strings.HasSuffix(prev, "?") && !strings.HasSuffix(prev, "…") {
+				sb.WriteString("。")
+			}
+		}
+		sb.WriteString(part)
+	}
+	return sb.String()
 }
 
 type dramaTimeRange struct {
@@ -503,20 +649,30 @@ func buildDramaShotSubtitles(dialogue string, durationSec float64, speechRanges 
 		}
 		return lines
 	}
-	// Otherwise distribute across the overall active speech span (or 0.25s..dur-0.2s)
-	winStart, winEnd := 0.2, max(0.6, durationSec-0.2)
+	// Otherwise distribute across the overall active speech span, capping absurdly stretched short lines
+	winStart, winEnd := 0.25, max(0.8, durationSec-0.2)
 	if len(speechRanges) > 0 {
 		winStart = speechRanges[0].Start
 		winEnd = min(durationSec, speechRanges[len(speechRanges)-1].End+0.15)
 		if winEnd <= winStart+0.4 {
-			winStart, winEnd = 0.2, max(0.6, durationSec-0.2)
+			winStart, winEnd = 0.25, max(0.8, durationSec-0.2)
 		}
 	}
 	totalRunes := 0
 	for _, c := range chunks {
 		totalRunes += max(1, len([]rune(c)))
 	}
-	span := winEnd - winStart
+	// If ambient wind/noise caused silencedetect to span the full clip for a short line (e.g. 8 chars across 14s),
+	// keep the subtitle tightly bounded to a realistic reading/speaking window instead of freezing on screen forever.
+	maxReasonableSpan := max(2.4, float64(totalRunes)/2.4+1.2)
+	if winEnd-winStart > maxReasonableSpan && len(speechRanges) <= 1 {
+		if len(chunks) == 1 && durationSec >= 6 {
+			// Single punchline in a longer action shot typically lands in the latter half or peak beat
+			winStart = max(0.4, min(durationSec-maxReasonableSpan-0.3, durationSec*0.35))
+		}
+		winEnd = min(durationSec-0.15, winStart+maxReasonableSpan)
+	}
+	span := max(0.4, winEnd-winStart)
 	cursor := winStart
 	lines := make([]model.DramaSubtitleLine, 0, len(chunks))
 	for i, text := range chunks {

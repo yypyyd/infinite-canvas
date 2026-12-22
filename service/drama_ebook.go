@@ -36,10 +36,12 @@ const (
 )
 
 type DramaBookImportAsset struct {
-	Kind        model.DramaAssetKind `json:"kind"`
-	Name        string               `json:"name"`
-	Description string               `json:"description"`
-	LockPrompt  string               `json:"lockPrompt"`
+	Kind              model.DramaAssetKind `json:"kind"`
+	Name              string               `json:"name"`
+	Description       string               `json:"description"`
+	LockPrompt        string               `json:"lockPrompt"`
+	VoiceID           string               `json:"voiceId,omitempty"`
+	VoiceInstructions string               `json:"voiceInstructions,omitempty"`
 }
 
 type DramaBookImportChapter struct {
@@ -336,16 +338,18 @@ func CommitDramaBookImport(user model.AuthUser, input CommitDramaBookImportInput
 				kind = model.DramaAssetKindCharacter
 			}
 			item := model.DramaAsset{
-				ID:             newID("dra"),
-				OrganizationID: user.OrganizationID,
-				ProjectID:      project.ID,
-				Kind:           kind,
-				Name:           truncateAgentRunes(name, 60),
-				Description:    truncateAgentRunes(strings.TrimSpace(na.Description), 1000),
-				LockPrompt:     truncateAgentRunes(firstPricingNonEmpty(strings.TrimSpace(na.LockPrompt), strings.TrimSpace(na.Description)), 2000),
-				Status:         "idle",
-				CreatedAt:      timestamp,
-				UpdatedAt:      timestamp,
+				ID:                newID("dra"),
+				OrganizationID:    user.OrganizationID,
+				ProjectID:         project.ID,
+				Kind:              kind,
+				Name:              truncateAgentRunes(name, 60),
+				Description:       truncateAgentRunes(strings.TrimSpace(na.Description), 1000),
+				LockPrompt:        truncateAgentRunes(firstPricingNonEmpty(strings.TrimSpace(na.LockPrompt), strings.TrimSpace(na.Description)), 2000),
+				VoiceID:           strings.TrimSpace(na.VoiceID),
+				VoiceInstructions: truncateAgentRunes(strings.TrimSpace(na.VoiceInstructions), 500),
+				Status:            "idle",
+				CreatedAt:         timestamp,
+				UpdatedAt:         timestamp,
 			}
 			if err := repository.SaveDramaAsset(item, timestamp); err == nil {
 				seenNames[strings.ToLower(name)] = true
@@ -663,7 +667,7 @@ func splitSheetIntoSubTables(sheetName string, sheetIdx int, rawRows [][]string)
 			continue
 		}
 
-		// Detect whether this block is a key-value sheet (mostly 2 cols, or header has long prose)
+		// Detect whether this block is a key-value sheet (mostly 2 cols, or header has long prose / key-value pair)
 		isKV := false
 		header := rest[0]
 		dataRows := rest[1:]
@@ -671,9 +675,17 @@ func splitSheetIntoSubTables(sheetName string, sheetIdx int, rawRows [][]string)
 			isKV = true
 			dataRows = rest
 			header = nil
-		} else if nonEmptyCellCount(header) <= 2 {
-			// Check if col 0 looks like key names and col 1 like long values (no distinct short header row)
-			if len([]rune(header[0])) > 14 || (len(header) > 1 && len([]rune(header[1])) > 20) || strings.Contains(header[0], "书名") {
+		} else if vals := nonEmptyCells(header); len(vals) <= 2 {
+			firstCol := ""
+			secondCol := ""
+			if len(vals) > 0 {
+				firstCol = vals[0]
+			}
+			if len(vals) > 1 {
+				secondCol = vals[1]
+			}
+			// Check if row 0 is already a real KV pair (e.g. "书名 | 《野猪突刺》") rather than column headers
+			if len([]rune(firstCol)) > 14 || len([]rune(secondCol)) > 16 || containsAny(firstCol, "书名", "作品", "定位", "体量", "简介", "核心", "世界观") || strings.Contains(secondCol, "《") {
 				isKV = true
 				dataRows = rest
 				header = nil
@@ -735,6 +747,36 @@ func assembleWorkbookPlan(ctx context.Context, user model.AuthUser, textModel st
 		if isOutlineSheet || (hasProseChapterBlock && avgContent < 180) {
 			rb.Role = "highlights"
 			recipeByID[blk.BlockID] = rb
+		}
+	}
+
+	// Guard against mixing active prose sheets with legacy/draft/backup sheets in the same workbook
+	hasPrimaryChapterBlock := false
+	for _, blk := range blocks {
+		rb, ok := recipeByID[blk.BlockID]
+		if !ok || rb.Role != "chapters" {
+			continue
+		}
+		if !looksLikeLegacyDraftSheet(blk.SheetName + " " + blk.SectionTitle) {
+			hasPrimaryChapterBlock = true
+			break
+		}
+	}
+	if hasPrimaryChapterBlock {
+		skippedDrafts := map[string]bool{}
+		for _, blk := range blocks {
+			rb, ok := recipeByID[blk.BlockID]
+			if !ok || rb.Role != "chapters" {
+				continue
+			}
+			if looksLikeLegacyDraftSheet(blk.SheetName + " " + blk.SectionTitle) {
+				rb.Role = "ignore"
+				recipeByID[blk.BlockID] = rb
+				if !skippedDrafts[blk.SheetName] {
+					skippedDrafts[blk.SheetName] = true
+					plan.Warnings = append(plan.Warnings, fmt.Sprintf("检测到正式正文表与旧版/草稿表「%s」并存，已自动跳过旧版草稿表避免章节重复与时间线冲突", blk.SheetName))
+				}
+			}
 		}
 	}
 
@@ -1039,14 +1081,18 @@ func assembleWorkbookPlan(ctx context.Context, user model.AuthUser, textModel st
 		}
 	}
 
-	// Recompute counts & filter out completely empty volumes only if no outline & no chapters
+	// Recompute counts, deduplicate duplicate chapters inside each volume, and filter empty volumes
 	totalChapters := 0
 	totalWords := 0
+	dedupDropped := 0
 	kept := make([]DramaBookImportVolume, 0, len(plan.Volumes))
 	for _, v := range plan.Volumes {
 		if len(v.Chapters) == 0 && strings.TrimSpace(v.Outline) == "" {
 			continue
 		}
+		deduped, dropped := deduplicateImportedChapters(v.Chapters)
+		v.Chapters = deduped
+		dedupDropped += dropped
 		vw := 0
 		for _, ch := range v.Chapters {
 			vw += ch.WordCount
@@ -1057,9 +1103,15 @@ func assembleWorkbookPlan(ctx context.Context, user model.AuthUser, textModel st
 		totalChapters += len(v.Chapters)
 		totalWords += vw
 	}
+	if dedupDropped > 0 {
+		plan.Warnings = append(plan.Warnings, fmt.Sprintf("已自动合并去重 %d 个重复章号/同名章节（优先保留字数更完整的正文版本）", dedupDropped))
+	}
 	plan.Volumes = kept
 	plan.TotalChapters = totalChapters
 	plan.TotalWords = totalWords
+	if textModel != "" && len(plan.Assets) > 0 {
+		plan.Assets = enrichImportedAssetsVisualLocks(ctx, user, textModel, plan.Title, plan.WorldSummary, plan.Assets)
+	}
 	return plan, nil
 }
 
@@ -1878,4 +1930,150 @@ func matchVolumeIndex(vols []DramaBookImportVolume, ref string) int {
 		}
 	}
 	return -1
+}
+
+func looksLikeLegacyDraftSheet(label string) bool {
+	l := strings.ToLower(strings.TrimSpace(label))
+	return containsAny(l, "旧版", "老版", "草稿", "废稿", "备份", "废弃", "历史版本", "legacy", "draft", "backup", "deprecated", "old ")
+}
+
+func deduplicateImportedChapters(chapters []DramaBookImportChapter) ([]DramaBookImportChapter, int) {
+	if len(chapters) <= 1 {
+		return chapters, 0
+	}
+	out := make([]DramaBookImportChapter, 0, len(chapters))
+	idxByNo := map[int]int{}
+	idxByTitle := map[string]int{}
+	dropped := 0
+	for _, ch := range chapters {
+		normTitle := strings.ToLower(strings.TrimSpace(ch.Title))
+		dupIdx := -1
+		if ch.ChapterNo > 0 {
+			if idx, ok := idxByNo[ch.ChapterNo]; ok {
+				dupIdx = idx
+			}
+		}
+		if dupIdx < 0 && normTitle != "" {
+			if idx, ok := idxByTitle[normTitle]; ok {
+				dupIdx = idx
+			}
+		}
+		if dupIdx >= 0 {
+			dropped++
+			if ch.WordCount > out[dupIdx].WordCount {
+				out[dupIdx] = ch
+			}
+			continue
+		}
+		pos := len(out)
+		out = append(out, ch)
+		if ch.ChapterNo > 0 {
+			idxByNo[ch.ChapterNo] = pos
+		}
+		if normTitle != "" {
+			idxByTitle[normTitle] = pos
+		}
+	}
+	return out, dropped
+}
+
+// enrichImportedAssetsVisualLocks 将策划表里的文字性格/弧光摘要转化为可直接定妆的纯视觉外貌锁词与配音音色提示。
+func enrichImportedAssetsVisualLocks(ctx context.Context, user model.AuthUser, textModel, bookTitle, worldSummary string, assets []DramaBookImportAsset) []DramaBookImportAsset {
+	needsEnrich := false
+	for _, a := range assets {
+		if containsAny(a.LockPrompt, "身份与定位", "性格反差", "人物弧光", "核心作用") || a.VoiceInstructions == "" {
+			needsEnrich = true
+			break
+		}
+	}
+	if !needsEnrich || len(assets) == 0 {
+		return assets
+	}
+	limit := min(len(assets), 24)
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("作品：《%s》\n", bookTitle))
+	if strings.TrimSpace(worldSummary) != "" {
+		sb.WriteString("世界观背景：" + truncateAgentRunes(worldSummary, 500) + "\n\n")
+	}
+	sb.WriteString("待提炼视觉定妆词的设定清单：\n")
+	for i := 0; i < limit; i++ {
+		sb.WriteString(fmt.Sprintf("%d. kind=%s | name=%s | raw=%s\n", i+1, assets[i].Kind, assets[i].Name, truncateAgentRunes(assets[i].Description, 260)))
+	}
+
+	sys := `你是影视剧概念美术指导。请将策划表中的人物/生物/场景/道具文字设定，转化为可直接喂给生图模型的【纯视觉定妆锁词】与【角色声线提示】。
+
+严格规则：
+1. lockPrompt 只写肉眼可见的视觉特征，禁止出现“性格反差”“人物弧光”“喜剧担当”“早期/中期/后期”等剧情解说词！
+2. 人类角色写清：大致年龄、体型肤色、脸型眉眼、发型发色、固定服装材质与主副配色、随身标志物（如：二十岁出头精瘦古铜肤色少年，乱发以粗麻布条束顶，浓眉冷眼，穿洗得发白的灰褐粗布短打、麻绳束腰、草鞋，神情沉静倔强）。
+3. **非人动物/坐骑/灵兽（如野猪、狼、战宠）**：必须在 lockPrompt 开头写明「四足自然野兽/动物，绝不拟人化、不穿任何人类衣物、不直立行走」，只写毛色、体型、獠牙/角、伤疤与神态！
+4. 场景写清：建筑材质、空间布局与基础环境陈设，**不要把白天/黑夜/斜阳写死在场景通用锁词里**（留给具体分镜按场次时段控制光线）。
+5. 为人类角色给出稳定的 voiceId（从 alloy|echo|fable|onyx|nova|shimmer 选最贴合性别年龄的）与简洁中文 voiceInstructions（如“低沉克制、略带沙哑的年轻男声，语速偏慢”）。非人动物或场景留空。
+6. 只输出合法 JSON 对象，禁止 Markdown 代码块。
+
+JSON 结构：
+{
+  "assets": [
+    {
+      "name": "原名称（必须与输入完全一致）",
+      "lockPrompt": "60–110字纯视觉定妆锁词",
+      "voiceId": "onyx",
+      "voiceInstructions": "简短稳定声线特征"
+    }
+  ]
+}`
+
+	enrichCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
+	raw, err := callDramaTextLLM(enrichCtx, user, textModel, sys, sb.String(), "drama-asset-vis:"+newID("av"))
+	if err != nil {
+		return assets
+	}
+	start, end := strings.Index(raw, "{"), strings.LastIndex(raw, "}")
+	if start < 0 || end <= start {
+		return assets
+	}
+	var parsed struct {
+		Assets []struct {
+			Name              string `json:"name"`
+			LockPrompt        string `json:"lockPrompt"`
+			VoiceID           string `json:"voiceId"`
+			VoiceInstructions string `json:"voiceInstructions"`
+		} `json:"assets"`
+	}
+	if json.Unmarshal([]byte(raw[start:end+1]), &parsed) != nil {
+		return assets
+	}
+	byName := map[string]struct {
+		lockPrompt        string
+		voiceID           string
+		voiceInstructions string
+	}{}
+	for _, item := range parsed.Assets {
+		key := strings.ToLower(strings.TrimSpace(item.Name))
+		if key != "" && strings.TrimSpace(item.LockPrompt) != "" {
+			byName[key] = struct {
+				lockPrompt        string
+				voiceID           string
+				voiceInstructions string
+			}{
+				lockPrompt:        truncateAgentRunes(strings.TrimSpace(item.LockPrompt), 1000),
+				voiceID:           strings.TrimSpace(item.VoiceID),
+				voiceInstructions: truncateAgentRunes(strings.TrimSpace(item.VoiceInstructions), 300),
+			}
+		}
+	}
+	for i := range assets {
+		if v, ok := byName[strings.ToLower(strings.TrimSpace(assets[i].Name))]; ok {
+			assets[i].LockPrompt = v.lockPrompt
+			if assets[i].Kind == model.DramaAssetKindCharacter {
+				if v.voiceID != "" {
+					assets[i].VoiceID = v.voiceID
+				}
+				if v.voiceInstructions != "" {
+					assets[i].VoiceInstructions = v.voiceInstructions
+				}
+			}
+		}
+	}
+	return assets
 }

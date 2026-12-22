@@ -5,6 +5,20 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## 漫剧工坊全面重构「爆款漫剧编剧 + 导演拆镜 Skill + 画面/声音连贯性与多模态质检」
+
+- **重构卷级编剧与导演拆镜内核（`service/drama_adapt.go`、`service/drama.go`、`service/agent_skills/models/muse-video.md`、`model/drama.go`）**：
+  - 废除「文艺默片禁止旁白」「按 1000 字机械切片把纯铺垫序章单拉成一整集」与「16–24 秒多角色乱炖长镜」的旧规则；改为 **按完整戏剧冲突块切集**（第 1 集必含 3 秒钩子 + 世界观/动机交代 + 实质冲突/打脸高潮 + 强悬念卡点），正式支持 `[角色名·旁白]` 第一人称内心独白/转场画外音，避免陌生观众看成没头没脑的无声哑剧。
+  - 导演拆镜升级为 **6–10 秒快节奏单镜（一镜一主动作、一镜最多一位主说话人）**；`drama_shots` 新增 `keyframe_prompt`（专用于 t=0 单幅静态首帧构图，彻底消灭三格漫画分屏）、`lighting_note`（同场所有分镜强制锁定同一时段天气与主光色温，消灭前黑夜后大晴天）、`dialogue_mode`（区分 `onscreen` 出镜对白与 `voiceover` 画外音旁白，杜绝画外音主角误闯闪回画面）；收紧 `continue_from_prev` 尾帧接力仅限同场景同机位连续动作，跨场景强行关闭。
+- **修复定妆编译、多模态质检路由、语音对时与多表去重（`service/drama_compile.go`、`service/drama_pipeline.go`、`service/drama_ebook.go`、`service/agent_inspect.go`、`service/user_text_provider.go`）**：
+  - 导入策划工作簿时自动识别并跳过与正式正文并存的「旧版/草稿/备份」表、修复首列空边距导致的 KV 总览表误判、按章号与章名自动去重并展示警告提示，同时通过 LLM 将文字版性格/弧光摘要蒸馏为纯视觉外貌锁词与角色稳定声线提示；定妆编译自动识别非人动物/坐骑/灵兽（如独牙野猪）使用「四足自然动物、严禁拟人化穿衣」模板。
+  - 新增 `resolveDramaVisionModels` 自动优选支持多模态看图的视觉模型执行 `InspectDramaShot`（不再把纯文本模型如 `deepseek-flash` 当视觉模型导致 100% 质检失败），并支持 `fix_reference` 自动重绘坏首帧再重拍；`agentVideoAudioSegments` 增加 `220–3400Hz` 语音频段滤波与短句字幕展示时长上限，修正暴雪/风声下字幕错位挂屏问题。
+- **前端零黑闪双视频无缝连播、导出响度均衡与分镜面板扩展（`web/src/app/(user)/drama/components/drama-episode-player.tsx`、`drama-shot-inspector.tsx`、`drama-book-import-modal.tsx`、`drama/[id]/page.tsx`、`web/src/lib/browser-video-compose.ts`、`web/src/services/api/drama.ts`）**：
+  - 整集连播器升级为双 `<video>` 预加载热切换，消灭切镜瞬间黑闪与卡顿；浏览器本地 MP4 导出新增逐镜 RMS 响度均衡与软限幅压缩，解决各镜原生音量忽大忽小问题；分镜面板新增场次时段光影锁、首帧静态构图词与「出镜对白 / 画外音旁白」切换，导入预览弹窗醒目展示草稿跳过与去重提示。
+- **待人工验收**：
+  - 用含正式正文表与旧版草稿表的 Google 表格（如《野猪突刺》）重新预览导入，确认预览提示自动跳过旧版草稿表、世界观总览格式正常、人物锁词为纯视觉描写且「大黑」定妆为四足自然野猪而非穿衣兽人。
+  - 重编第 1 卷分集并拍完第 1 集，验证：第 1 集有清晰旁白钩子与高潮不没头没脑、每镜 6–10 秒且单人说话不串声、闪回镜不把画外音主角塞入画面、首帧无多格分屏、同场光影不跳变、视觉质检生效且右侧双视频连播无黑闪、导出 MP4 音量均衡。
+
 ## 漫剧工坊上线「电子书与多表工作簿导入 → 卷级 AI 短剧编剧重分集 → 整卷后台连拍队列」
 
 - **原著分卷与章节持久化及队列字段（`model/drama.go`、`repository/db.go`、`repository/drama.go`、`docs/content/docs/backend/backend-database.mdx`）**：

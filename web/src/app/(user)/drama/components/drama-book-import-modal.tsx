@@ -342,6 +342,15 @@ export function DramaBookImportModal({ open, presets, projectId, hasExistingVolu
                         ) : null}
                     </div>
 
+                    {/* Auto-cleanup / Dedup Warnings */}
+                    {plan.warnings && plan.warnings.length > 0 ? (
+                        <div className="flex flex-col gap-1 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-foreground">
+                            {plan.warnings.map((w, idx) => (
+                                <span key={idx}>• {w}</span>
+                            ))}
+                        </div>
+                    ) : null}
+
                     {/* Extracted Assets Preview */}
                     {plan.assets.length > 0 && importAssets ? (
                         <div className="flex flex-col gap-1.5">

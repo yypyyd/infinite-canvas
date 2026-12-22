@@ -509,7 +509,13 @@ func executeDramaEpisodePipeline(organizationID, userID, episodeID, runID string
 			}
 			// Auto-retry at most ONCE if hard defect detected with revised prompt
 			if inspection.Status == "needs_revision" && inspection.RevisedPrompt != "" {
-				setStage(model.DramaPipelineStageInspect, fmt.Sprintf("⑤ 第 %d 镜检测到硬伤，自动按修订提示词重拍一次...", i+1))
+				if inspection.Verdict == "fix_reference" && !s.ContinueFromPrev {
+					setStage(model.DramaPipelineStageInspect, fmt.Sprintf("⑤ 第 %d 镜首帧底图检测到硬伤，自动重绘首帧并重拍...", i+1))
+					kfRetryID := fmt.Sprintf("drama:%s:kf:%s:r1", runID, s.ID)
+					_, _ = GenerateDramaShotKeyframe(ctx, user, s.ID, "auto", kfRetryID)
+				} else {
+					setStage(model.DramaPipelineStageInspect, fmt.Sprintf("⑤ 第 %d 镜检测到硬伤，自动按修订提示词重拍一次...", i+1))
+				}
 				retryReqID := fmt.Sprintf("drama:%s:vid:%s:r1", runID, s.ID)
 				if _, retryErr := GenerateDramaShotVideo(ctx, user, s.ID, "auto", retryReqID, inspection.RevisedPrompt); retryErr == nil {
 					_, _, _ = InspectDramaShot(ctx, user, s.ID)

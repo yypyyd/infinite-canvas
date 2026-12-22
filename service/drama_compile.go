@@ -449,7 +449,6 @@ func compileDramaVideoPrompt(project model.DramaProject, shot model.DramaShot, v
 		if camera != "" && !strings.Contains(action, camera) {
 			action = camera + "，" + action
 		}
-		lines = append(lines, action)
 		if generateAudio && dialogue != "" {
 			if isVoiceover {
 				who := firstPricingNonEmpty(speakerName, "主角")
@@ -460,6 +459,8 @@ func compileDramaVideoPrompt(project model.DramaProject, shot model.DramaShot, v
 				lines = append(lines, fmt.Sprintf("{角色用中文说：“%s”}", dialogue))
 			}
 		}
+		// 保住受长度限制的模型中的完整台词，避免先截掉最后半句。
+		lines = append(lines, action)
 		if style != "" {
 			lines = append(lines, "整体画风保持"+truncateAgentRunes(style, 60)+"。")
 		}

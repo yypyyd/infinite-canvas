@@ -195,8 +195,17 @@ func inspectDramaMedia(ctx context.Context, user model.AuthUser, p model.DramaPr
 		if inspection.Status != "unavailable" {
 			break
 		}
-		logWorkerError("drama_pipeline", "inspection_unavailable", nil, "request_id", requestID, "shot_id", s.ID, "model", id, "stage", strings.SplitN(inspection.Summary, "：", 2)[0])
+		stage := "response"
 		if strings.HasPrefix(inspection.Summary, "质检请求失败：") {
+			// 进程内代理用相同的业务响应包装本地错误和上游错误。只有实际建单后才可尝试备用通道。
+			if _, created, err := repository.GetGenerationTaskByRequest(user.OrganizationID, user.ID, requestID); err != nil || !created {
+				stage = "create_task"
+			} else {
+				stage = "upstream"
+			}
+		}
+		logWorkerError("drama_pipeline", "inspection_unavailable", nil, "request_id", requestID, "shot_id", s.ID, "model", id, "stage", stage)
+		if stage == "create_task" || isDramaBalanceShortageMessage(inspection.Summary) {
 			break
 		}
 	}

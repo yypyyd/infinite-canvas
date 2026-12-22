@@ -7,7 +7,7 @@ import { saveAs } from "file-saver";
 
 import { composeVideosInBrowser, isBrowserMp4ComposeSupported, subtitleAtTime, wrapSubtitleLines, type BrowserComposeClip } from "@/lib/browser-video-compose";
 import { cn } from "@/lib/utils";
-import type { DramaEpisode, DramaProject, DramaShot } from "@/services/api/drama";
+import { fetchDramaEpisodeDetail, type DramaEpisode, type DramaProject, type DramaShot } from "@/services/api/drama";
 import { workspaceFileUrl } from "@/services/api/workspace";
 import { useUserStore } from "@/stores/use-user-store";
 import { DramaPublishKitModal } from "./drama-publish-kit-modal";
@@ -295,6 +295,17 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
         setExportText("准备本地合成...");
 
         try {
+            if (!draft) {
+                const latest = await fetchDramaEpisodeDetail(episode.id);
+                if (
+                    latest.episode.status === "running" ||
+                    latest.episode.passedShotCount !== items.length ||
+                    latest.shots.length !== items.length ||
+                    latest.shots.some((s, i) => s.id !== items[i].shot.id || s.updatedAt !== items[i].shot.updatedAt || s.inspectStatus !== "passed")
+                ) {
+                    throw new Error("分镜版本或质检结果已变化，请刷新后再导出成片");
+                }
+            }
             const clips: BrowserComposeClip[] = items.map((item) => ({
                 id: item.shot.id,
                 title: item.shot.title,

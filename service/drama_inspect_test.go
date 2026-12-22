@@ -131,6 +131,14 @@ func TestDramaVoiceoverAndReferenceBudget(t *testing.T) {
 	}
 }
 
+func TestDramaDialogueSurvivesPromptLimit(t *testing.T) {
+	shot := model.DramaShot{Dialogue: "重要的话要完整说完。", DialogueMode: "voiceover", VisualPrompt: strings.Repeat("人物抬手", 210)}
+	got := compileDramaVideoPrompt(model.DramaProject{}, shot, "seedance", nil, nil, nil, 8, true)
+	if !strings.Contains(got, shot.Dialogue) {
+		t.Fatal("动作过长时不能截掉台词")
+	}
+}
+
 func TestDramaSubtitlePreservation(t *testing.T) {
 	if got := dramaDialogueLines("首先呢就是这一轮全球金融动荡的表现。胜负作废，丹药没收！"); !slices.Equal(got, []string{"首先呢就是这一轮全球金融动荡的表现", "胜负作废", "丹药没收"}) {
 		t.Fatalf("错误断句: %v", got)

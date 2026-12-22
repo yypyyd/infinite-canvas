@@ -38,6 +38,7 @@ func TestDramaReviewExistingVideo(t *testing.T) {
 		&user, &model.Organization{ID: "org", Name: "test", Status: "active"},
 		&model.OrganizationMember{ID: "m", UserID: "u", OrganizationID: "org", Role: model.OrganizationRoleOwner},
 		&project, &ep,
+		&model.UserTextProvider{ID: "backup", UserID: "u", Modality: "text", Models: []string{"vision-backup"}, Enabled: true},
 		&model.UserFile{ID: "f", OrganizationID: "org", UserID: "u", StorageKey: "video:sample", ObjectKey: "shot.mp4", StorageDriver: "local"},
 		&model.DramaShot{ID: "s", ProjectID: "p", EpisodeID: "ep", OrganizationID: "org", VideoStorageKey: "video:sample", SelectedTakeID: "take", Status: "ready", UpdatedAt: "initial", DurationSec: 2},
 		&model.DramaShotTake{ID: "take", ShotID: "s", ProjectID: "p", EpisodeID: "ep", OrganizationID: "org", Kind: "video", StorageKey: "video:sample", Status: "success"},
@@ -53,16 +54,28 @@ func TestDramaReviewExistingVideo(t *testing.T) {
 			t.Errorf("仅复检不应生成其他素材: %s %s", path, requestID)
 			return []byte(`{"code":1,"msg":"unexpected"}`)
 		}
+		checks.Add(1)
+		content := response.Load().(string)
+		if content == "local-failure" {
+			return []byte(`{"code":1,"msg":"质检任务创建失败"}`)
+		}
 		task, err := service.BeginGenerationTask(service.GenerationTaskInput{UserID: u.ID, OrganizationID: u.OrganizationID, RequestID: requestID, Model: "vision-test", Path: path, Modality: "text"})
 		if err != nil {
 			t.Errorf("质检任务未创建: %v", err)
 			return nil
 		}
+		if content == "upstream-failure" {
+			if strings.Contains(string(body), `"model":"vision-test"`) {
+				if err := service.FinishGenerationTask(task, model.GenerationTaskStatusFailed, "连接中断"); err != nil {
+					t.Error(err)
+				}
+				return []byte(`{"code":1,"msg":"连接中断，请稍后重试"}`)
+			}
+			content = `{"status":"passed","verdict":"keep","summary":"备用检查通过","issues":[]}`
+		}
 		if err = service.FinishGenerationTask(task, model.GenerationTaskStatusSuccess, ""); err != nil {
 			t.Error(err)
 		}
-		checks.Add(1)
-		content := response.Load().(string)
 		out, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": content}}}})
 		return out
 	}
@@ -73,8 +86,9 @@ func TestDramaReviewExistingVideo(t *testing.T) {
 		inspect string
 	}{
 		{"invalid", model.DramaEpisodeStatusReview, "unavailable"},
+		{"local-failure", model.DramaEpisodeStatusReview, "unavailable"},
 		{`{"status":"needs_revision","verdict":"regenerate","summary":"动作错位","issues":["人物错位"],"revisedPrompt":"修正位置"}`, model.DramaEpisodeStatusReview, "needs_revision"},
-		{`{"status":"passed","verdict":"keep","summary":"检查通过","issues":[]}`, model.DramaEpisodeStatusCompleted, "passed"},
+		{"upstream-failure", model.DramaEpisodeStatusCompleted, "passed"},
 		{"first-shot-outage", model.DramaEpisodeStatusReview, "unavailable"},
 	} {
 		pilot := step.reply == "first-shot-outage"
@@ -103,6 +117,9 @@ func TestDramaReviewExistingVideo(t *testing.T) {
 			time.Sleep(30 * time.Millisecond)
 		}
 		s, _, err := repository.GetDramaShot("org", "s")
+		if calls := checks.Load() - before; step.reply == "local-failure" && calls != 1 || step.reply == "upstream-failure" && calls != 2 {
+			t.Fatalf("错误的主备尝试次数: %s %d", step.reply, calls)
+		}
 		if err != nil || ep.Status != step.status || s.InspectStatus != step.inspect || checks.Load() == before || len(s.Takes) != 1 || s.SelectedTakeID != "take" {
 			t.Fatalf("期望 %s/%s，实际 %s/%s，%s %s err=%v", step.status, step.inspect, ep.Status, s.InspectStatus, ep.PipelineError, s.InspectSummary, err)
 		}

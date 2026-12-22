@@ -193,7 +193,7 @@ func TestDramaFlashCutAndPreflight(t *testing.T) {
 	if err != nil || validateDramaPlan(silent) != nil {
 		t.Fatalf("无台词镜或括号别名应通过预检: %v %v", err, validateDramaPlan(silent))
 	}
-	if got := dramaSnapDurationForShot(model.ModelDefinition{Durations: []int{5, 10}}, 7, "我这杂役得靠跟猪学的这招，赢下秋试救叔父。", 0.5); got != 10 {
+	if got := dramaSnapDurationForShot(model.ModelDefinition{Durations: []int{5, 10}}, 7, "我这杂役得靠跟野猪学的这招，拼了命也要赢下秋试救叔父。", 0.5); got != 10 {
 		t.Fatalf("台词时长应向上匹配档位，实际 %d", got)
 	}
 	if dramaVisionModelScore("byok:utp_test:gpt-6.3-astra") != 2 {

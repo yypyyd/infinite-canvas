@@ -355,7 +355,7 @@ export const createDramaEpisode = (projectId: string, payload: SaveDramaEpisodeP
 export const fetchDramaEpisodeDetail = (episodeId: string) => apiGet<DramaEpisodeDetail>(`/api/drama/episodes/${encodeURIComponent(episodeId)}`);
 export const updateDramaEpisode = (episodeId: string, payload: SaveDramaEpisodePayload) => apiPost<DramaEpisode>(`/api/drama/episodes/${encodeURIComponent(episodeId)}`, payload);
 export const deleteDramaEpisode = (episodeId: string) => apiDelete<{ ok: boolean }>(`/api/drama/episodes/${encodeURIComponent(episodeId)}`);
-export const parseDramaEpisodeScript = (episodeId: string, replaceUnlocked = true) => apiPost<DramaEpisodeDetail>(`/api/drama/episodes/${encodeURIComponent(episodeId)}/parse-script`, { replaceUnlocked }, undefined, { timeout: 300_000 });
+export const parseDramaEpisodeScript = (episodeId: string, replaceUnlocked = true) => apiPost<DramaEpisodeDetail>(`/api/drama/episodes/${encodeURIComponent(episodeId)}/parse-script`, { replaceUnlocked }, undefined, { timeout: 480_000 });
 export const runDramaEpisodePipeline = (episodeId: string, payload?: { reparseScript?: boolean; skipInspect?: boolean; inspectOnly?: boolean }) => apiPost<DramaEpisode>(`/api/drama/episodes/${encodeURIComponent(episodeId)}/run`, payload ?? {});
 export const cancelDramaEpisodePipeline = (episodeId: string) => apiPost<DramaEpisode>(`/api/drama/episodes/${encodeURIComponent(episodeId)}/cancel`, {});
 export const composeDramaEpisode = (episodeId: string) => apiPost<DramaEpisode>(`/api/drama/episodes/${encodeURIComponent(episodeId)}/compose`, {}, undefined, { timeout: 600_000 });

@@ -1257,6 +1257,9 @@ func writeAIResponse(w http.ResponseWriter, request *http.Request, response *htt
 		secret := strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer ")
 		log.Printf("AI proxy request failed: url=%s err=%s", request.URL.String(), service.ScrubSecretText(err.Error(), secret))
 		message := "连接中断，请稍后重试"
+		if errors.Is(err, context.DeadlineExceeded) {
+			message = "上游响应超时，请稍后重试"
+		}
 		if onFailure != nil {
 			onFailure(message)
 		}

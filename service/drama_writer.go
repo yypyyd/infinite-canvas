@@ -106,6 +106,10 @@ func callDramaWriter(ctx context.Context, user model.AuthUser, textModel, system
 	if cfg.Temperature != nil {
 		payload["temperature"] = *cfg.Temperature
 	}
+	attemptTimeout := agentUpstreamAttemptTimeout
+	if strings.HasPrefix(id, "drama-parse:") || strings.HasPrefix(id, "drama-review:") {
+		attemptTimeout = 270 * time.Second
+	}
 	var reason string
 	for attempt := 0; attempt < 3; attempt++ {
 		if ctx.Err() != nil {
@@ -124,7 +128,7 @@ func callDramaWriter(ctx context.Context, user model.AuthUser, textModel, system
 		if err != nil {
 			return "", err
 		}
-		attemptCtx, cancel := context.WithTimeout(ctx, agentUpstreamAttemptTimeout)
+		attemptCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
 		var result string
 		select {
 		case <-attemptCtx.Done():

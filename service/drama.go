@@ -1815,7 +1815,7 @@ func ParseDramaEpisodeScript(ctx context.Context, user model.AuthUser, episodeID
 	}
 	existingAssetLines := []string{}
 	for _, a := range assets {
-		existingAssetLines = append(existingAssetLines, fmt.Sprintf("- kind=%s | name=%s | lock=%s | voice=%s", a.Kind, a.Name, firstPricingNonEmpty(a.LockPrompt, a.Description), a.VoiceInstructions))
+		existingAssetLines = append(existingAssetLines, fmt.Sprintf("- kind=%s | name=%s | lock=%s | voice=%s", a.Kind, a.Name, truncateAgentRunes(firstPricingNonEmpty(a.LockPrompt, a.Description), 80), truncateAgentRunes(a.VoiceInstructions, 40)))
 	}
 	vidDef, _ := agentModelDefinition(models.Settings.ModelChannel.Models, models.VideoModel)
 	minDur, maxDur := dramaModelDurationRange(vidDef)
@@ -1901,7 +1901,7 @@ JSON 结构：
 		fmt.Sprintf("剧目：%s\n画幅：%s\n画风：%s", project.Title, project.AspectRatio, project.StylePrompt),
 	}
 	if project.WorldSummary != "" {
-		userPromptParts = append(userPromptParts, "世界观设定："+project.WorldSummary)
+		userPromptParts = append(userPromptParts, "世界观设定："+truncateAgentRunes(project.WorldSummary, 600))
 	}
 	if len(prevSummaries) > 0 {
 		userPromptParts = append(userPromptParts, "前情提要：\n"+strings.Join(prevSummaries, "\n"))

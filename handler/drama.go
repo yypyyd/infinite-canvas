@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/yypyyd/infinite-canvas/model"
 	"github.com/yypyyd/infinite-canvas/service"
@@ -124,9 +125,38 @@ func ParseDramaEpisodeScript(w http.ResponseWriter, r *http.Request, episodeID s
 		ReplaceUnlocked bool `json:"replaceUnlocked"`
 	}
 	decodeOptionalDramaJSON(r, &input)
-	withCommerceUser(w, r, func(user model.AuthUser) (any, error) {
-		return service.ParseDramaEpisodeScript(r.Context(), user, episodeID, input.ReplaceUnlocked)
-	})
+	user, ok := service.UserFromContext(r.Context())
+	if !ok {
+		Fail(w, "未登录或权限不足")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("X-Accel-Buffering", "no")
+	type parseOutcome struct {
+		detail model.DramaEpisodeDetail
+		err    error
+	}
+	done := make(chan parseOutcome, 1)
+	go func() {
+		detail, err := service.ParseDramaEpisodeScript(r.Context(), user, episodeID, input.ReplaceUnlocked)
+		done <- parseOutcome{detail: detail, err: err}
+	}()
+	ticker := time.NewTicker(20 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case res := <-done:
+			if res.err != nil {
+				FailError(w, res.err)
+				return
+			}
+			OK(w, res.detail)
+			return
+		case <-ticker.C:
+			writeAIKeepAlive(w)
+		}
+	}
 }
 
 func RunDramaEpisodePipeline(w http.ResponseWriter, r *http.Request, episodeID string) {

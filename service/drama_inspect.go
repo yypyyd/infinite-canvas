@@ -262,7 +262,7 @@ func InspectDramaShot(ctx context.Context, user model.AuthUser, shotID string) (
 	}
 	prev := dramaNeighbor(shots, slices.IndexFunc(shots, func(item model.DramaShot) bool { return item.ID == s.ID }))
 	expected := s.UpdatedAt
-	checkCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	checkCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	inspection := inspectDramaMedia(checkCtx, user, project, &s, prev, models)
 	if ctx.Err() != nil {

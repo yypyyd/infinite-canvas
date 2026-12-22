@@ -776,7 +776,9 @@ export default function DramaStudioPage() {
                                     <div className="flex min-w-0 items-center gap-2">
                                         {episode.status === "running" ? (
                                             <Loader2 className="size-4 shrink-0 animate-spin text-primary" />
-                                        ) : episode.status === "failed" || needReview || episode.status === "cancelled" ? (
+                                        ) : episode.status === "failed" ? (
+                                            <AlertCircle className="size-4 shrink-0 text-destructive" />
+                                        ) : needReview || episode.status === "cancelled" ? (
                                             <AlertCircle className="size-4 shrink-0 text-amber-500" />
                                         ) : (
                                             <CheckCircle2 className="size-4 shrink-0 text-emerald-500" />

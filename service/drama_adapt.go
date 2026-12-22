@@ -519,11 +519,18 @@ JSON 结构：
 	var newAssets []model.DramaAsset
 	assetSeen := map[string]bool{}
 	for _, a := range existingAssets {
-		assetSeen[strings.ToLower(strings.TrimSpace(a.Name))] = true
+		if k := dramaAssetCanonicalName(a.Name); k != "" {
+			assetSeen[k] = true
+		}
+		if alias := dramaAssetShortAlias(a.Name); alias != "" {
+			assetSeen[alias] = true
+		}
 	}
 	for _, na := range blueprint.NewAssets {
 		name := strings.TrimSpace(na.Name)
-		if name == "" || assetSeen[strings.ToLower(name)] {
+		key := dramaAssetCanonicalName(name)
+		alias := dramaAssetShortAlias(name)
+		if key == "" || assetSeen[key] || (alias != "" && assetSeen[alias]) {
 			continue
 		}
 		kind := model.DramaAssetKind(strings.ToLower(strings.TrimSpace(na.Kind)))
@@ -544,7 +551,10 @@ JSON 结构：
 			CreatedAt:         ts,
 			UpdatedAt:         ts,
 		}
-		assetSeen[strings.ToLower(name)] = true
+		assetSeen[key] = true
+		if alias != "" {
+			assetSeen[alias] = true
+		}
 		newAssets = append(newAssets, item)
 	}
 

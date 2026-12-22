@@ -1825,7 +1825,15 @@ func ParseDramaEpisodeScript(ctx context.Context, user model.AuthUser, episodeID
 		recLo, recHi = minDur, maxDur
 	}
 
-	durRule := fmt.Sprintf("2. 【爆款漫剧快节奏单镜规划（严禁 16–24 秒大乱炖长镜）】：一集拆成 6–10 个紧凑分镜，关键转场或反应需要独立镜头时可以增加，每镜时长控制在 **%d–%d 秒**（严格落在模型允许区间 %d–%d 秒内，单人连贯高潮动作最多 12 秒）。**硬铁律：一镜只演 1 个清晰动作/情绪节拍，一镜最多只安排 1 位说话人！**绝不把甲乙两人的来回对话或跨机位走位硬塞进同一镜（会导致反派替主角念台词、人物动作张冠李戴）；禁止出现超过 3 秒无信息推进的纯喘气/发呆空镜。", recLo, recHi, minDur, maxDur)
+	durOptions := ""
+	if len(vidDef.Durations) > 0 {
+		parts := make([]string, 0, len(vidDef.Durations))
+		for _, d := range vidDef.Durations {
+			parts = append(parts, fmt.Sprintf("%ds", d))
+		}
+		durOptions = fmt.Sprintf("（当前视频模型可选档位：%s）", strings.Join(parts, "、"))
+	}
+	durRule := fmt.Sprintf("2. 【爆款漫剧快节奏单镜规划（严禁 16–24 秒大乱炖长镜）】：一集拆成 6–10 个紧凑分镜，关键转场或反应需要独立镜头时可以增加，每镜时长控制在 **%d–%d 秒**（严格落在模型允许区间 %d–%d 秒内%s，单人连贯高潮动作最多 12 秒）。**硬铁律：一镜只演 1 个清晰动作/情绪节拍，一镜最多只安排 1 位说话人！**绝不把甲乙两人的来回对话或跨机位走位硬塞进同一镜（会导致反派替主角念台词、人物动作张冠李戴）；禁止出现超过 3 秒无信息推进的纯喘气/发呆空镜。", recLo, recHi, minDur, maxDur, durOptions)
 
 	sysPrompt := `你是爆款全 AI 动态漫剧总导演与分镜统筹师。你的首要任务是让**没读过原著的陌生观众每一秒都看得懂前因后果、人物不错位、台词不串声、光影不跳戏**。
 
@@ -1907,24 +1915,52 @@ JSON 结构：
 	}
 	userPromptParts = append(userPromptParts, fmt.Sprintf("当前分集：第%d集《%s》\n剧本原文：\n%s", ep.EpisodeNo, ep.Title, ep.Script))
 
-	content, err := callDramaTextLLM(ctx, user, models.TextModel, sysPrompt, strings.Join(userPromptParts, "\n\n"), "drama-parse:"+ep.ID+":"+newID("p"))
+	userPrompt := strings.Join(userPromptParts, "\n\n")
+	content, err := callDramaTextLLM(ctx, user, models.TextModel, sysPrompt, userPrompt, "drama-parse:"+ep.ID+":"+newID("p"))
 	if err != nil {
 		return model.DramaEpisodeDetail{}, err
 	}
 	parsed, err := decodeDramaScriptPlan(content)
 	if err != nil {
-		return model.DramaEpisodeDetail{}, err
+		// Retry once on malformed JSON before aborting the breakdown.
+		retryPrompt := userPrompt + "\n\n注意：上次返回未能解析为有效分镜 JSON，请严格只输出一个合法 JSON 对象，确保 shots 非空且不超过 20 镜。"
+		retryContent, retryErr := callDramaTextLLM(ctx, user, models.TextModel, sysPrompt, retryPrompt, "drama-parse:"+ep.ID+":"+newID("p"))
+		if retryErr != nil {
+			return model.DramaEpisodeDetail{}, err
+		}
+		parsed, err = decodeDramaScriptPlan(retryContent)
+		if err != nil {
+			return model.DramaEpisodeDetail{}, err
+		}
 	}
 
-	parsed, err = reviewDramaPlan(ctx, user, models.TextModel, ep.ID, strings.Join(userPromptParts, "\n"), parsed)
+	reviewBrief := strings.Join(userPromptParts, "\n")
+	parsed, err = reviewDramaPlan(ctx, user, models.TextModel, ep.ID, reviewBrief, parsed)
 	if err != nil {
 		return model.DramaEpisodeDetail{}, err
 	}
-	for i := range parsed.Shots {
-		parsed.Shots[i].DurationSec = dramaSnapDuration(vidDef, parsed.Shots[i].DurationSec)
+	snapPlanDurations := func(p *dramaScriptPlan) {
+		for i := range p.Shots {
+			if strings.TrimSpace(p.Shots[i].Dialogue) == "" {
+				p.Shots[i].DialogueStartSec = 0
+			} else if p.Shots[i].DialogueStartSec < 0 {
+				p.Shots[i].DialogueStartSec = 0
+			}
+			p.Shots[i].DurationSec = dramaSnapDurationForShot(vidDef, p.Shots[i].DurationSec, p.Shots[i].Dialogue, p.Shots[i].DialogueStartSec)
+		}
 	}
+	snapPlanDurations(&parsed)
 	if err := validateDramaPlan(parsed); err != nil {
-		return model.DramaEpisodeDetail{}, err
+		if repaired, fixErr := runDramaPlanReview(ctx, user, models.TextModel, ep.ID, reviewBrief, parsed, dramaErrMessage(err)); fixErr == nil {
+			snapPlanDurations(&repaired)
+			if validateDramaPlan(repaired) == nil {
+				parsed = repaired
+				err = nil
+			}
+		}
+		if err != nil {
+			return model.DramaEpisodeDetail{}, err
+		}
 	}
 	current, exists, err := repository.GetDramaEpisode(user.OrganizationID, ep.ID)
 	if err != nil || !exists || current.Script != ep.Script || current.PipelineRunID != ep.PipelineRunID {
@@ -1937,20 +1973,50 @@ JSON 结构：
 	if freshAssets, listErr := repository.ListDramaAssets(user.OrganizationID, project.ID); listErr == nil {
 		assets = freshAssets
 	}
-	// Build lookup map by normalized name, preferring assets that already have a generated anchor image.
+	// Build lookup map by normalized name + parenthetical short alias, preferring assets with a generated anchor image.
 	assetByName := map[string]model.DramaAsset{}
-	for _, a := range assets {
-		key := strings.ToLower(strings.TrimSpace(a.Name))
-		if prev, exists := assetByName[key]; !exists || (prev.ImageStorageKey == "" && a.ImageStorageKey != "") {
-			assetByName[key] = a
+	assetByAlias := map[string]model.DramaAsset{}
+	registerAsset := func(a model.DramaAsset) {
+		key := dramaAssetCanonicalName(a.Name)
+		if key != "" {
+			if prev, exists := assetByName[key]; !exists || (prev.ImageStorageKey == "" && a.ImageStorageKey != "") {
+				assetByName[key] = a
+			}
 		}
+		if alias := dramaAssetShortAlias(a.Name); alias != "" && alias != key {
+			if prev, exists := assetByAlias[alias]; !exists || (prev.ImageStorageKey == "" && a.ImageStorageKey != "") {
+				assetByAlias[alias] = a
+			}
+		}
+	}
+	lookupAsset := func(raw string) (model.DramaAsset, bool) {
+		if key := dramaAssetCanonicalName(raw); key != "" {
+			if a, ok := assetByName[key]; ok {
+				return a, true
+			}
+			if a, ok := assetByAlias[key]; ok {
+				return a, true
+			}
+		}
+		if alias := dramaAssetShortAlias(raw); alias != "" {
+			if a, ok := assetByName[alias]; ok {
+				return a, true
+			}
+			if a, ok := assetByAlias[alias]; ok {
+				return a, true
+			}
+		}
+		return model.DramaAsset{}, false
+	}
+	for _, a := range assets {
+		registerAsset(a)
 	}
 	for _, na := range parsed.NewAssets {
 		name := strings.TrimSpace(na.Name)
 		if name == "" {
 			continue
 		}
-		if existing, exists := assetByName[strings.ToLower(name)]; exists {
+		if existing, exists := lookupAsset(name); exists {
 			if existing.Kind == model.DramaAssetKindCharacter && !existing.Locked && existing.VoiceInstructions == "" && strings.TrimSpace(na.VoiceInstructions) != "" {
 				existing.VoiceInstructions = truncateAgentRunes(strings.TrimSpace(na.VoiceInstructions), 500)
 				existing.VoiceID = firstPricingNonEmpty(existing.VoiceID, strings.TrimSpace(na.VoiceID))
@@ -1958,7 +2024,7 @@ JSON 结构：
 				if err := repository.SaveDramaAsset(existing, timestamp); err != nil {
 					return model.DramaEpisodeDetail{}, err
 				}
-				assetByName[strings.ToLower(name)] = existing
+				registerAsset(existing)
 			}
 			continue
 		}
@@ -1983,7 +2049,7 @@ JSON 结构：
 		if err := repository.SaveDramaAsset(item, timestamp); err != nil {
 			return model.DramaEpisodeDetail{}, err
 		}
-		assetByName[strings.ToLower(name)] = item
+		registerAsset(item)
 	}
 
 	if replaceUnlocked {
@@ -1998,23 +2064,23 @@ JSON 结构：
 	startOrder := len(existingShots)
 	for i, s := range parsed.Shots {
 		sceneID := ""
-		if a, ok := assetByName[strings.ToLower(strings.TrimSpace(s.SceneName))]; ok {
+		if a, ok := lookupAsset(s.SceneName); ok {
 			sceneID = a.ID
 		}
 		charIDs := []string{}
 		for _, cname := range s.CharacterNames {
-			if a, ok := assetByName[strings.ToLower(strings.TrimSpace(cname))]; ok && !slices.Contains(charIDs, a.ID) {
+			if a, ok := lookupAsset(cname); ok && !slices.Contains(charIDs, a.ID) {
 				charIDs = append(charIDs, a.ID)
 			}
 		}
 		propIDs := []string{}
 		for _, pname := range s.PropNames {
-			if a, ok := assetByName[strings.ToLower(strings.TrimSpace(pname))]; ok && !slices.Contains(propIDs, a.ID) {
+			if a, ok := lookupAsset(pname); ok && !slices.Contains(propIDs, a.ID) {
 				propIDs = append(propIDs, a.ID)
 			}
 		}
 		speakerID := ""
-		if a, ok := assetByName[strings.ToLower(strings.TrimSpace(s.SpeakerName))]; ok {
+		if a, ok := lookupAsset(s.SpeakerName); ok {
 			speakerID = a.ID
 		}
 		dialogueMode := strings.ToLower(strings.TrimSpace(s.DialogueMode))
@@ -2025,12 +2091,12 @@ JSON 结构：
 				dialogueMode = "onscreen"
 			}
 		}
-		dur := dramaSnapDuration(vidDef, s.DurationSec)
+		dur := dramaSnapDurationForShot(vidDef, s.DurationSec, s.Dialogue, s.DialogueStartSec)
 		continuePrev := s.ContinueFromPrev && (startOrder+i > 0)
 		if continuePrev && i > 0 {
 			// Guardrail: never force tail-frame continuity across different scenes!
 			prevScene := ""
-			if prevA, ok := assetByName[strings.ToLower(strings.TrimSpace(parsed.Shots[i-1].SceneName))]; ok {
+			if prevA, ok := lookupAsset(parsed.Shots[i-1].SceneName); ok {
 				prevScene = prevA.ID
 			}
 			if sceneID != "" && prevScene != "" && sceneID != prevScene {
@@ -2297,64 +2363,7 @@ JSON 结构：
 }
 
 func callDramaTextLLM(ctx context.Context, user model.AuthUser, textModel, systemPrompt, userPrompt, requestID string) (string, error) {
-	if AgentAIRequester == nil {
-		return "", safeMessageError{message: "文本服务尚未初始化"}
-	}
-	cfg := UserTextModelSettings(user.ID)
-	messages := []map[string]any{
-		{"role": "system", "content": systemPrompt},
-		{"role": "user", "content": userPrompt},
-	}
-	payload := map[string]any{
-		"model":      textModel,
-		"messages":   messages,
-		"max_tokens": cfg.MaxOutputTokens,
-	}
-	if cfg.ReasoningEffort != "" {
-		payload["reasoning_effort"] = cfg.ReasoningEffort
-	}
-	if cfg.Temperature != nil {
-		payload["temperature"] = *cfg.Temperature
-	}
-	tryOnce := func(req map[string]any, reqID string) (string, string, error) {
-		body, err := json.Marshal(req)
-		if err != nil {
-			return "", "", err
-		}
-		select {
-		case <-ctx.Done():
-			return "", "", ctx.Err()
-		case resp := <-requestAgentAI(ctx, user, "/chat/completions", "application/json", reqID, body):
-			if errMsg := agentAIResponseError(resp); errMsg != "" {
-				return "", errMsg, nil
-			}
-			msg, err := parseAgentCompletionJSON(resp)
-			if err != nil {
-				return "", "", err
-			}
-			return strings.TrimSpace(msg.Content), "", nil
-		}
-	}
-	content, errMsg, err := tryOnce(payload, requestID)
-	if err == nil && errMsg == "" && content != "" {
-		return content, nil
-	}
-	// Fallback without optional parameters if upstream rejected reasoning_effort / max_tokens
-	minimal := map[string]any{"model": textModel, "messages": messages}
-	content2, errMsg2, err2 := tryOnce(minimal, requestID+":fb")
-	if err2 == nil && errMsg2 == "" && content2 != "" {
-		return content2, nil
-	}
-	if errMsg2 != "" {
-		return "", safeMessageError{message: errMsg2}
-	}
-	if errMsg != "" {
-		return "", safeMessageError{message: errMsg}
-	}
-	if err2 != nil {
-		return "", safeMessageError{message: "文本模型调用失败，请检查模型配置后重试"}
-	}
-	return "", safeMessageError{message: "文本模型返回空内容，请重试"}
+	return callDramaWriter(ctx, user, textModel, systemPrompt, userPrompt, requestID)
 }
 
 func loadDramaAssetsMap(organizationID, projectID string) (map[string]model.DramaAsset, error) {

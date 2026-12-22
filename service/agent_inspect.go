@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -85,7 +86,18 @@ func requestVisualInspection(ctx context.Context, user model.AuthUser, modelID, 
 	for _, image := range images {
 		content = append(content, map[string]any{"type": "image_url", "image_url": map[string]any{"url": image}})
 	}
-	body, err := json.Marshal(map[string]any{"model": modelID, "messages": []any{map[string]any{"role": "user", "content": content}}})
+	cfg := UserTextModelSettings(user.ID)
+	reqPayload := map[string]any{
+		"model":    modelID,
+		"stream":   true,
+		"messages": []any{map[string]any{"role": "user", "content": content}},
+	}
+	if cfg.ReasoningEffort == "high" || cfg.ReasoningEffort == "xhigh" {
+		reqPayload["reasoning_effort"] = "low"
+	} else if cfg.ReasoningEffort != "" {
+		reqPayload["reasoning_effort"] = cfg.ReasoningEffort
+	}
+	body, err := json.Marshal(reqPayload)
 	if err != nil {
 		return agentUnavailableInspection("视觉质检请求编码失败")
 	}
@@ -93,10 +105,19 @@ func requestVisualInspection(ctx context.Context, user model.AuthUser, modelID, 
 	case <-ctx.Done():
 		return agentUnavailableInspection("视觉模型响应超时")
 	case response := <-requestAgentAI(ctx, user, "/chat/completions", "application/json", requestID, body):
-		if msg := agentAIResponseError(response); msg != "" {
-			return agentUnavailableInspection("质检请求失败：" + truncateAgentRunes(msg, 160))
+		raw := bytes.TrimSpace(response)
+		var message agentUpstreamMessage
+		if bytes.HasPrefix(raw, []byte("{")) {
+			if msg := agentAIResponseError(raw); msg != "" {
+				return agentUnavailableInspection("质检请求失败：" + truncateAgentRunes(msg, 160))
+			}
+			message, err = parseAgentCompletionJSON(raw)
+		} else {
+			message, err = parseAgentCompletionStream(bytes.NewReader(raw), nil, nil, nil)
+			if err == nil && !message.StreamDone && message.FinishReason == "" {
+				return agentUnavailableInspection("质检请求失败：视觉模型响应中断")
+			}
 		}
-		message, err := parseAgentCompletionJSON(response)
 		if err != nil {
 			return agentUnavailableInspection("视觉模型未返回有效的对话结果")
 		}

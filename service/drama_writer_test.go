@@ -91,4 +91,15 @@ func TestDramaWriterScopeAndResume(t *testing.T) {
 	if basis == dramaAdaptBasis("u", "text", model.DramaProject{}, v, chapters, 1, true) {
 		t.Fatal("替换原文后沿用了旧进度")
 	}
+	for _, id := range []string{"drama-beat:v:b0", "drama-bp:v:b0", "drama-epw:v:0", "drama-parse:e:p1", "drama-review:e:r1", "drama-pub:e:p1", "drama-wb:w1", "drama-asset-vis:a1"} {
+		if !IsDramaWriterRequest(id) {
+			t.Fatalf("漫剧文本请求 %s 未纳入流式校验", id)
+		}
+	}
+	if IsDramaWriterRequest("drama-inspect:s:i1") {
+		t.Fatal("视觉质检不应走编剧流式拦截")
+	}
+	if text, why := DramaWriterReply(t.Context(), []byte(`data: {"choices":[{"delta":{"content":"完"},"finish_reason":"STOP"}]}`)); text != "完" || why != "" {
+		t.Fatalf("未兼容大写 finish_reason: %q %q", text, why)
+	}
 }

@@ -19,7 +19,14 @@ type dramaPlanBounds struct {
 }
 
 func IsDramaWriterRequest(id string) bool {
-	return strings.HasPrefix(id, "drama-beat:") || strings.HasPrefix(id, "drama-bp:") || strings.HasPrefix(id, "drama-epw:")
+	return strings.HasPrefix(id, "drama-beat:") ||
+		strings.HasPrefix(id, "drama-bp:") ||
+		strings.HasPrefix(id, "drama-epw:") ||
+		strings.HasPrefix(id, "drama-parse:") ||
+		strings.HasPrefix(id, "drama-review:") ||
+		strings.HasPrefix(id, "drama-pub:") ||
+		strings.HasPrefix(id, "drama-wb:") ||
+		strings.HasPrefix(id, "drama-asset-vis:")
 }
 
 // 仅用于内部卷级编剧。服务端代理在记成功前校验，防止把 HTTP 200 的半截流当作可交付的剧本。
@@ -41,8 +48,8 @@ func DramaWriterReply(ctx context.Context, body []byte) (string, string) {
 	if err != nil {
 		return "", "编剧模型响应格式异常"
 	}
-	switch msg.FinishReason {
-	case "", "stop":
+	switch strings.ToLower(strings.TrimSpace(msg.FinishReason)) {
+	case "", "stop", "end_turn":
 	case "length", "max_tokens":
 		return "", "编剧模型输出被截断"
 	default:
@@ -78,12 +85,16 @@ func callDramaWriter(ctx context.Context, user model.AuthUser, textModel, system
 	}
 	cfg := UserTextModelSettings(user.ID)
 	budget := 4096
-	if strings.HasPrefix(id, "drama-bp:") {
+	if strings.HasPrefix(id, "drama-bp:") || strings.HasPrefix(id, "drama-parse:") || strings.HasPrefix(id, "drama-review:") {
 		budget = 8192
+	}
+	maxTokens := budget
+	if cfg.MaxOutputTokens > 0 && cfg.MaxOutputTokens < maxTokens {
+		maxTokens = cfg.MaxOutputTokens
 	}
 	messages := []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": prompt}}
 	payload := map[string]any{
-		"model": textModel, "stream": true, "max_tokens": min(cfg.MaxOutputTokens, budget),
+		"model": textModel, "stream": true, "max_tokens": maxTokens,
 		"messages": messages,
 	}
 	if cfg.ReasoningEffort != "" {

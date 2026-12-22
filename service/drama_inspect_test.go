@@ -188,4 +188,15 @@ func TestDramaFlashCutAndPreflight(t *testing.T) {
 	if validateDramaPlan(plan) == nil {
 		t.Fatal("出镜对白者不在场")
 	}
+	// 无台词镜头不应因 dialogueStartSec 失败；括号别名与大小写应被规范化识别。
+	silent, err := decodeDramaScriptPlan(`{"shots":[{"keyframePrompt":"空院","visualPrompt":"风吹落叶","endState":"落叶满地","durationSec":5,"dialogue":"","dialogueStartSec":-1},{"keyframePrompt":"台前","visualPrompt":"举剑","endState":"剑指前方","durationSec":8,"dialogue":"十招之内必败","dialogueMode":"Onscreen","speakerName":"孟苍","characterNames":["孟苍（白须长老）"],"dialogueStartSec":0.4}]}`)
+	if err != nil || validateDramaPlan(silent) != nil {
+		t.Fatalf("无台词镜或括号别名应通过预检: %v %v", err, validateDramaPlan(silent))
+	}
+	if got := dramaSnapDurationForShot(model.ModelDefinition{Durations: []int{5, 10}}, 7, "我这杂役得靠跟猪学的这招，赢下秋试救叔父。", 0.5); got != 10 {
+		t.Fatalf("台词时长应向上匹配档位，实际 %d", got)
+	}
+	if dramaVisionModelScore("byok:utp_test:gpt-6.3-astra") != 2 {
+		t.Fatal("gpt-6 视觉模型应归为高优先级")
+	}
 }

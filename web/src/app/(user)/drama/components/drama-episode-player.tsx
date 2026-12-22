@@ -92,7 +92,7 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
     }, [organizationId, project.voiceMode, shots, userId]);
 
     const passed = shots.filter((s) => s.videoStorageKey && s.status === "ready" && s.inspectStatus === "passed").length;
-    const draft = episode.status === "running" || passed !== shots.length;
+    const draft = episode.status === "running" || shots.length === 0 || passed !== shots.length;
     const totalDuration = useMemo(() => items.reduce((acc, item) => acc + item.duration, 0), [items]);
     const bgmUrl = episode.bgmStorageKey ? workspaceFileUrl(episode.bgmStorageKey, userId, organizationId) : "";
     const currentItem = items[Math.min(activeIdx, Math.max(0, items.length - 1))] || null;

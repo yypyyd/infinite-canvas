@@ -94,7 +94,7 @@ func dramaVisionModelScore(modelID string) int {
 	}
 	if strings.Contains(lower, "vl") || strings.Contains(lower, "vision") || strings.Contains(lower, "omni") ||
 		strings.Contains(lower, "gemini") || strings.Contains(lower, "gpt-4o") || strings.Contains(lower, "gpt-4.1") ||
-		strings.Contains(lower, "gpt-5") || strings.Contains(lower, "claude-3") || strings.Contains(lower, "claude-4") ||
+		strings.Contains(lower, "gpt-5") || strings.Contains(lower, "gpt-6") || strings.Contains(lower, "claude-3") || strings.Contains(lower, "claude-4") ||
 		strings.Contains(lower, "claude-sonnet") || strings.Contains(lower, "claude-opus") || strings.Contains(lower, "grok") ||
 		strings.Contains(lower, "pixtral") || strings.Contains(lower, "llava") || strings.Contains(lower, "glm-4v") ||
 		strings.Contains(lower, "kimi-k2.5") || strings.Contains(lower, "doubao-seed-1-6") {
@@ -216,6 +216,31 @@ func dramaSnapDuration(def model.ModelDefinition, requested int) int {
 		}
 	}
 	return best
+}
+
+func dramaSnapDurationForShot(def model.ModelDefinition, requested int, dialogue string, startSec float64) int {
+	snapped := dramaSnapDuration(def, requested)
+	if strings.TrimSpace(dialogue) == "" {
+		return snapped
+	}
+	needed := max(0.0, startSec) + float64(dramaHanCount(dialogue))/4.5
+	if float64(snapped) >= needed {
+		return snapped
+	}
+	durations := def.Durations
+	if len(durations) == 0 {
+		durations = agentDefaultVideoDurations
+	}
+	best := 0
+	for _, d := range durations {
+		if float64(d) >= needed && (best == 0 || d < best) {
+			best = d
+		}
+	}
+	if best > 0 {
+		return best
+	}
+	return snapped
 }
 
 func dramaModelDurationRange(def model.ModelDefinition) (int, int) {

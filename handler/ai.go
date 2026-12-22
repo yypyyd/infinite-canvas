@@ -73,6 +73,9 @@ func relaxChatCompletionParams(body, responseBody []byte) ([]byte, bool) {
 				break
 			}
 		}
+	} else if readStream, ok := payload["stream"].(bool); ok && readStream && strings.Contains(lowerResp, "stream") && (strings.Contains(lowerResp, "not support") || strings.Contains(lowerResp, "unsupported") || strings.Contains(lowerResp, "must be false") || strings.Contains(lowerResp, "不支持流式")) {
+		delete(payload, "stream")
+		changed = true
 	}
 	if !changed {
 		return nil, false
@@ -82,6 +85,14 @@ func relaxChatCompletionParams(body, responseBody []byte) ([]byte, bool) {
 		return nil, false
 	}
 	return encoded, true
+}
+
+func readChatStreamFlag(body []byte) bool {
+	var payload map[string]any
+	if json.Unmarshal(body, &payload) != nil || payload == nil {
+		return false
+	}
+	return readBoolField(payload, "stream")
 }
 
 func AIChatCompletions(w http.ResponseWriter, r *http.Request) {
@@ -410,15 +421,18 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 	excludedChannels := []string{}
 	chatParamRetries := 0
 	_, inProcess := w.(*inProcessResponse)
-	writer := inProcess && path == "/chat/completions" && service.IsDramaWriterRequest(task.RequestID)
+	inProcessChat := inProcess && path == "/chat/completions"
+	dramaText := inProcessChat && service.IsDramaWriterRequest(task.RequestID)
 	for {
 		var response *http.Response
 		var responseBody []byte
 		var requestErr error
-		if writer {
+		if inProcessChat {
 			request = request.WithContext(r.Context())
-			if readBoolField(requestMeta.Payload, "stream") {
+			if readChatStreamFlag(body) {
 				request.Header.Set("Accept", "text/event-stream")
+			} else {
+				request.Header.Del("Accept")
 			}
 		}
 		if isUserBYOK {
@@ -549,7 +563,7 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 			failed = true
 			finishTask(model.GenerationTaskStatusFailed, message)
 		}
-		if writer && requestErr == nil && response != nil && response.StatusCode < http.StatusBadRequest {
+		if dramaText && requestErr == nil && response != nil && response.StatusCode < http.StatusBadRequest {
 			if _, reason := service.DramaWriterReply(r.Context(), responseBody); reason != "" {
 				_ = response.Body.Close()
 				onFailure(reason)

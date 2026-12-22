@@ -130,7 +130,7 @@ func inspectDramaSpeech(ctx context.Context, project model.DramaProject, shot *m
 	if !shot.ManualSubtitles {
 		shot.Subtitles = aligned
 	}
-	if shot.DialogueMode == "voiceover" && math.Abs(aligned[0].StartSec-shot.DialogueStartSec) > 1.0 {
+	if shot.DialogueMode == "voiceover" && math.Abs(aligned[0].StartSec-shot.DialogueStartSec) > 1.5 {
 		issue := fmt.Sprintf("旁白应在第 %.1f 秒开始，实际在第 %.1f 秒，请核对动作顺序", shot.DialogueStartSec, aligned[0].StartSec)
 		if !tts {
 			return dramaNativeSpeechRetry(*shot, issue)

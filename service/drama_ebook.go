@@ -2022,7 +2022,7 @@ JSON 结构：
   ]
 }`
 
-	enrichCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	enrichCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	raw, err := callDramaTextLLM(enrichCtx, user, textModel, sys, sb.String(), "drama-asset-vis:"+newID("av"))
 	if err != nil {

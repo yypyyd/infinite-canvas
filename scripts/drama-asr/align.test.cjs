@@ -27,6 +27,12 @@ test("multi-token Chinese characters have one onset", () => {
     assert.ok(result.cues[1].start > 3.1 && result.cues[1].start < 3.3);
 });
 
+test("short adjacent lines sharing a timestamp keep positive cue durations", () => {
+    const result = align(["滚", "走"], { text: "滚走", tokens: ["▁滚", "▁走"], timestamps: [0.5, 0.5] });
+    assert.equal(result.cues?.length, 2);
+    assert.ok(result.cues[0].end > result.cues[0].start && result.cues[0].end <= result.cues[1].start);
+});
+
 test("decode a real Mandarin recording with the runtime model", { skip: !process.env.DRAMA_ASR_MODEL_DIR }, () => {
     const { readWave } = require("sherpa-onnx-node");
     const { samples, sampleRate } = readWave(process.env.DRAMA_ASR_MODEL_DIR + "/test_wavs/1.wav");

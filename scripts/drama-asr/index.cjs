@@ -47,7 +47,8 @@ function align(lines, result) {
         const hits = matches.slice(offset, offset + line.length).filter(Number.isFinite);
         offset += line.length;
         if (!hits.length || hits.length < line.length * 0.65) return { issue: "有整句台词未能可靠对齐" };
-        const start = hits[0] + 0.08;
+        const prevEnd = cues.length ? cues.at(-1).start + 0.12 : 0;
+        const start = Math.max(prevEnd, hits[0] + 0.08);
         const end = Math.max(start + 0.32, hits.at(-1) + 0.38);
         if (cues.length) cues.at(-1).end = Math.min(cues.at(-1).end, start);
         cues.push({ start, end });

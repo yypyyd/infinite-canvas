@@ -747,13 +747,37 @@ func SaveDramaVolume(item model.DramaVolume) error {
 	})
 }
 
-func UpdateDramaVolumeFields(organizationID, volumeID string, fields map[string]any) error {
+func ClaimDramaAdapt(vol model.DramaVolume, previousTime string) error {
 	db, err := DB()
 	if err != nil {
 		return err
 	}
 	return transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
-		return tx.Model(&model.DramaVolume{}).Where("organization_id = ? AND id = ?", organizationID, volumeID).Updates(fields).Error
+		return updateDramaAdapt(tx, vol.OrganizationID, vol.ID, "updated_at = ?", previousTime, map[string]any{
+			"status": vol.Status, "adapt_run_id": vol.AdaptRunID, "pace_mode": vol.PaceMode, "adapt_error": "", "adapt_message": vol.AdaptMessage,
+			"adapt_checkpoint": vol.AdaptCheckpoint, "updated_at": vol.UpdatedAt,
+		})
+	})
+}
+
+func updateDramaAdapt(tx *gorm.DB, organizationID, volumeID, where, expected string, fields map[string]any) error {
+	res := tx.Model(&model.DramaVolume{}).Where("organization_id = ? AND id = ?", organizationID, volumeID).Where(where, expected).Updates(fields)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return ErrWorkspaceVersionConflict
+	}
+	return nil
+}
+
+func UpdateDramaAdapt(organizationID, volumeID, runID string, fields map[string]any) error {
+	db, err := DB()
+	if err != nil {
+		return err
+	}
+	return transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
+		return updateDramaAdapt(tx, organizationID, volumeID, "adapt_run_id = ?", runID, fields)
 	})
 }
 
@@ -793,36 +817,52 @@ func DeleteProjectVolumesAndChapters(organizationID, projectID string) error {
 	})
 }
 
-// DeleteUnstartedEpisodesForVolume 在重新对某一卷执行 AI 编剧时，清理该卷尚未拆镜的草稿分集，保留已拍出分镜/视频的成品集。
-func DeleteUnstartedEpisodesForVolume(organizationID, volumeID, timestamp string) error {
+// CommitDramaAdapt 整卷写完才替换选定草稿。用户在生成期间编辑或开拍的分集不允许被覆盖。
+func CommitDramaAdapt(vol model.DramaVolume, drafts, episodes []model.DramaEpisode, assets []model.DramaAsset) error {
+	if vol.AdaptRunID == "" || len(episodes) == 0 {
+		return ErrWorkspaceVersionConflict
+	}
 	db, err := DB()
 	if err != nil {
 		return err
 	}
 	return transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
-		var eps []model.DramaEpisode
-		if err := tx.Where("organization_id = ? AND volume_id = ?", organizationID, volumeID).Find(&eps).Error; err != nil {
+		if err := updateDramaAdapt(tx, vol.OrganizationID, vol.ID, "adapt_run_id = ?", vol.AdaptRunID, map[string]any{
+			"status": vol.Status, "summary": vol.Summary, "adapt_message": vol.AdaptMessage, "adapt_error": "",
+			"adapt_run_id": "", "adapt_checkpoint": "", "updated_at": vol.UpdatedAt,
+		}); err != nil {
 			return err
 		}
-		for _, ep := range eps {
-			if ep.Status == model.DramaEpisodeStatusRunning || ep.Status == model.DramaEpisodeStatusCompleted {
-				continue
+		if err := tx.Model(&model.DramaProject{}).Where("organization_id = ? AND id = ?", vol.OrganizationID, vol.ProjectID).Update("updated_at", vol.UpdatedAt).Error; err != nil {
+			return err
+		}
+		for _, ep := range drafts {
+			res := tx.Where("organization_id = ? AND project_id = ? AND id = ? AND updated_at = ? AND status = ? AND queue_status = ''", vol.OrganizationID, vol.ProjectID, ep.ID, ep.UpdatedAt, model.DramaEpisodeStatusDraft).
+				Where("NOT EXISTS (?)", tx.Model(&model.DramaShot{}).Select("1").Where("organization_id = ? AND episode_id = ?", vol.OrganizationID, ep.ID)).
+				Delete(&model.DramaEpisode{})
+			if res.Error != nil {
+				return res.Error
 			}
-			var shotCnt int64
-			if err := tx.Model(&model.DramaShot{}).Where("organization_id = ? AND episode_id = ?", organizationID, ep.ID).Count(&shotCnt).Error; err != nil {
-				return err
+			if res.RowsAffected != 1 {
+				return ErrWorkspaceVersionConflict
 			}
-			if shotCnt > 0 {
-				continue
-			}
-			if err := replaceUserFileReferences(tx, organizationID, "drama_episode", ep.ID, "de-"+ep.ID, nil, true, timestamp); err != nil {
-				return err
-			}
-			if err := tx.Where("organization_id = ? AND id = ?", organizationID, ep.ID).Delete(&model.DramaEpisode{}).Error; err != nil {
+			if err := replaceUserFileReferences(tx, vol.OrganizationID, "drama_episode", ep.ID, "de-"+ep.ID, nil, true, vol.UpdatedAt); err != nil {
 				return err
 			}
 		}
-		return nil
+		var conflicts int64
+		if err := tx.Model(&model.DramaEpisode{}).Where("organization_id = ? AND project_id = ? AND episode_no >= ?", vol.OrganizationID, vol.ProjectID, episodes[0].EpisodeNo).Count(&conflicts).Error; err != nil {
+			return err
+		}
+		if conflicts > 0 {
+			return ErrWorkspaceVersionConflict
+		}
+		if len(assets) > 0 {
+			if err := tx.CreateInBatches(&assets, 50).Error; err != nil {
+				return err
+			}
+		}
+		return tx.CreateInBatches(&episodes, 24).Error
 	})
 }
 

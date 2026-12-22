@@ -116,6 +116,9 @@ func GetDramaProjectDetail(user model.AuthUser, projectID string) (model.DramaPr
 	}
 	project.AssetCount = len(assets)
 	project.EpisodeCount = len(episodes)
+	for i := range volumes {
+		describeDramaAdapt(&volumes[i])
+	}
 	for i := range episodes {
 		refreshDramaDelivery(&episodes[i])
 	}

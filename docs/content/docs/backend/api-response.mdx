@@ -25,6 +25,8 @@ description: 业务接口统一响应结构与前端处理约定
 
 ## 漫剧分镜与分集验收
 
+卷级编剧接口 `POST /api/drama/volumes/{volumeId}/adapt` 使用 `paceMode` 和 `replaceUnstarted` 启动或继续任务。剧目详情中，`adaptMessage` 为当前阶段进度，`adaptError` 为中断原因，`canResume` 表示有已保存的编剧进度，`resumeReplaceUnstarted` 表示上次的草稿替换选项。继续时由服务端核对输入是否一致，接口不返回内部任务编号或未发布稿。
+
 分集运行接口 `POST /api/drama/episodes/{episodeId}/run` 接受 `inspectOnly: true`，只检查已拍、未锁定且未通过当前版本验收的镜头，不触发拆镜、首帧、视频或配音生成。不能与 `skipInspect`、`reparseScript` 同时启用。质检仍使用已配置的视觉模型。
 
 分镜检查接口的 `code: 0` 表示已取得检查结果。读取 `data.shot.inspectStatus` 区分 `passed`、`needs_revision`、`unavailable`，具体原因见 `inspectSummary`，声音问题使用 `inspectVerdict: "review_audio"`。字幕时间、`dialogueStartSec` 与裁切点均基于未裁切的原片，字幕包含起点、不包含终点。

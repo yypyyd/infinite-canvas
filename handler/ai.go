@@ -409,10 +409,18 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 	}
 	excludedChannels := []string{}
 	chatParamRetries := 0
+	_, inProcess := w.(*inProcessResponse)
+	writer := inProcess && path == "/chat/completions" && service.IsDramaWriterRequest(task.RequestID)
 	for {
 		var response *http.Response
 		var responseBody []byte
 		var requestErr error
+		if writer {
+			request = request.WithContext(r.Context())
+			if readBoolField(requestMeta.Payload, "stream") {
+				request.Header.Set("Accept", "text/event-stream")
+			}
+		}
 		if isUserBYOK {
 			response, responseBody, requestErr = doAIRequestWithClient(service.UserTextProviderHTTPClient(), request, 32<<20)
 		} else {
@@ -540,6 +548,14 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 		onFailure := func(message string) {
 			failed = true
 			finishTask(model.GenerationTaskStatusFailed, message)
+		}
+		if writer && requestErr == nil && response != nil && response.StatusCode < http.StatusBadRequest {
+			if _, reason := service.DramaWriterReply(r.Context(), responseBody); reason != "" {
+				_ = response.Body.Close()
+				onFailure(reason)
+				Fail(w, reason)
+				return
+			}
 		}
 		upstreamTaskID := ""
 		storageKeys := []string(nil)

@@ -45,6 +45,7 @@ type agentUpstreamMessage struct {
 	Reasoning        agentLooseString        `json:"reasoning"`
 	ToolCalls        []agentUpstreamToolCall `json:"tool_calls"`
 	FinishReason     string                  `json:"-"`
+	StreamDone       bool                    `json:"-"`
 }
 
 // reasoningText 兼容 reasoning_content（DeepSeek、Qwen 等）与 reasoning（OpenRouter）两种字段。
@@ -83,7 +84,7 @@ func parseAgentCompletionStream(reader io.Reader, onContent func(string), onReas
 	calls := map[int]*agentUpstreamToolCall{}
 	ready := map[int]bool{}
 	lastIndex := -1
-	sawChunk := false
+	sawChunk, done := false, false
 	finishReason := ""
 	markReady := func(before int) {
 		indexes := make([]int, 0, len(calls))
@@ -110,6 +111,7 @@ func parseAgentCompletionStream(reader io.Reader, onContent func(string), onReas
 			continue
 		}
 		if data == "[DONE]" {
+			done = true
 			break
 		}
 		var chunk struct {
@@ -216,7 +218,7 @@ func parseAgentCompletionStream(reader io.Reader, onContent func(string), onReas
 		indexes = append(indexes, index)
 	}
 	sort.Ints(indexes)
-	message := agentUpstreamMessage{Content: content.String(), ReasoningContent: agentLooseString(reasoning.String()), ToolCalls: make([]agentUpstreamToolCall, 0, len(indexes)), FinishReason: finishReason}
+	message := agentUpstreamMessage{Content: content.String(), ReasoningContent: agentLooseString(reasoning.String()), ToolCalls: make([]agentUpstreamToolCall, 0, len(indexes)), FinishReason: finishReason, StreamDone: done}
 	for _, index := range indexes {
 		call := *calls[index]
 		if call.Type == "" {

@@ -180,8 +180,10 @@ export default function DramaStudioPage() {
             setAssets(detail.assets || []);
             setVolumes(detail.volumes || []);
             setEpisodes(detail.episodes || []);
-            if (!activeEpisodeId && detail.episodes?.[0]) {
+            if (detail.episodes?.[0] && !detail.episodes.some((item) => item.id === activeEpisodeId)) {
                 setActiveEpisodeId(detail.episodes[0].id);
+                setSelectedShotId("");
+                setPanelTab("compose");
                 await loadEpisode(detail.episodes[0].id);
             }
         } catch {
@@ -503,8 +505,8 @@ export default function DramaStudioPage() {
         setBusyKey(`vol:${volumeId}`);
         try {
             const updated = await adaptDramaVolume(volumeId, { paceMode, replaceUnstarted });
-            setVolumes((prev) => prev.map((v) => (v.id === updated.id ? { ...v, ...updated } : v)));
-            message.success("已启动后台 AI 短剧编剧，将按短剧节奏自动合并/切分本卷分集");
+            setVolumes((prev) => prev.map((v) => (v.id === updated.id ? { ...v, status: updated.status, paceMode: updated.paceMode, adaptError: updated.adaptError, adaptMessage: updated.adaptMessage, canResume: updated.canResume } : v)));
+            message.success("已启动后台编剧，完成后会自动更新分集目录");
         } catch (error) {
             message.error(error instanceof Error ? error.message : "启动卷级编剧失败");
         } finally {
@@ -1059,12 +1061,23 @@ export default function DramaStudioPage() {
                                 <h3 className="m-0 text-base font-semibold text-foreground">
                                     原著已导入（共 {volumes.length} 卷 · {assets.length} 个设定）
                                 </h3>
-                                <p className="m-0 text-xs leading-relaxed text-muted-foreground">推荐工作室流程：先批量为全剧角色定妆锁脸，再点击第 1 卷「AI 短剧分集」按爽剧节奏自动合并/切分剧本，试拍第 1 集确认画风后即可勾选整卷加入后台连拍队列。</p>
+                                {volumes[0]?.status === "failed" ? (
+                                    <p role="status" className="m-0 text-sm leading-relaxed text-destructive wrap-anywhere">
+                                        {volumes[0].adaptError || "编剧中断"}。{volumes[0].canResume ? "已保存编剧进度，可从未完成的部分继续。" : "原著仍在，无需重新导入。"}
+                                    </p>
+                                ) : (
+                                    <p className="m-0 text-xs leading-relaxed text-muted-foreground">先为角色定妆，再按卷编写分集。整卷完成后会自动更新目录，试拍第一集确认画风后即可加入连拍队列。</p>
+                                )}
                             </div>
                             <div className="flex flex-wrap items-center justify-center gap-2">
                                 {volumes[0] && volumes[0].chapterCount > 0 ? (
-                                    <Button type="primary" icon={<Wand2 className="size-3.5" />} loading={volumes[0].status === "adapting" || busyKey === `vol:${volumes[0].id}`} onClick={() => void handleAdaptVolume(volumes[0].id, "fast", true)}>
-                                        {volumes[0].status === "adapting" ? volumes[0].adaptMessage || "AI 编剧中..." : `第 1 卷 · 启动 AI 短剧分集`}
+                                    <Button
+                                        type="primary"
+                                        icon={<Wand2 className="size-3.5" />}
+                                        loading={volumes[0].status === "adapting" || busyKey === `vol:${volumes[0].id}`}
+                                        onClick={() => void handleAdaptVolume(volumes[0].id, volumes[0].paceMode === "standard" ? "standard" : "fast", volumes[0].resumeReplaceUnstarted ?? true)}
+                                    >
+                                        {volumes[0].status === "adapting" ? volumes[0].adaptMessage || "AI 编剧中..." : volumes[0].status === "failed" ? (volumes[0].canResume ? "继续第 1 卷编剧" : "重试第 1 卷分集") : "第 1 卷 · 启动 AI 短剧分集"}
                                     </Button>
                                 ) : null}
                                 {assets.some((a) => !a.locked && !a.imageStorageKey && a.status !== "generating") ? (

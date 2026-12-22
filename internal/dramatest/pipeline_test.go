@@ -49,6 +49,8 @@ func TestDramaReviewExistingVideo(t *testing.T) {
 	}
 	var response atomic.Value
 	var checks atomic.Int32
+	original := service.AgentAIRequester
+	t.Cleanup(func() { service.AgentAIRequester = original })
 	service.AgentAIRequester = func(_ context.Context, u model.AuthUser, path, _, requestID string, body []byte) []byte {
 		if path != "/chat/completions" || !strings.HasPrefix(requestID, "drama-inspect:s:") || !strings.Contains(string(body), "data:image/jpeg;base64,") {
 			t.Errorf("仅复检不应生成其他素材: %s %s", path, requestID)

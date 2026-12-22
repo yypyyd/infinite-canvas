@@ -89,23 +89,27 @@ type DramaAsset struct {
 }
 
 type DramaVolume struct {
-	ID             string `json:"id" gorm:"primaryKey"`
-	OrganizationID string `json:"organizationId" gorm:"not null;index"`
-	ProjectID      string `json:"projectId" gorm:"not null;index"`
-	VolumeNo       int    `json:"volumeNo" gorm:"index"`
-	Title          string `json:"title"`
-	Outline        string `json:"outline" gorm:"type:text"`
-	Highlights     string `json:"highlights" gorm:"type:text"`
-	Summary        string `json:"summary" gorm:"type:text"`
-	PaceMode       string `json:"paceMode"`
-	Status         string `json:"status" gorm:"index"`
-	AdaptMessage   string `json:"adaptMessage" gorm:"type:text"`
-	AdaptError     string `json:"adaptError" gorm:"type:text"`
-	ChapterCount   int    `json:"chapterCount" gorm:"-"`
-	WordCount      int    `json:"wordCount" gorm:"-"`
-	EpisodeCount   int    `json:"episodeCount" gorm:"-"`
-	CreatedAt      string `json:"createdAt"`
-	UpdatedAt      string `json:"updatedAt"`
+	ID                     string `json:"id" gorm:"primaryKey"`
+	OrganizationID         string `json:"organizationId" gorm:"not null;index"`
+	ProjectID              string `json:"projectId" gorm:"not null;index"`
+	VolumeNo               int    `json:"volumeNo" gorm:"index"`
+	Title                  string `json:"title"`
+	Outline                string `json:"outline" gorm:"type:text"`
+	Highlights             string `json:"highlights" gorm:"type:text"`
+	Summary                string `json:"summary" gorm:"type:text"`
+	PaceMode               string `json:"paceMode"`
+	Status                 string `json:"status" gorm:"index"`
+	AdaptMessage           string `json:"adaptMessage" gorm:"type:text"`
+	AdaptError             string `json:"adaptError" gorm:"type:text"`
+	AdaptCheckpoint        string `json:"-" gorm:"type:text"`
+	AdaptRunID             string `json:"-"`
+	CanResume              bool   `json:"canResume" gorm:"-"`
+	ResumeReplaceUnstarted *bool  `json:"resumeReplaceUnstarted,omitempty" gorm:"-"`
+	ChapterCount           int    `json:"chapterCount" gorm:"-"`
+	WordCount              int    `json:"wordCount" gorm:"-"`
+	EpisodeCount           int    `json:"episodeCount" gorm:"-"`
+	CreatedAt              string `json:"createdAt"`
+	UpdatedAt              string `json:"updatedAt"`
 }
 
 type DramaSourceChapter struct {

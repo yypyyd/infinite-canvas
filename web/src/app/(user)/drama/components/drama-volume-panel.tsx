@@ -162,6 +162,7 @@ export function DramaVolumePanel({ volumes, episodes, activeEpisodeId, busyKey, 
                     const volEps = episodes.filter((e) => e.volumeId === vol.id);
                     const isCollapsed = Boolean(collapsed[vol.id]);
                     const isAdapting = vol.status === "adapting";
+                    const failed = vol.status === "failed";
                     const selectableCount = volEps.filter((e) => e.status !== "running" && e.status !== "completed").length;
                     return (
                         <div key={vol.id} className="flex flex-col gap-1 rounded-xl border border-border/80 bg-background/60 p-2">
@@ -194,11 +195,11 @@ export function DramaVolumePanel({ volumes, episodes, activeEpisodeId, busyKey, 
                                             onClick={() => {
                                                 setAdaptTarget(vol);
                                                 setPaceMode(vol.paceMode === "standard" ? "standard" : "fast");
-                                                setReplaceUnstarted(true);
+                                                setReplaceUnstarted(vol.resumeReplaceUnstarted ?? true);
                                             }}
                                             className="!h-6 !px-2 !text-[11px]"
                                         >
-                                            {volEps.length > 0 ? "重编分集" : "AI 短剧分集"}
+                                            {failed ? (vol.canResume ? "继续编剧" : "重试分集") : volEps.length > 0 ? "重编分集" : "AI 短剧分集"}
                                         </Button>
                                         {selectableCount > 0 ? (
                                             <Button size="small" type="text" className="!h-6 !px-1.5 !text-[11px]" onClick={() => toggleVolumeSelect(volEps)}>
@@ -206,15 +207,14 @@ export function DramaVolumePanel({ volumes, episodes, activeEpisodeId, busyKey, 
                                             </Button>
                                         ) : null}
                                     </div>
-                                    {vol.status === "failed" && vol.adaptError ? (
-                                        <Tooltip title={vol.adaptError}>
-                                            <Tag color="error" className="!mr-0 !text-[10px]">
-                                                编剧失败
-                                            </Tag>
-                                        </Tooltip>
-                                    ) : null}
                                 </div>
                             )}
+                            {failed ? (
+                                <div role="status" className="flex items-start gap-1.5 pt-1 text-destructive">
+                                    <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                                    <span className="min-w-0 text-xs leading-relaxed wrap-anywhere">{vol.adaptError || "编剧中断，请重试"}</span>
+                                </div>
+                            ) : null}
 
                             {!isCollapsed && volEps.length > 0 ? <div className="flex flex-col gap-0.5 pt-1">{volEps.map(renderEpisodeRow)}</div> : null}
                         </div>
@@ -234,7 +234,7 @@ export function DramaVolumePanel({ volumes, episodes, activeEpisodeId, busyKey, 
                 open={Boolean(adaptTarget)}
                 onCancel={() => setAdaptTarget(null)}
                 onOk={() => void handleConfirmAdapt()}
-                okText="开始 AI 短剧分集"
+                okText={adaptTarget?.canResume && paceMode === adaptTarget.paceMode && replaceUnstarted === adaptTarget.resumeReplaceUnstarted ? "继续编剧" : "开始 AI 短剧分集"}
                 cancelText="取消"
                 width={460}
                 centered
@@ -247,8 +247,9 @@ export function DramaVolumePanel({ volumes, episodes, activeEpisodeId, busyKey, 
             >
                 <div className="flex flex-col gap-3.5 pt-2">
                     <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-                        AI 将先提炼本卷 {adaptTarget?.chapterCount} 章（{formatCompactWords(adaptTarget?.wordCount || 0)}）核心冲突与名场面，打破原文章节边界重新合并/切分成多集带「开场钩子 + 结尾卡点」的影视化剧本，并自动去重补齐本卷新核心设定。
+                        本卷共 {adaptTarget?.chapterCount} 章，约 {formatCompactWords(adaptTarget?.wordCount || 0)}。系统会分批规划并逐集写稿，完成后一起更新目录。分批与自动重试会调用所选文本模型，费用按模型渠道计算。
                     </p>
+                    {adaptTarget?.canResume ? <p className="m-0 text-xs leading-relaxed text-primary">已保存上次进度。沿用原文、模型和编排设置时会跳过已完成的部分，调整后将重新编排。</p> : null}
                     <div className="flex flex-col gap-1.5">
                         <span className="text-xs font-medium text-foreground">短剧节奏档位</span>
                         <Segmented
@@ -263,7 +264,7 @@ export function DramaVolumePanel({ volumes, episodes, activeEpisodeId, busyKey, 
                     </div>
                     {(adaptTarget?.episodeCount || 0) > 0 ? (
                         <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-3 py-2">
-                            <span className="text-xs text-foreground">清理本卷尚未拆镜的旧草稿集（保留已拍分集）</span>
+                            <span className="text-xs text-foreground">整卷完成后替换未拆镜草稿，保留已拍及排队分集</span>
                             <Switch size="small" checked={replaceUnstarted} onChange={setReplaceUnstarted} />
                         </div>
                     ) : null}

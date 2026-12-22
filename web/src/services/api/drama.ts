@@ -74,6 +74,8 @@ export type DramaVolume = {
     status: "raw" | "adapting" | "adapted" | "failed" | string;
     adaptMessage: string;
     adaptError: string;
+    canResume: boolean;
+    resumeReplaceUnstarted?: boolean;
     chapterCount: number;
     wordCount: number;
     episodeCount: number;

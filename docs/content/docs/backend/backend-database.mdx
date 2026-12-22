@@ -658,6 +658,8 @@ Agent 的长期记忆表。记忆同时绑定企业、用户和可选画布项�
 
 ### drama_projects / drama_assets / drama_volumes / drama_source_chapters / drama_episodes / drama_shots / drama_shot_takes
 
+`drama_volumes.adapt_run_id` 标识当前卷级编剧任务，防止过期任务覆盖进度。`adapt_checkpoint` 仅在服务端暂存输入摘要、替换选项、已完成的章节摘要、分批规划和剧本文本。原文、账号、模型或编排条件变更后不复用旧进度。整卷写完时，新分集、新设定、草稿替换和进度清理在同一事务中完成。
+
 `drama_episodes.pipeline_mode` 记录本次后台操作，`inspect` 只复检、`skip` 跳过检查、空值按完整流程执行。状态 `review` 表示已有可用视频但仍待复核。详情返回的通过数 `passedShotCount` 在读取时计算。
 
 `drama_shots.dialogue_start_sec` 为原片内开口秒数，`end_state` 保存收尾姿态和道具状态，`manual_subtitles` 保护人工编辑的字幕，`inspect_basis` 保存本镜素材、字幕设置和同场前镜收尾等检查依据的摘要。复检写回校验素材和更新时间，并把结论同步到采用的候选版本。

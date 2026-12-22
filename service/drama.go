@@ -2182,12 +2182,12 @@ type dramaScriptPlan struct {
 }
 
 func decodeDramaScriptPlan(raw string) (dramaScriptPlan, error) {
-	start, end := strings.Index(raw, "{"), strings.LastIndex(raw, "}")
-	if start < 0 || end <= start {
+	objText, ok := extractFirstJSONObject(raw)
+	if !ok {
 		return dramaScriptPlan{}, safeMessageError{message: "剧本拆解返回格式异常，请重试"}
 	}
 	var plan dramaScriptPlan
-	if err := json.Unmarshal([]byte(raw[start:end+1]), &plan); err != nil {
+	if err := json.Unmarshal([]byte(objText), &plan); err != nil {
 		return dramaScriptPlan{}, safeMessageError{message: "剧本拆解 JSON 解析失败，请重试"}
 	}
 	if len(plan.Shots) == 0 {

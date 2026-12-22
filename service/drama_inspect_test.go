@@ -199,7 +199,7 @@ func TestDramaFlashCutAndPreflight(t *testing.T) {
 	if dramaVisionModelScore("byok:utp_test:gpt-6.3-astra") != 2 {
 		t.Fatal("gpt-6 视觉模型应归为高优先级")
 	}
-	patched, err := applyDramaPlanReview(silent, `{"approved":false,"shotPatches":[{"index":2,"durationSec":10,"endState":"剑尖指向擂台"}],"newAssets":[{"kind":"character","name":"周齐","voiceId":"echo","voiceInstructions":"轻薄男声"}]}`)
+	patched, err := applyDramaPlanReview(silent, "复核结果如下：\n```json\n{\"approved\":false,\"shotPatches\":[{\"shotNo\":\"2\",\"durationSec\":\"10\",\"characterNames\":\"孟苍（白须长老）\",\"endState\":\"剑尖指向擂台\"}],\"newAssets\":[{\"kind\":\"character\",\"name\":\"周齐\",\"voiceId\":\"echo\",\"voiceInstructions\":\"轻薄男声\"}]}\n```\n注：{仅修改第2镜}")
 	if err != nil || patched.Shots[1].DurationSec != 10 || patched.Shots[1].EndState != "剑尖指向擂台" || patched.Shots[0].EndState != "落叶满地" || len(patched.NewAssets) != 1 {
 		t.Fatalf("场记局部补丁应用失败: %v %+v", err, patched)
 	}

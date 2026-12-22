@@ -77,6 +77,8 @@ export function DramaShotInspector({
     const [characterAssetIds, setCharacterAssetIds] = useState<string[]>([]);
     const [speakerAssetId, setSpeakerAssetId] = useState("");
     const [dialogueMode, setDialogueMode] = useState("onscreen");
+    const [dialogueStartSec, setDialogueStartSec] = useState(0);
+    const [endState, setEndState] = useState("");
     const [continueFromPrev, setContinueFromPrev] = useState(false);
     const [durationSec, setDurationSec] = useState(8);
     const [cameraMove, setCameraMove] = useState("");
@@ -104,6 +106,8 @@ export function DramaShotInspector({
         setCharacterAssetIds(shot.characterAssetIds || []);
         setSpeakerAssetId(shot.speakerAssetId || "");
         setDialogueMode(shot.dialogueMode || "onscreen");
+        setDialogueStartSec(shot.dialogueStartSec || 0);
+        setEndState(shot.endState || "");
         setContinueFromPrev(Boolean(shot.continueFromPrev));
         setDurationSec(shot.durationSec || 8);
         setCameraMove(shot.cameraMove || "");
@@ -191,6 +195,8 @@ export function DramaShotInspector({
             characterAssetIds,
             speakerAssetId,
             dialogueMode,
+            dialogueStartSec,
+            endState,
             continueFromPrev,
             durationSec,
             cameraMove,
@@ -227,7 +233,7 @@ export function DramaShotInspector({
 
             {panelTab === "compose" || !shot ? (
                 <div className="thin-scrollbar flex flex-1 flex-col gap-4 overflow-y-auto p-4">
-                    <DramaEpisodePlayer project={project} episode={episode} shots={shots} onSelectShot={onSelectShot} />
+                    <DramaEpisodePlayer key={episode.id} project={project} episode={episode} shots={shots} onSelectShot={onSelectShot} />
 
                     <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-muted/20 p-3">
                         <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
@@ -383,8 +389,10 @@ export function DramaShotInspector({
                     {shot.inspectSummary ? (
                         <div className="rounded-lg border border-border bg-muted/30 p-2.5 text-xs text-muted-foreground">
                             <div className="mb-1 flex items-center gap-1.5 font-medium text-foreground">
-                                <span>AI 质检结论：</span>
-                                <Tag color={shot.inspectStatus === "passed" ? "green" : shot.inspectStatus === "needs_revision" ? "orange" : "default"}>{shot.inspectVerdict || shot.inspectStatus}</Tag>
+                                <span>质检结论</span>
+                                <Tag color={shot.inspectStatus === "passed" ? "success" : "warning"}>
+                                    {shot.inspectStatus === "passed" ? "已通过" : shot.inspectStatus === "unavailable" ? "未能完成" : shot.inspectVerdict === "review_audio" ? "核对声音" : "需返工"}
+                                </Tag>
                             </div>
                             <p className="m-0 leading-relaxed">{shot.inspectSummary}</p>
                         </div>
@@ -458,6 +466,10 @@ export function DramaShotInspector({
                         <span className="text-[11px] text-muted-foreground">视频连续动作推进（6–10s 单一动作节拍）</span>
                         <Input.TextArea rows={3} value={visualPrompt} onChange={(e) => setVisualPrompt(e.target.value)} />
                     </div>
+                    <label className="flex flex-col gap-1">
+                        <span className="text-[11px] text-muted-foreground">收尾画面 · 下一镜从这里接续</span>
+                        <Input.TextArea rows={2} maxLength={400} value={endState} onChange={(e) => setEndState(e.target.value)} placeholder="人物站位、姿势和关键道具的最终状态" />
+                    </label>
                     <div className="flex flex-col gap-1.5">
                         <div className="flex items-center justify-between gap-2">
                             <span className="text-[11px] text-muted-foreground">本镜唯一说话人台词 / 旁白</span>
@@ -472,6 +484,12 @@ export function DramaShotInspector({
                             />
                         </div>
                         <Input.TextArea rows={2} value={dialogue} onChange={(e) => setDialogue(e.target.value)} />
+                        {dialogue.trim() ? (
+                            <label className="flex items-center justify-between gap-2">
+                                <span className="text-xs text-muted-foreground">计划开口时间（原片秒数）</span>
+                                <InputNumber size="small" min={0} max={Math.max(0, durationSec - 0.1)} step={0.1} value={dialogueStartSec} onChange={(v) => setDialogueStartSec(v ?? 0)} />
+                            </label>
+                        ) : null}
                     </div>
 
                     {/* Trim */}
@@ -504,11 +522,19 @@ export function DramaShotInspector({
                     {/* Timed Subtitles */}
                     <div className="flex flex-col gap-1.5">
                         <div className="flex items-center justify-between">
-                            <span className="text-xs font-medium text-foreground">分时字幕（最多 12 条）</span>
+                            <span className="text-xs font-medium text-foreground">分时字幕 · 原片秒数</span>
                             <Button size="small" type="dashed" icon={<Plus className="size-3" />} onClick={() => setSubtitles([...subtitles, { text: "", startSec: 0, endSec: Math.max(2, durationSec - 0.5) }])}>
                                 添加字幕
                             </Button>
                         </div>
+                        {shot.manualSubtitles ? (
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs text-muted-foreground">复检保留手动字幕</span>
+                                <Button size="small" type="link" onClick={() => void onUpdateShot(shot.id, { manualSubtitles: false, subtitles: [] })}>
+                                    恢复自动对时
+                                </Button>
+                            </div>
+                        ) : null}
                         <div className="flex flex-col gap-1.5">
                             {subtitles.map((line, idx) => (
                                 <div key={idx} className="flex flex-col gap-1 rounded-lg border border-border bg-background p-2">

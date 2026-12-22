@@ -63,6 +63,9 @@ type SaveDramaShotInput struct {
 	PropAssetIDs       *[]string                  `json:"propAssetIds"`
 	SpeakerAssetID     *string                    `json:"speakerAssetId"`
 	DialogueMode       *string                    `json:"dialogueMode"`
+	DialogueStartSec   *float64                   `json:"dialogueStartSec"`
+	EndState           *string                    `json:"endState"`
+	ManualSubtitles    *bool                      `json:"manualSubtitles"`
 	ContinueFromPrev   *bool                      `json:"continueFromPrev"`
 	DurationSec        *int                       `json:"durationSec"`
 	CameraMove         *string                    `json:"cameraMove"`
@@ -113,6 +116,9 @@ func GetDramaProjectDetail(user model.AuthUser, projectID string) (model.DramaPr
 	}
 	project.AssetCount = len(assets)
 	project.EpisodeCount = len(episodes)
+	for i := range episodes {
+		refreshDramaDelivery(&episodes[i])
+	}
 	return model.DramaProjectDetail{Project: project, Assets: assets, Volumes: volumes, Episodes: episodes}, nil
 }
 
@@ -367,12 +373,7 @@ func GetDramaEpisodeDetail(user model.AuthUser, episodeID string) (model.DramaEp
 		return model.DramaEpisodeDetail{}, err
 	}
 	reconcileInFlightDramaState(user, project, ep, assets, shots)
-	ep.ShotCount = len(shots)
-	for _, s := range shots {
-		if s.VideoStorageKey != "" {
-			ep.ReadyShotCount++
-		}
-	}
+	summarizeDramaShots(project, &ep, shots)
 	return model.DramaEpisodeDetail{Project: project, Episode: ep, Assets: assets, Shots: shots}, nil
 }
 
@@ -486,6 +487,8 @@ func UpdateDramaShot(user model.AuthUser, shotID string, input SaveDramaShotInpu
 }
 
 func applyDramaShotPatch(shot *model.DramaShot, input SaveDramaShotInput) {
+	before := dramaInspectionBasis(model.DramaProject{}, *shot, nil)
+	oldDialogue, oldAudio, oldStart := shot.Dialogue, shot.AudioStorageKey, shot.DialogueStartSec
 	if input.Title != nil {
 		shot.Title = truncateAgentRunes(strings.TrimSpace(*input.Title), 80)
 	}
@@ -510,6 +513,12 @@ func applyDramaShotPatch(shot *model.DramaShot, input SaveDramaShotInput) {
 	}
 	if input.ContinueFromPrev != nil {
 		shot.ContinueFromPrev = *input.ContinueFromPrev
+	}
+	if input.DialogueStartSec != nil {
+		shot.DialogueStartSec = max(0, min(*input.DialogueStartSec, 30))
+	}
+	if input.EndState != nil {
+		shot.EndState = truncateAgentRunes(strings.TrimSpace(*input.EndState), 400)
 	}
 	if input.DurationSec != nil && *input.DurationSec > 0 {
 		shot.DurationSec = min(max(*input.DurationSec, 3), 30)
@@ -574,7 +583,19 @@ func applyDramaShotPatch(shot *model.DramaShot, input SaveDramaShotInput) {
 				break
 			}
 		}
+		if !slices.Equal(shot.Subtitles, lines) {
+			shot.ManualSubtitles = true
+		}
 		shot.Subtitles = lines
+	}
+	if input.ManualSubtitles != nil {
+		shot.ManualSubtitles = *input.ManualSubtitles
+	}
+	if oldDialogue != shot.Dialogue && shot.AudioStorageKey == oldAudio {
+		shot.AudioStorageKey, shot.AudioDurationMS = "", 0
+	}
+	if before != dramaInspectionBasis(model.DramaProject{}, *shot, nil) {
+		clearDramaInspection(shot, oldDialogue != shot.Dialogue || oldAudio != shot.AudioStorageKey || oldStart != shot.DialogueStartSec)
 	}
 	if input.Locked != nil {
 		shot.Locked = *input.Locked
@@ -625,16 +646,15 @@ func SelectDramaShotTake(user model.AuthUser, shotID, takeID string) (model.Dram
 	case "audio":
 		shot.AudioStorageKey = chosen.StorageKey
 		shot.AudioDurationMS = chosen.DurationMS
+		clearDramaInspection(&shot, true)
 	default:
 		shot.SelectedTakeID = chosen.ID
 		shot.VideoStorageKey = chosen.StorageKey
 		shot.VideoDurationMS = chosen.DurationMS
 		shot.Status = "ready"
 		shot.ErrorMessage = ""
-		if chosen.InspectVerdict != "" {
-			shot.InspectVerdict = chosen.InspectVerdict
-			shot.InspectSummary = chosen.InspectSummary
-		}
+		shot.TrimStartSec, shot.TrimEndSec = nil, nil
+		clearDramaInspection(&shot, true)
 	}
 	shot.UpdatedAt = now()
 	if err := repository.SaveDramaShot(shot, shot.UpdatedAt); err != nil {
@@ -1222,7 +1242,7 @@ func GenerateDramaShotAudio(ctx context.Context, user model.AuthUser, shotID, so
 	if sp, ok := assetsMap[shot.SpeakerAssetID]; ok {
 		voice = firstPricingNonEmpty(sp.VoiceID, voice)
 		instructions = sp.VoiceInstructions
-	} else if len(shot.CharacterAssetIDs) > 0 {
+	} else if shot.DialogueMode != "voiceover" && len(shot.CharacterAssetIDs) > 0 {
 		if sp, ok := assetsMap[shot.CharacterAssetIDs[0]]; ok {
 			voice = firstPricingNonEmpty(sp.VoiceID, voice)
 			instructions = sp.VoiceInstructions
@@ -1238,9 +1258,7 @@ func GenerateDramaShotAudio(ctx context.Context, user model.AuthUser, shotID, so
 	timestamp := now()
 	shot.AudioStorageKey = storageKey
 	shot.AudioDurationMS = durMS
-	if len(shot.Subtitles) == 0 && cleanDramaDialogueText(shot.Dialogue) != "" && durMS > 0 {
-		shot.Subtitles = buildDramaShotSubtitles(shot.Dialogue, float64(durMS)/1000.0, nil)
-	}
+	clearDramaInspection(&shot, true)
 	shot.UpdatedAt = timestamp
 	take := model.DramaShotTake{
 		ID:             newID("drt"),
@@ -1297,9 +1315,32 @@ func StartManualDramaShotVideo(user model.AuthUser, shotID string) (model.DramaS
 	go func() {
 		bgCtx, cancel := context.WithTimeout(context.Background(), dramaVideoAttemptTimeout+2*time.Minute)
 		defer cancel()
-		_, _ = GenerateDramaShotVideo(bgCtx, user, shot.ID, "manual", requestID, "")
+		if _, err := GenerateDramaShotVideo(bgCtx, user, shot.ID, "manual", requestID, ""); err != nil {
+			if latest, ok, _ := repository.GetDramaShot(user.OrganizationID, shot.ID); ok && latest.ActiveRequestID == requestID {
+				latest.Status, latest.ActiveRequestID, latest.ErrorMessage, latest.UpdatedAt = "failed", "", dramaErrMessage(err), now()
+				_ = repository.SaveDramaShot(latest, latest.UpdatedAt)
+			}
+		}
 	}()
 	return shot, nil
+}
+
+func setDramaTailFrame(ctx context.Context, user model.AuthUser, shot *model.DramaShot, prev model.DramaShot) error {
+	if shot.SceneAssetID != prev.SceneAssetID {
+		return safeMessageError{message: "跨场景无法使用尾帧接力"}
+	}
+	var at *float64
+	if prev.TrimEndSec != nil {
+		t := max(0, *prev.TrimEndSec-0.08)
+		at = &t
+	}
+	img, err := ExtractCanvasVideoFrame(ctx, user, "drama-tail-"+shot.ID, prev.VideoStorageKey, "last", at)
+	if err != nil || img == nil || img.StorageKey == "" {
+		return safeMessageError{message: "无法提取前镜的有效尾帧"}
+	}
+	shot.KeyframeStorageKey = img.StorageKey
+	shot.UpdatedAt = now()
+	return repository.SaveDramaShot(*shot, shot.UpdatedAt)
 }
 
 func GenerateDramaShotVideo(ctx context.Context, user model.AuthUser, shotID, source, requestID, overridePrompt string) (model.DramaShot, error) {
@@ -1331,17 +1372,20 @@ func GenerateDramaShotVideo(ctx context.Context, user model.AuthUser, shotID, so
 	}
 	defer beginDramaActiveJob("vid:"+shot.ID, requestID)()
 
-	// If continueFromPrev is enabled and previous shot already has a video, extract its real tail frame as keyframe!
 	if shot.ContinueFromPrev && shot.KeyframeStorageKey == "" {
-		if epShots, listErr := repository.ListDramaShots(user.OrganizationID, shot.EpisodeID); listErr == nil {
-			for i := range epShots {
-				if epShots[i].ID == shot.ID && i > 0 && epShots[i-1].VideoStorageKey != "" {
-					if extracted, extErr := ExtractCanvasVideoFrame(ctx, user, "drama-tail-"+shot.ID, epShots[i-1].VideoStorageKey, "last", nil); extErr == nil && extracted != nil && extracted.StorageKey != "" {
-						shot.KeyframeStorageKey = extracted.StorageKey
-					}
-					break
-				}
-			}
+		shots, listErr := repository.ListDramaShots(user.OrganizationID, shot.EpisodeID)
+		if listErr != nil {
+			return shot, listErr
+		}
+		i := slices.IndexFunc(shots, func(s model.DramaShot) bool { return s.ID == shot.ID })
+		if i <= 0 || shots[i-1].VideoStorageKey == "" {
+			return shot, safeMessageError{message: "接力镜头缺少前镜视频"}
+		}
+		if !dramaCheckPassed(project, shots, i-1) {
+			return shot, safeMessageError{message: "请先对接力的上一镜完成质检"}
+		}
+		if err := setDramaTailFrame(ctx, user, &shot, shots[i-1]); err != nil {
+			return shot, err
 		}
 	}
 
@@ -1359,13 +1403,13 @@ func GenerateDramaShotVideo(ctx context.Context, user model.AuthUser, shotID, so
 	imgRefs := collectDramaShotImageRefs(shot, assetsMap, true, maxImg)
 
 	audioMode := firstPricingNonEmpty(shot.AudioMode, project.VoiceMode, "native")
-	generateAudio := audioMode == "native" && (!known || def.SupportsAudioOutput)
+	generateAudio := (audioMode == "native" || shot.DialogueMode == "voiceover" || shot.Dialogue == "") && (!known || def.SupportsAudioOutput)
 
 	// Attach speaker reference audio for Seedance 2.0 native voice locking if supported!
 	audioRefs := []dramaRefEntry{}
-	if generateAudio && known && def.MaxReferenceAudios > 0 {
+	if generateAudio && audioMode == "native" && known && def.MaxReferenceAudios > 0 {
 		speakerID := shot.SpeakerAssetID
-		if speakerID == "" && len(shot.CharacterAssetIDs) > 0 {
+		if speakerID == "" && shot.DialogueMode != "voiceover" && len(shot.CharacterAssetIDs) > 0 {
 			speakerID = shot.CharacterAssetIDs[0]
 		}
 		if sp, ok := assetsMap[speakerID]; ok && sp.RefAudioStorageKey != "" {
@@ -1383,10 +1427,11 @@ func GenerateDramaShotVideo(ctx context.Context, user model.AuthUser, shotID, so
 	}
 	seconds := dramaSnapDuration(def, shot.DurationSec)
 
-	compiledPrompt := strings.TrimSpace(overridePrompt)
-	if compiledPrompt == "" {
-		compiledPrompt = compileDramaVideoPrompt(project, shot, videoModel, assetsMap, imgRefs, audioRefs, seconds, generateAudio)
+	promptShot := shot
+	if strings.TrimSpace(overridePrompt) != "" {
+		promptShot.VisualPrompt = "返工修正（仅修画面，台词和发声时点以本镜原要求为准）：" + overridePrompt
 	}
+	compiledPrompt := compileDramaVideoPrompt(project, promptShot, videoModel, assetsMap, imgRefs, audioRefs, seconds, generateAudio)
 
 	files := make([]agentMediaFile, 0, len(imgRefs)+len(audioRefs))
 	if def.ReferenceMode == "mixed" && len(imgRefs) > 0 && shot.KeyframeStorageKey != "" && imgRefs[0].StorageKey == shot.KeyframeStorageKey {
@@ -1466,9 +1511,7 @@ func finalizeDramaShotVideo(ctx context.Context, organizationID string, shot mod
 	shot.Status = "ready"
 	shot.ActiveRequestID = ""
 	shot.ErrorMessage = ""
-	if len(shot.Subtitles) == 0 && cleanDramaDialogueText(shot.Dialogue) != "" {
-		shot.Subtitles = buildDramaShotSubtitles(shot.Dialogue, float64(durationMS)/1000.0, nil)
-	}
+	clearDramaInspection(&shot, true)
 	shot.UpdatedAt = timestamp
 	if existingTakeID != "" {
 		shot.SelectedTakeID = existingTakeID
@@ -1642,112 +1685,6 @@ func dramaTimestampOlderThan(ts string, threshold time.Duration) bool {
 	return time.Since(parsed) >= threshold
 }
 
-// InspectDramaShot 抽取关键帧与音频发声区间，调用视觉模型质检并自动对时字幕与推荐裁切点。
-func InspectDramaShot(ctx context.Context, user model.AuthUser, shotID string) (model.DramaShot, AgentToolInspection, error) {
-	if err := RequireOrganizationWrite(user); err != nil {
-		return model.DramaShot{}, AgentToolInspection{}, err
-	}
-	shot, ok, err := repository.GetDramaShot(user.OrganizationID, strings.TrimSpace(shotID))
-	if err != nil || !ok {
-		return model.DramaShot{}, AgentToolInspection{}, safeMessageError{message: "分镜不存在"}
-	}
-	if shot.VideoStorageKey == "" {
-		return shot, AgentToolInspection{}, safeMessageError{message: "该分镜尚未生成视频"}
-	}
-	project, ok, err := repository.GetDramaProject(user.OrganizationID, shot.ProjectID)
-	if err != nil || !ok {
-		return shot, AgentToolInspection{}, safeMessageError{message: "剧目不存在"}
-	}
-	models, err := resolveDramaModels(user, project)
-	if err != nil {
-		return shot, AgentToolInspection{}, err
-	}
-	shot.Status = "inspecting"
-	shot.UpdatedAt = now()
-	_ = repository.SaveDramaShot(shot, shot.UpdatedAt)
-
-	// Extract frames & silencedetect speech segments
-	source, duration, hasAudio, err := agentVideoSourceAndDuration(ctx, user.OrganizationID, shot.VideoStorageKey)
-	if err != nil {
-		shot.Status = "ready"
-		shot.InspectStatus = "unavailable"
-		shot.InspectSummary = "视频读取失败，已跳过自动质检"
-		shot.UpdatedAt = now()
-		_ = repository.SaveDramaShot(shot, shot.UpdatedAt)
-		return shot, agentUnavailableInspection(shot.InspectSummary), nil
-	}
-	var speechSegments []string
-	if hasAudio {
-		speechSegments = agentVideoAudioSegments(ctx, source, duration)
-	}
-	speechRanges := parseDramaSpeechSegments(speechSegments, duration)
-	if cleanDramaDialogueText(shot.Dialogue) != "" {
-		audioMode := firstPricingNonEmpty(shot.AudioMode, project.VoiceMode, "native")
-		if audioMode == "native" || shot.AudioStorageKey == "" {
-			shot.Subtitles = buildDramaShotSubtitles(shot.Dialogue, duration, speechRanges)
-		} else if shot.AudioDurationMS > 0 {
-			shot.Subtitles = buildDramaShotSubtitles(shot.Dialogue, float64(shot.AudioDurationMS)/1000.0, nil)
-		}
-	}
-
-	frames, _, audioNote, frameErr := agentVideoKeyFrames(ctx, user.OrganizationID, shot.VideoStorageKey)
-	var inspection AgentToolInspection
-	if frameErr != nil || models.VisionModel == "" {
-		inspection = agentUnavailableInspection("已探测音频对时，当前未配置支持视觉看图的质检模型")
-	} else {
-		criteria := fmt.Sprintf("分镜标题：%s\n目标画面与动作：%s\n画风要求：%s", shot.Title, shot.VisualPrompt, project.StylePrompt)
-		if strings.TrimSpace(shot.LightingNote) != "" {
-			criteria += "\n时段光影锁定：" + strings.TrimSpace(shot.LightingNote)
-		}
-		if strings.TrimSpace(shot.DialogueMode) == "voiceover" || (shot.SpeakerAssetID != "" && !slices.Contains(shot.CharacterAssetIDs, shot.SpeakerAssetID)) {
-			criteria += "\n画外音约束：本镜为画外音旁白，说话人不应违背剧情乱入画面。"
-		}
-		if cleanDramaDialogueText(shot.Dialogue) != "" {
-			criteria += "\n台词/旁白：" + cleanDramaDialogueText(shot.Dialogue)
-		}
-		criteria += "\n额外硬伤排查：必须排查多格分屏/漫画拼图、非人动物被画成穿衣人形、错人乱入闪回、与锁定光影明显矛盾的昼夜跳变、以及张冠李戴的穿帮动作。"
-		sourceDesc := fmt.Sprintf("按时间顺序提取的 %d 张视频关键帧（总时长约 %.1f 秒）", len(frames), duration)
-		if audioNote != "" {
-			sourceDesc += "；" + audioNote
-		}
-		dummyRun := model.AgentRun{ID: "drama-inspect-" + shot.ID, OrganizationID: user.OrganizationID, UserID: user.ID, Model: models.VisionModel}
-		inspection = requestAgentVisualInspection(ctx, user, dummyRun, newID("ins"), criteria, sourceDesc, true, duration, frames)
-		if inspection.Status == "unavailable" && models.VisionFallbackModel != "" && models.VisionFallbackModel != models.VisionModel {
-			dummyRun.Model = models.VisionFallbackModel
-			inspection = requestAgentVisualInspection(ctx, user, dummyRun, newID("ins"), criteria, sourceDesc, true, duration, frames)
-		}
-		if audioNote != "" && inspection.Status != "unavailable" {
-			inspection.Summary = truncateAgentRunes(strings.TrimSpace(inspection.Summary)+"（"+audioNote+"）", 1000)
-		}
-	}
-
-	shot.InspectStatus = inspection.Status
-	shot.InspectVerdict = inspection.Verdict
-	shot.InspectSummary = inspection.Summary
-	if inspection.Status == "passed" && inspection.Verdict == "trim" && inspection.TrimStartSec != nil && inspection.TrimEndSec != nil {
-		// Guard: never slice across detected active speech intervals!
-		ts, te := *inspection.TrimStartSec, *inspection.TrimEndSec
-		for _, r := range speechRanges {
-			if ts > r.Start && ts < r.End {
-				ts = max(0, r.Start-0.1)
-			}
-			if te > r.Start && te < r.End {
-				te = min(duration, r.End+0.15)
-			}
-		}
-		if te > ts+0.4 {
-			shot.TrimStartSec = &ts
-			shot.TrimEndSec = &te
-		}
-	}
-	shot.Status = "ready"
-	shot.VideoDurationMS = int(math.Round(duration * 1000))
-	shot.UpdatedAt = now()
-	_ = repository.SaveDramaShot(shot, shot.UpdatedAt)
-	refreshed, _, _ := repository.GetDramaShot(user.OrganizationID, shot.ID)
-	return refreshed, inspection, nil
-}
-
 // ComposeDramaEpisode 0 算力调用 FFmpeg 合成整集带分时字幕、响度均衡与 BGM 的成片 MP4。
 func ComposeDramaEpisode(ctx context.Context, user model.AuthUser, episodeID string) (model.DramaEpisode, error) {
 	if err := RequireOrganizationWrite(user); err != nil {
@@ -1765,47 +1702,34 @@ func ComposeDramaEpisode(ctx context.Context, user model.AuthUser, episodeID str
 	if err != nil {
 		return model.DramaEpisode{}, err
 	}
+	summarizeDramaShots(project, &ep, shots)
+	if ep.Status == model.DramaEpisodeStatusRunning || len(shots) == 0 || ep.PassedShotCount != len(shots) {
+		return ep, safeMessageError{message: "请先完成全部镜头的拍摄与质检，未通过时可在工作台导出草稿"}
+	}
+	if len(shots) > agentComposeMaxClips {
+		return ep, safeMessageError{message: "分镜数量超过服务端合成上限，请使用工作台导出"}
+	}
 	clips := make([]CanvasComposeClip, 0, len(shots))
 	for _, shot := range shots {
-		if shot.VideoStorageKey == "" {
-			continue
-		}
-		audioMode := firstPricingNonEmpty(shot.AudioMode, project.VoiceMode, "native")
 		clip := CanvasComposeClip{
-			NodeID:       shot.ID,
-			StorageKey:   shot.VideoStorageKey,
-			Kind:         "video",
-			TrimStartSec: shot.TrimStartSec,
-			TrimEndSec:   shot.TrimEndSec,
+			NodeID: shot.ID, StorageKey: shot.VideoStorageKey, Kind: "video",
+			TrimStartSec: shot.TrimStartSec, TrimEndSec: shot.TrimEndSec,
 		}
-		if audioMode == "tts" && shot.AudioStorageKey != "" {
-			clip.MuteOriginal = true
+		start, end := dramaClipBounds(shot, float64(shot.VideoDurationMS)/1000)
+		if firstPricingNonEmpty(shot.AudioMode, project.VoiceMode) == "tts" && shot.AudioStorageKey != "" {
+			clip.MuteOriginal = shot.DialogueMode != "voiceover"
 			clip.VoiceStorageKey = shot.AudioStorageKey
+			clip.VoiceDelaySec = max(0, shot.DialogueStartSec-start)
+			clip.VoiceOffsetSec = max(0, start-shot.DialogueStartSec)
 		}
-		if len(shot.Subtitles) > 0 {
-			subs := make([]CanvasComposeSubtitle, 0, len(shot.Subtitles))
-			for _, s := range shot.Subtitles {
-				if strings.TrimSpace(s.Text) != "" {
-					subs = append(subs, CanvasComposeSubtitle{Text: s.Text, StartSec: s.StartSec, EndSec: s.EndSec})
-				}
+		for _, line := range shot.Subtitles {
+			if line.EndSec > start && line.StartSec < end {
+				clip.Subtitles = append(clip.Subtitles, CanvasComposeSubtitle{
+					Text: line.Text, StartSec: max(0, line.StartSec-start), EndSec: min(end, line.EndSec) - start,
+				})
 			}
-			clip.Subtitles = subs
-		} else if clean := cleanDramaDialogueText(shot.Dialogue); clean != "" {
-			dur := float64(max(shot.VideoDurationMS, shot.DurationSec*1000)) / 1000.0
-			autoSubs := buildDramaShotSubtitles(clean, dur, nil)
-			subs := make([]CanvasComposeSubtitle, 0, len(autoSubs))
-			for _, s := range autoSubs {
-				subs = append(subs, CanvasComposeSubtitle{Text: s.Text, StartSec: s.StartSec, EndSec: s.EndSec})
-			}
-			clip.Subtitles = subs
 		}
 		clips = append(clips, clip)
-	}
-	if len(clips) == 0 {
-		return ep, safeMessageError{message: "本集还没有已生成的视频分镜，请先生成分镜视频"}
-	}
-	if len(clips) > agentComposeMaxClips {
-		clips = clips[:agentComposeMaxClips]
 	}
 	bgmVol := ep.BGMVolume
 	if bgmVol <= 0 {
@@ -1839,7 +1763,7 @@ func ComposeDramaEpisode(ctx context.Context, user model.AuthUser, episodeID str
 	return ep, nil
 }
 
-// ParseDramaEpisodeScript 使用文本模型把剧本拆解为新角色/场景资产（复用已有老资产）+ 5~8 个 8~15s 镜组。
+// ParseDramaEpisodeScript 先拆镜并独立核对剧情与前后镜衔接，通过后再写入。
 func ParseDramaEpisodeScript(ctx context.Context, user model.AuthUser, episodeID string, replaceUnlocked bool) (model.DramaEpisodeDetail, error) {
 	if err := RequireOrganizationWrite(user); err != nil {
 		return model.DramaEpisodeDetail{}, err
@@ -1876,14 +1800,19 @@ func ParseDramaEpisodeScript(ctx context.Context, user model.AuthUser, episodeID
 	}
 	// Gather previous episodes' summaries for cross-episode continuity
 	prevSummaries := []string{}
+	prevEnding := ""
 	for _, item := range episodes {
+		if item.EpisodeNo+1 == ep.EpisodeNo {
+			runes := []rune(item.Script)
+			prevEnding = string(runes[max(0, len(runes)-280):])
+		}
 		if item.EpisodeNo < ep.EpisodeNo && strings.TrimSpace(item.Summary) != "" {
 			prevSummaries = append(prevSummaries, fmt.Sprintf("第%d集(%s)：%s", item.EpisodeNo, item.Title, item.Summary))
 		}
 	}
 	existingAssetLines := []string{}
 	for _, a := range assets {
-		existingAssetLines = append(existingAssetLines, fmt.Sprintf("- id=%s | kind=%s | name=%s | lock=%s", a.ID, a.Kind, a.Name, firstPricingNonEmpty(a.LockPrompt, a.Description)))
+		existingAssetLines = append(existingAssetLines, fmt.Sprintf("- kind=%s | name=%s | lock=%s | voice=%s", a.Kind, a.Name, firstPricingNonEmpty(a.LockPrompt, a.Description), a.VoiceInstructions))
 	}
 	vidDef, _ := agentModelDefinition(models.Settings.ModelChannel.Models, models.VideoModel)
 	minDur, maxDur := dramaModelDurationRange(vidDef)
@@ -1893,7 +1822,7 @@ func ParseDramaEpisodeScript(ctx context.Context, user model.AuthUser, episodeID
 		recLo, recHi = minDur, maxDur
 	}
 
-	durRule := fmt.Sprintf("2. 【爆款漫剧快节奏单镜规划（严禁 16–24 秒大乱炖长镜）】：一集拆成 **6–10 个紧凑分镜**，每镜时长控制在 **%d–%d 秒**（严格落在模型允许区间 %d–%d 秒内，单人连贯高潮动作最多 12 秒）。**硬铁律：一镜只演 1 个清晰动作/情绪节拍，一镜最多只安排 1 位说话人！**绝不把甲乙两人的来回对话或跨机位走位硬塞进同一镜（会导致反派替主角念台词、人物动作张冠李戴）；禁止出现超过 3 秒无信息推进的纯喘气/发呆空镜。", recLo, recHi, minDur, maxDur)
+	durRule := fmt.Sprintf("2. 【爆款漫剧快节奏单镜规划（严禁 16–24 秒大乱炖长镜）】：一集拆成 6–10 个紧凑分镜，关键转场或反应需要独立镜头时可以增加，每镜时长控制在 **%d–%d 秒**（严格落在模型允许区间 %d–%d 秒内，单人连贯高潮动作最多 12 秒）。**硬铁律：一镜只演 1 个清晰动作/情绪节拍，一镜最多只安排 1 位说话人！**绝不把甲乙两人的来回对话或跨机位走位硬塞进同一镜（会导致反派替主角念台词、人物动作张冠李戴）；禁止出现超过 3 秒无信息推进的纯喘气/发呆空镜。", recLo, recHi, minDur, maxDur)
 
 	sysPrompt := `你是爆款全 AI 动态漫剧总导演与分镜统筹师。你的首要任务是让**没读过原著的陌生观众每一秒都看得懂前因后果、人物不错位、台词不串声、光影不跳戏**。
 
@@ -1905,6 +1834,7 @@ func ParseDramaEpisodeScript(ctx context.Context, user model.AuthUser, episodeID
 ` + durRule + `
 3. 【严格区分「出镜对白」与「画外音旁白」+ 杜绝画外音人物闯入闪回】：
    - 每镜必须填 dialogueMode："onscreen"（画面中角色开口说话）或 "voiceover"（画外音/内心独白/闪回解说，画面中人物不张嘴）。
+   - 人物自己在画面内的心声也使用 voiceover，此时必须保留该人物出镜，表演不对口型。
    - **当镜头是闪回/空镜/野兽画面配主角画外音时，characterNames 只填真正在该画面里出现的人或动物，绝不要把仅负责旁白画外音的主角填进 characterNames！**（只把主角填在 speakerName，把 dialogueMode 设为 "voiceover"）。
    - **善用开场独白与转场旁白**：如果第 1 镜或闪回镜需要交代前因后果，务必在对应分镜的 dialogue 写上精炼旁白（dialogueMode="voiceover"），绝不拍没头没脑的无声哑剧！
 4. 【静帧与动镜严格分离（彻底消灭多格漫画分屏）】：
@@ -1914,9 +1844,11 @@ func ParseDramaEpisodeScript(ctx context.Context, user model.AuthUser, episodeID
    - 同一场戏（同一时间同一地点）的所有相邻分镜，**lightingNote 必须保持完全一致的时段、天气与主光源色温**（例如全部写「黎明前冷青蓝阴天微光，湿泥地面反冷光，无直射暖阳」），严禁前 3 镜阴冷黑夜、第 5 镜突然变大晴天金黄斜阳！
 6. 【严格收紧尾帧接力（continueFromPrev）边界】：
    - **仅当本镜与上一镜在同一场景 + 同一机位侧/轴线 + 紧接连续动作**时，才把 continueFromPrev 设为 true；
+   - 每镜写明 endState，下一镜开头必须延续前镜结束时的人物距离、姿态、手中道具和损伤。变换机位也要延续状态，跨越动作需补特写或过渡。主动作与旁观者反应分拍。
    - 只要**切换了说话人正反打机位、越过篱笆/门墙、大跨度切换景别、或切入闪回/换场景**，必须把 continueFromPrev 设为 **false**（靠共享场景母图 + 统一 lightingNote + 角色定妆图自然正反打剪辑，绝不硬拿前镜尾帧生拼）。
 7. 【台词短促纯粹、一镜一人】：
-   - dialogue 只写这一位说话人的纯台词/旁白，不带「陆莽：」「旁白：」前缀，不把两个人的对话拼在一起；字数严格匹配 durationSec（约每秒 3.2–4.2 字，例如 6s 镜 15–24 字、8s 镜 22–32 字）。
+   - dialogue 只写一位说话人的纯台词，dialogueStartSec 为镜内实际开口时间。按扣除开头动作后的剩余时间每秒约 3–4 个汉字。决定性独白必须说完才发力。不要压缩掉求助动机、关键意象、唱名或时空转换的说明。
+   - 若已有说话人缺声线，在 newAssets 填同名角色补声线，保留已有外观。只给真正发声的人物填写声线。
    - 视觉审核安全：打斗与野兽冲突用动作冲击力、尘雪飞溅、神情压迫表现，避免血淋淋、撕咬流血、裸露上身等易触发审核拒单的直白描写。
 8. 只输出一个合法 JSON 对象，禁止 Markdown 代码块或额外解释文字。
 
@@ -1937,10 +1869,12 @@ JSON 结构：
     {
       "title": "镜1·简短场次标题",
       "sceneName": "场景名称（必须对应已有资产或 newAssets 中的 scene）",
-      "characterNames": ["仅填本镜真正出镜的角色名，纯画外音主角不要填在这里"],
+      "characterNames": ["按主次排序，动作主体与说话人优先。只填本镜真正出镜的角色名，纯画外音主角不要填在这里"],
       "propNames": ["本镜出镜的关键道具名"],
       "speakerName": "本镜唯一说话人/旁白角色名（无台词可空）",
       "dialogueMode": "onscreen|voiceover",
+      "dialogueStartSec": 0.3,
+      "endState": "本镜最后可见的人物位置、朝向、姿态与持物状态",
       "continueFromPrev": false,
       "durationSec": 8,
       "lightingNote": "本场次锁定的统一时段、天气与主光源色温（同场所有分镜保持一致）",
@@ -1961,6 +1895,10 @@ JSON 结构：
 	if len(prevSummaries) > 0 {
 		userPromptParts = append(userPromptParts, "前情提要：\n"+strings.Join(prevSummaries, "\n"))
 	}
+	if prevEnding != "" {
+		userPromptParts = append(userPromptParts, "上集已演完的结尾（从结果承接，不重演）："+prevEnding)
+	}
+	userPromptParts = append(userPromptParts, "本集关键情节与动机："+ep.HookNote+"\n"+ep.Summary)
 	if len(existingAssetLines) > 0 {
 		userPromptParts = append(userPromptParts, "剧目已有设定集（请直接复用，勿重复创建）：\n"+strings.Join(existingAssetLines, "\n"))
 	}
@@ -1974,6 +1912,22 @@ JSON 结构：
 	if err != nil {
 		return model.DramaEpisodeDetail{}, err
 	}
+
+	parsed, err = reviewDramaPlan(ctx, user, models.TextModel, ep.ID, strings.Join(userPromptParts, "\n"), parsed)
+	if err != nil {
+		return model.DramaEpisodeDetail{}, err
+	}
+	for i := range parsed.Shots {
+		parsed.Shots[i].DurationSec = dramaSnapDuration(vidDef, parsed.Shots[i].DurationSec)
+	}
+	if err := validateDramaPlan(parsed); err != nil {
+		return model.DramaEpisodeDetail{}, err
+	}
+	current, exists, err := repository.GetDramaEpisode(user.OrganizationID, ep.ID)
+	if err != nil || !exists || current.Script != ep.Script || current.PipelineRunID != ep.PipelineRunID {
+		return model.DramaEpisodeDetail{}, safeMessageError{message: "剧本或流水线已变化，请重新拆镜"}
+	}
+	ep = current
 
 	timestamp := now()
 	// Re-read latest assets from DB after LLM call to prevent duplicate creation under concurrent edits.
@@ -1993,7 +1947,16 @@ JSON 结构：
 		if name == "" {
 			continue
 		}
-		if _, exists := assetByName[strings.ToLower(name)]; exists {
+		if existing, exists := assetByName[strings.ToLower(name)]; exists {
+			if existing.Kind == model.DramaAssetKindCharacter && !existing.Locked && existing.VoiceInstructions == "" && strings.TrimSpace(na.VoiceInstructions) != "" {
+				existing.VoiceInstructions = truncateAgentRunes(strings.TrimSpace(na.VoiceInstructions), 500)
+				existing.VoiceID = firstPricingNonEmpty(existing.VoiceID, strings.TrimSpace(na.VoiceID))
+				existing.UpdatedAt = timestamp
+				if err := repository.SaveDramaAsset(existing, timestamp); err != nil {
+					return model.DramaEpisodeDetail{}, err
+				}
+				assetByName[strings.ToLower(name)] = existing
+			}
 			continue
 		}
 		kind := model.DramaAssetKind(strings.ToLower(strings.TrimSpace(na.Kind)))
@@ -2050,8 +2013,6 @@ JSON 结构：
 		speakerID := ""
 		if a, ok := assetByName[strings.ToLower(strings.TrimSpace(s.SpeakerName))]; ok {
 			speakerID = a.ID
-		} else if len(charIDs) > 0 && strings.TrimSpace(s.Dialogue) != "" {
-			speakerID = charIDs[0]
 		}
 		dialogueMode := strings.ToLower(strings.TrimSpace(s.DialogueMode))
 		if dialogueMode != "voiceover" && dialogueMode != "onscreen" {
@@ -2078,6 +2039,10 @@ JSON 结构：
 			title = fmt.Sprintf("镜 %d", startOrder+i+1)
 		}
 		dialogue := cleanDramaDialogueText(s.Dialogue)
+		audioMode := ""
+		if dialogueMode == "voiceover" && dialogue != "" && models.AudioModel != "" {
+			audioMode = "tts"
+		}
 		shot := model.DramaShot{
 			ID:                newID("drs"),
 			OrganizationID:    user.OrganizationID,
@@ -2090,6 +2055,9 @@ JSON 结构：
 			PropAssetIDs:      propIDs,
 			SpeakerAssetID:    speakerID,
 			DialogueMode:      dialogueMode,
+			DialogueStartSec:  s.DialogueStartSec,
+			EndState:          truncateAgentRunes(strings.TrimSpace(s.EndState), 400),
+			AudioMode:         audioMode,
 			ContinueFromPrev:  continuePrev,
 			DurationSec:       dur,
 			CameraMove:        truncateAgentRunes(strings.TrimSpace(s.CameraMove), 120),
@@ -2097,7 +2065,7 @@ JSON 结构：
 			KeyframePrompt:    truncateAgentRunes(strings.TrimSpace(s.KeyframePrompt), 1500),
 			VisualPrompt:      truncateAgentRunes(strings.TrimSpace(s.VisualPrompt), 4000),
 			Dialogue:          truncateAgentRunes(dialogue, 1000),
-			Subtitles:         buildDramaShotSubtitles(dialogue, float64(dur), nil),
+			Subtitles:         []model.DramaSubtitleLine{},
 			Status:            "pending",
 			CreatedAt:         timestamp,
 			UpdatedAt:         timestamp,
@@ -2132,6 +2100,8 @@ type dramaScriptPlan struct {
 		PropNames        []string `json:"propNames"`
 		SpeakerName      string   `json:"speakerName"`
 		DialogueMode     string   `json:"dialogueMode"`
+		DialogueStartSec float64  `json:"dialogueStartSec"`
+		EndState         string   `json:"endState"`
 		ContinueFromPrev bool     `json:"continueFromPrev"`
 		DurationSec      int      `json:"durationSec"`
 		LightingNote     string   `json:"lightingNote"`
@@ -2155,7 +2125,7 @@ func decodeDramaScriptPlan(raw string) (dramaScriptPlan, error) {
 		return dramaScriptPlan{}, safeMessageError{message: "模型未拆解出有效分镜，请补充剧本内容后重试"}
 	}
 	if len(plan.Shots) > 20 {
-		plan.Shots = plan.Shots[:20]
+		return dramaScriptPlan{}, safeMessageError{message: "分镜超过 20 镜，请缩短本集剧本，避免截断结尾"}
 	}
 	return plan, nil
 }

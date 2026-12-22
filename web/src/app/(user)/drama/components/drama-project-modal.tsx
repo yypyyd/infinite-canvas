@@ -168,15 +168,16 @@ export function DramaProjectModal({ open, presets, initial, submitting, onCancel
                         value={voiceMode}
                         onChange={(val) => setVoiceMode(val === "tts" ? "tts" : "native")}
                         options={[
-                            { label: "模型原生音画同出（推荐 · Seedance 自动挂角色参考音）", value: "native" },
-                            { label: "固定角色 TTS 配音（静音原声 · 音色 100% 稳定）", value: "tts" },
+                            { label: "原生对白", value: "native" },
+                            { label: "角色配音", value: "tts" },
                         ]}
                     />
+                    <span className="text-xs text-muted-foreground">有可用配音模型时，新拆镜的旁白会单独配音并保留环境声。配音与视觉质检按所用模型计费。</span>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="flex flex-col gap-1.5">
-                        <label className="text-xs font-medium text-muted-foreground">拆镜与质检文本模型</label>
+                        <label className="text-xs font-medium text-muted-foreground">拆镜与场记复核模型</label>
                         <ModelPicker config={config} capability="text" value={textModel} onChange={setTextModel} fullWidth placeholder="跟随全局默认文本模型" />
                     </div>
                     <div className="flex flex-col gap-1.5">

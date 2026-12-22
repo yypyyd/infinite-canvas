@@ -23,6 +23,14 @@ description: 业务接口统一响应结构与前端处理约定
 
 接口连接失败、服务不可达、返回体不是约定 JSON 时，前端按网络或接口异常处理。
 
+## 漫剧分镜与分集验收
+
+分集运行接口 `POST /api/drama/episodes/{episodeId}/run` 接受 `inspectOnly: true`，只检查已拍、未锁定且未通过当前版本验收的镜头，不触发拆镜、首帧、视频或配音生成。不能与 `skipInspect`、`reparseScript` 同时启用。质检仍使用已配置的视觉模型。
+
+分镜检查接口的 `code: 0` 表示已取得检查结果。读取 `data.shot.inspectStatus` 区分 `passed`、`needs_revision`、`unavailable`，具体原因见 `inspectSummary`，声音问题使用 `inspectVerdict: "review_audio"`。字幕时间、`dialogueStartSec` 与裁切点均基于未裁切的原片，字幕包含起点、不包含终点。
+
+分集详情中，`shotCount` 为总镜数，`readyShotCount` 为已拍数量，`passedShotCount` 为当前通过数。自动出片结束时，只有全部镜头通过才标为 `completed`。已有可播放素材但未全部通过时为 `review`，可导出草稿。执行失败与用户停止分别为 `failed`、`cancelled`。
+
 ## 管理员协议预览
 
 `POST /api/admin/settings/protocol-preview` 使用管理员鉴权和上述统一响应，接受 `template`、`operation`、`phase`（`create` 或 `resume`）、`variables`、可选字符串 `response`。仅校验模板、渲染示例请求和解析 JSON / NDJSON，不访问上游；`data` 返回 `method/path/headers/body` 及可选 `frames`，鉴权变量始终替换为 `***`。模板持久化仍通过设置接口，详见[自定义渠道协议](./custom-protocols)。

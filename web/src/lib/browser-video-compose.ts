@@ -14,8 +14,22 @@ export type BrowserComposeClip = {
     trimEndSec?: number;
     muteOriginal?: boolean;
     voiceUrl?: string;
+    voiceStartSec?: number;
+    requireDialogue?: boolean;
     subtitles?: BrowserComposeSubtitle[];
 };
+
+// 预览和导出均使用原素材时间。相邻字幕交界的那一帧只显示下一句。
+export function subtitleAtTime(lines: BrowserComposeSubtitle[] | undefined, sourceSec: number) {
+    const t = Math.round(sourceSec * 1000) / 1000;
+    return (
+        lines
+            ?.filter((line) => line.startSec <= t && t < line.endSec)
+            .map((line) => line.text.trim())
+            .filter(Boolean)
+            .join("\n") ?? ""
+    );
+}
 
 export type BrowserComposeProgress = {
     percent: number;
@@ -62,10 +76,10 @@ export function resolveComposeOutputSize(aspectRatio: string, resolution: string
     }
 }
 
-function wrapSubtitleLines(text: string, portrait: boolean): string[] {
+export function wrapSubtitleLines(text: string, portrait: boolean): string[] {
     const cleaned = text.replace(/\r/g, "").trim();
     if (!cleaned) return [];
-    const maxChars = portrait ? 13 : 22;
+    const maxChars = portrait ? 13 : 20;
     const rawLines = cleaned
         .split("\n")
         .map((l) => l.trim())
@@ -79,8 +93,8 @@ function wrapSubtitleLines(text: string, portrait: boolean): string[] {
                 out.push(chars.slice(idx).join(""));
                 break;
             }
-            let cut = idx + maxChars;
-            for (let j = Math.min(chars.length - 1, idx + maxChars); j >= idx + Math.floor(maxChars * 0.55); j--) {
+            let cut = idx + Math.min(maxChars, Math.floor((chars.length - idx) / 2));
+            for (let j = Math.min(chars.length - 4, idx + maxChars - 1); j >= idx + Math.floor(maxChars * 0.5); j--) {
                 if ("，,、。！？!? ".includes(chars[j])) {
                     cut = j + 1;
                     break;
@@ -217,6 +231,7 @@ export async function composeVideosInBrowser(options: BrowserComposeOptions): Pr
     output.addVideoTrack(videoSource, { frameRate: fps });
 
     let audioSource: AudioBufferSource | null = null;
+    if (!audioCodec && options.clips.some((clip) => clip.voiceUrl || clip.requireDialogue)) throw new Error("浏览器不支持音轨编码，无法导出带对白的视频");
     if (audioCodec) {
         audioSource = new AudioBufferSource({ codec: audioCodec, quality: QUALITY_MEDIUM });
         output.addAudioTrack(audioSource);
@@ -253,6 +268,7 @@ export async function composeVideosInBrowser(options: BrowserComposeOptions): Pr
                 // Extract audio chunks from clip if original audio is kept, with per-clip loudness leveling
                 if (audioSource && !clip.muteOriginal) {
                     const audioTrack = await input.getPrimaryAudioTrack();
+                    if (!audioTrack && clip.requireDialogue && !clip.voiceUrl) throw new Error(`${clipLabel} 缺少对白音轨`);
                     if (audioTrack) {
                         const audioSink = new AudioBufferSink(audioTrack);
                         const origVol = clip.voiceUrl ? 0.28 : 1.0;
@@ -273,6 +289,7 @@ export async function composeVideosInBrowser(options: BrowserComposeOptions): Pr
                                 });
                             }
                         }
+                        if (!clipSegments.length && clip.requireDialogue && !clip.voiceUrl) throw new Error(`${clipLabel} 对白音轨读取失败`);
                         if (clipSegments.length > 0) {
                             const levelGain = clip.voiceUrl ? 1.0 : computeSegmentsRmsGain(clipSegments);
                             for (const seg of clipSegments) {
@@ -283,23 +300,16 @@ export async function composeVideosInBrowser(options: BrowserComposeOptions): Pr
                     }
                 }
 
-                // Optional TTS voiceover audio for this clip
                 if (audioSource && clip.voiceUrl) {
-                    try {
-                        const voiceBlob = await fetchMediaBlob(clip.voiceUrl, options.signal);
-                        const voiceBuf = await decodeAudioBlob(voiceBlob);
-                        if (voiceBuf) {
-                            scheduledAudio.push({
-                                buffer: voiceBuf,
-                                startSec: clipStartGlobal,
-                                offsetSec: 0,
-                                durationSec: Math.min(voiceBuf.duration, clipDur),
-                                volume: 1.0,
-                            });
-                        }
-                    } catch {
-                        // Ignore voice decode failure so video export still succeeds
-                    }
+                    const voiceBlob = await fetchMediaBlob(clip.voiceUrl, options.signal);
+                    const voiceBuf = await decodeAudioBlob(voiceBlob);
+                    if (!voiceBuf) throw new Error(`${clipLabel} 的配音解码失败，已停止导出`);
+                    const relative = (clip.voiceStartSec ?? 0) - trimStart;
+                    const delay = Math.max(0, relative);
+                    const offset = Math.max(0, -relative);
+                    const duration = Math.min(voiceBuf.duration - offset, clipDur - delay);
+                    if (duration <= 0) throw new Error(`${clipLabel} 的配音不在裁切区间内`);
+                    scheduledAudio.push({ buffer: voiceBuf, startSec: clipStartGlobal + delay, offsetSec: offset, durationSec: duration, volume: 1 });
                 }
 
                 // Decode & encode video frames at fixed 30fps using GPU-accelerated WebCodecs
@@ -314,17 +324,11 @@ export async function composeVideosInBrowser(options: BrowserComposeOptions): Pr
                     const relSec = frameIdx * frameDur;
                     ctx.fillStyle = "#000000";
                     ctx.fillRect(0, 0, width, height);
-                    if (wrapped) {
-                        ctx.drawImage(wrapped.canvas, 0, 0, width, height);
-                    }
+                    if (!wrapped) throw new Error(`${clipLabel} 有画面未能解码，已停止导出`);
+                    ctx.drawImage(wrapped.canvas, 0, 0, width, height);
 
-                    // Active subtitle text
-                    if (clip.subtitles?.length) {
-                        const activeLines = clip.subtitles.filter((s) => s.text.trim() && relSec >= s.startSec && relSec <= s.endSec).map((s) => s.text.trim());
-                        if (activeLines.length) {
-                            drawSubtitlesOnCanvas(ctx, width, height, activeLines.join("\n"));
-                        }
-                    }
+                    const text = subtitleAtTime(clip.subtitles, trimStart + relSec);
+                    if (text) drawSubtitlesOnCanvas(ctx, width, height, text);
 
                     // Optional fade-in / fade-out black veil
                     if (fadeDur > 0) {

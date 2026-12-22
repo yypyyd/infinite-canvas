@@ -331,6 +331,8 @@ func SyncDramaShotFromCanvas(ctx context.Context, user model.AuthUser, shotID, s
 	shot.SelectedTakeID = take.ID
 	shot.VideoStorageKey = pickedKey
 	shot.VideoDurationMS = pickedDurMS
+	shot.TrimStartSec, shot.TrimEndSec = nil, nil
+	clearDramaInspection(&shot, true)
 	shot.Status = "ready"
 	shot.ErrorMessage = ""
 	shot.UpdatedAt = timestamp

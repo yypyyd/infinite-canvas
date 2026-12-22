@@ -5,7 +5,7 @@ import { App, Button, Progress, Tag } from "antd";
 import { Download, Film, Pause, Play, RotateCcw, Sparkles, Square } from "lucide-react";
 import { saveAs } from "file-saver";
 
-import { composeVideosInBrowser, isBrowserMp4ComposeSupported, type BrowserComposeClip } from "@/lib/browser-video-compose";
+import { composeVideosInBrowser, isBrowserMp4ComposeSupported, subtitleAtTime, wrapSubtitleLines, type BrowserComposeClip } from "@/lib/browser-video-compose";
 import { cn } from "@/lib/utils";
 import type { DramaEpisode, DramaProject, DramaShot } from "@/services/api/drama";
 import { workspaceFileUrl } from "@/services/api/workspace";
@@ -56,14 +56,14 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
     const [exporting, setExporting] = useState(false);
     const [exportPercent, setExportPercent] = useState(0);
     const [exportText, setExportText] = useState("");
-    const [lastExportUrl, setLastExportUrl] = useState<string>("");
+    const [lastExport, setLastExport] = useState<{ url: string; name: string } | null>(null);
     const [publishKitOpen, setPublishKitOpen] = useState(false);
 
     useEffect(() => {
         return () => {
-            if (lastExportUrl) URL.revokeObjectURL(lastExportUrl);
+            if (lastExport) URL.revokeObjectURL(lastExport.url);
         };
-    }, [lastExportUrl]);
+    }, [lastExport]);
 
     const items = useMemo<TimelineItem[]>(() => {
         let cursor = 0;
@@ -80,7 +80,7 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
                 shot,
                 videoUrl: workspaceFileUrl(shot.videoStorageKey, userId, organizationId),
                 voiceUrl: useTTS ? workspaceFileUrl(shot.audioStorageKey, userId, organizationId) : undefined,
-                muteOriginal: useTTS,
+                muteOriginal: useTTS && shot.dialogueMode !== "voiceover",
                 trimStart,
                 trimEnd,
                 duration,
@@ -91,6 +91,8 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
         return list;
     }, [organizationId, project.voiceMode, shots, userId]);
 
+    const passed = shots.filter((s) => s.videoStorageKey && s.status === "ready" && s.inspectStatus === "passed").length;
+    const draft = episode.status === "running" || passed !== shots.length;
     const totalDuration = useMemo(() => items.reduce((acc, item) => acc + item.duration, 0), [items]);
     const bgmUrl = episode.bgmStorageKey ? workspaceFileUrl(episode.bgmStorageKey, userId, organizationId) : "";
     const currentItem = items[Math.min(activeIdx, Math.max(0, items.length - 1))] || null;
@@ -111,8 +113,9 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
                 el.load();
             }
             el.muted = item.muteOriginal;
+            el.volume = item.voiceUrl && !item.muteOriginal ? 0.28 : 1;
             try {
-                if (Math.abs(el.currentTime - item.trimStart) > 0.08) el.currentTime = item.trimStart;
+                if (Math.abs(el.currentTime - item.trimStart) > 0.01) el.currentTime = item.trimStart;
             } catch {
                 // Will seek once metadata loads
             }
@@ -170,7 +173,8 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
                     vid.setAttribute("data-src", target.videoUrl);
                 }
                 vid.muted = target.muteOriginal;
-                if (Math.abs(vid.currentTime - target.trimStart) > 0.08) {
+                vid.volume = target.voiceUrl && !target.muteOriginal ? 0.28 : 1;
+                if (Math.abs(vid.currentTime - target.trimStart) > 0.01) {
                     try {
                         vid.currentTime = target.trimStart;
                     } catch {
@@ -186,9 +190,9 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
             const vo = voiceRef.current;
             if (vo) {
                 if (target.voiceUrl) {
+                    vo.pause();
                     vo.src = target.voiceUrl;
-                    vo.currentTime = 0;
-                    if (autoPlay) void vo.play().catch(() => undefined);
+                    vo.load();
                 } else {
                     vo.pause();
                     vo.removeAttribute("src");
@@ -226,20 +230,40 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
         startItem(0, true);
     };
 
-    const handleSlotTimeUpdate = (slot: 0 | 1) => {
-        if (slot !== activeSlotRef.current) return;
-        const vid = getVideoEl(slot);
-        if (!vid || !currentItem) return;
-        const rel = Math.max(0, vid.currentTime - currentItem.trimStart);
-        setClipRelTime(rel);
-        if (playing && vid.currentTime >= currentItem.trimEnd - 0.05) {
-            if (activeIdx + 1 < items.length) {
-                startItem(activeIdx + 1, true);
-            } else {
-                stopAll();
+    // timeupdate 可能隔几百毫秒才触发。用当前视频时钟调度旁白，缓冲时一起暂停。
+    useEffect(() => {
+        if (!playing || !currentItem) return;
+        const vid = getVideoEl(activeSlot);
+        if (!vid) return;
+        let frame = 0;
+        let lastTick = -1;
+        const tick = () => {
+            if (activeSlotRef.current !== activeSlot || vid.getAttribute("data-src") !== currentItem.videoUrl) return;
+            const t = vid.currentTime;
+            if (t >= currentItem.trimEnd - 0.015) {
+                if (activeIdx + 1 < items.length) startItem(activeIdx + 1, true);
+                else stopAll();
+                return;
             }
-        }
-    };
+            const vo = voiceRef.current;
+            if (vo && currentItem.voiceUrl) {
+                const pos = t - (currentItem.shot.dialogueStartSec || 0);
+                if (vid.paused || vid.readyState < 3 || pos < 0 || pos >= vo.duration) {
+                    if (!vo.paused) vo.pause();
+                } else if (vo.readyState >= 1 && !vo.error) {
+                    if (Math.abs(vo.currentTime - pos) > 0.12) vo.currentTime = pos;
+                    if (vo.paused && !vo.ended) void vo.play().catch(() => undefined);
+                }
+            }
+            if (t - lastTick >= 1 / 30 || t < lastTick) {
+                lastTick = t;
+                setClipRelTime(Math.max(0, t - currentItem.trimStart));
+            }
+            frame = requestAnimationFrame(tick);
+        };
+        frame = requestAnimationFrame(tick);
+        return () => cancelAnimationFrame(frame);
+    }, [playing, currentItem, activeSlot, getVideoEl, activeIdx, items.length, startItem, stopAll]);
 
     const handleSlotEnded = (slot: 0 | 1) => {
         if (slot !== activeSlotRef.current || !playing) return;
@@ -250,12 +274,7 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
         }
     };
 
-    const activeSubtitleText = useMemo(() => {
-        if (!currentItem) return "";
-        const subs = currentItem.shot.subtitles || [];
-        const matched = subs.filter((s) => s.text.trim() && clipRelTime >= s.startSec && clipRelTime <= s.endSec).map((s) => s.text.trim());
-        return matched.join("\n");
-    }, [clipRelTime, currentItem]);
+    const activeSubtitleText = currentItem ? subtitleAtTime(currentItem.shot.subtitles, currentItem.trimStart + clipRelTime) : "";
 
     const globalCurrentSec = currentItem ? currentItem.globalStart + clipRelTime : 0;
 
@@ -284,6 +303,8 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
                 trimEndSec: item.trimEnd,
                 muteOriginal: item.muteOriginal,
                 voiceUrl: item.voiceUrl,
+                voiceStartSec: item.shot.dialogueStartSec,
+                requireDialogue: !draft && Boolean(item.shot.dialogue.trim()),
                 subtitles: item.shot.subtitles || [],
             }));
             const result = await composeVideosInBrowser({
@@ -299,13 +320,10 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
                     setExportText(p.message);
                 },
             });
-            const fileName = `${project.title || "漫剧"}-${episode.title || "成片"}.mp4`;
+            const fileName = `${project.title || "漫剧"}-${episode.title || "成片"}${draft ? "-草稿" : ""}.mp4`;
             saveAs(result.blob, fileName);
-            setLastExportUrl((prev) => {
-                if (prev) URL.revokeObjectURL(prev);
-                return URL.createObjectURL(result.blob);
-            });
-            message.success(`本地合成完成（${result.durationSec.toFixed(1)}s），已开始下载 MP4`);
+            setLastExport({ url: URL.createObjectURL(result.blob), name: fileName });
+            message.success(`${draft ? "草稿" : "成片"}合成完成（${result.durationSec.toFixed(1)}s），已开始下载 MP4`);
         } catch (error) {
             const msg = error instanceof Error ? error.message : "本地合成失败";
             if (msg.includes("已取消")) message.info(msg);
@@ -327,8 +345,8 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
             <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-foreground">整集无缝连播预览</span>
                 <div className="flex items-center gap-1.5">
-                    <Tag color="green" className="!mr-0">
-                        本地渲染 · 0 服务器内存
+                    <Tag color={draft ? "warning" : "success"} className="!mr-0">
+                        通过 {passed}/{shots.length}
                     </Tag>
                     {totalDuration > 0 ? (
                         <Tag color="blue" className="!mr-0">
@@ -346,7 +364,6 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
                                 ref={videoRefA}
                                 playsInline
                                 preload="auto"
-                                onTimeUpdate={() => handleSlotTimeUpdate(0)}
                                 onEnded={() => handleSlotEnded(0)}
                                 onClick={handleTogglePlay}
                                 className={cn("absolute inset-0 h-full w-full cursor-pointer object-contain", activeSlot === 0 ? "z-10 opacity-100" : "pointer-events-none z-0 opacity-0")}
@@ -355,7 +372,6 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
                                 ref={videoRefB}
                                 playsInline
                                 preload="auto"
-                                onTimeUpdate={() => handleSlotTimeUpdate(1)}
                                 onEnded={() => handleSlotEnded(1)}
                                 onClick={handleTogglePlay}
                                 className={cn("absolute inset-0 h-full w-full cursor-pointer object-contain", activeSlot === 1 ? "z-10 opacity-100" : "pointer-events-none z-0 opacity-0")}
@@ -373,7 +389,7 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
                                         textShadow: "0 0 4px rgba(0,0,0,0.95), 0 2px 6px rgba(0,0,0,0.95), 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000",
                                     }}
                                 >
-                                    {activeSubtitleText}
+                                    {wrapSubtitleLines(activeSubtitleText, isPortrait).join("\n")}
                                 </span>
                             </div>
                         ) : null}
@@ -426,6 +442,7 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
                 </div>
             )}
 
+            {draft && items.length > 0 ? <span className="text-xs text-muted-foreground">草稿仅包含已拍镜头，未通过质检的内容请先复核。</span> : null}
             {/* Local Browser MP4 Export Action */}
             {exporting ? (
                 <div className="flex flex-col gap-1.5 rounded-xl border border-primary/30 bg-primary/5 p-3">
@@ -441,10 +458,10 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot }: Dr
                 <div className="flex flex-col gap-2">
                     <div className="flex items-center gap-2">
                         <Button type="primary" block icon={<Download className="size-3.5" />} disabled={!items.length} onClick={() => void handleExportMp4()}>
-                            浏览器本地合成导出 MP4
+                            {draft ? "导出草稿 MP4" : "导出成片 MP4"}
                         </Button>
-                        {lastExportUrl ? (
-                            <a href={lastExportUrl} download={`${project.title}-${episode.title}.mp4`} className="shrink-0">
+                        {lastExport ? (
+                            <a href={lastExport.url} download={lastExport.name} className="shrink-0">
                                 <Button icon={<Download className="size-3.5" />} title="重新下载刚才合成的 MP4" />
                             </a>
                         ) : null}

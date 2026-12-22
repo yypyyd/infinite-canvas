@@ -82,8 +82,12 @@ export function DramaVolumePanel({ volumes, episodes, activeEpisodeId, busyKey, 
                     </span>
                     {ep.status === "running" ? (
                         <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
-                    ) : ep.status === "completed" || (ep.shotCount > 0 && ep.readyShotCount === ep.shotCount) ? (
+                    ) : ep.status === "completed" && ep.passedShotCount === ep.shotCount && ep.shotCount > 0 ? (
                         <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
+                    ) : ep.status === "review" ? (
+                        <Tooltip title={`待复核，质检通过 ${ep.passedShotCount}/${ep.shotCount} 镜`}>
+                            <AlertCircle className="size-3.5 shrink-0 text-amber-500" />
+                        </Tooltip>
                     ) : ep.status === "failed" ? (
                         <AlertCircle className="size-3.5 shrink-0 text-destructive" />
                     ) : ep.queueStatus === "queued" ? (

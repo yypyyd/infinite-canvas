@@ -43,6 +43,19 @@ RUN go build -o /server . \
  && go build -o /gateway-init-bucket ./gateway/cmd/init-bucket \
  && go build -o /video-worker ./cmd/video-worker
 
+# 漫剧中文语音识别只在构建时下载，生产无须 GPU、外部服务或用户密钥。
+FROM node:22-bookworm-slim AS drama-asr
+WORKDIR /asr
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl bzip2
+COPY scripts/drama-asr/package*.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-fund --no-audit
+RUN curl -fsSL --retry 4 --retry-all-errors -o /tmp/zh.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-zipformer-ctc-small-zh-int8-2025-07-16.tar.bz2 \
+ && echo "6a71c0cc442ba85ac1455ca23e4561e2a1ef18e55269a184a649d54e9cd0524c  /tmp/zh.tar.bz2" | sha256sum -c - \
+ && mkdir model && tar -xjf /tmp/zh.tar.bz2 -C model --strip-components=1 --wildcards '*/model.int8.onnx' '*/tokens.txt' '*/test_wavs/1.wav'
+COPY scripts/drama-asr/*.cjs ./
+RUN DRAMA_ASR_MODEL_DIR=/asr/model node --test align.test.cjs \
+ && rm model/test_wavs/1.wav
+
 # 运行镜像：Next.js 对外监听 3000，Go 只在容器内部监听 8080。
 FROM node:22-bookworm-slim
 
@@ -55,6 +68,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && rm -f /usr/lib/postgresql/*/lib/llvmjit* && rm -rf /usr/lib/postgresql/*/lib/bitcode \
  && dpkg -r --force-depends libllvm14 libz3-4 \
  && rm -rf /var/lib/apt/lists/*
+COPY --from=drama-asr /asr /app/scripts/drama-asr
 COPY VERSION /app/VERSION
 COPY RELEASE_NOTES.md /app/RELEASE_NOTES.md
 COPY LICENSE NOTICE.md THIRD_PARTY_NOTICES.md /app/

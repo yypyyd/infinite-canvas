@@ -87,6 +87,8 @@ type CanvasComposeClip struct {
 	MuteOriginal     bool                    `json:"muteOriginal,omitempty"`
 	VoiceNodeID      string                  `json:"voiceNodeId,omitempty"`
 	VoiceStorageKey  string                  `json:"voiceStorageKey,omitempty"`
+	VoiceDelaySec    float64                 `json:"-"`
+	VoiceOffsetSec   float64                 `json:"-"`
 	Subtitle         string                  `json:"subtitle,omitempty"`
 	SubtitleStartSec *float64                `json:"subtitleStartSec,omitempty"`
 	SubtitleEndSec   *float64                `json:"subtitleEndSec,omitempty"`
@@ -697,8 +699,11 @@ func ComposeCanvasVideo(ctx context.Context, user model.AuthUser, taskID string,
 				if text == "" {
 					continue
 				}
-				relStart := max(0.0, min(cue.StartSec, max(0.0, clipDur-0.25)))
-				relEnd := max(relStart+0.25, min(cue.EndSec, clipDur))
+				relStart := max(0, cue.StartSec)
+				relEnd := min(cue.EndSec, clipDur)
+				if relEnd <= relStart {
+					continue
+				}
 				clipSubs = append(clipSubs, relSubtitle{text: text, startSec: relStart, endSec: relEnd})
 			}
 		} else if sub := strings.TrimSpace(clip.Subtitle); sub != "" {
@@ -729,7 +734,7 @@ func ComposeCanvasVideo(ctx context.Context, user model.AuthUser, taskID string,
 				lineY := max(fontSize, bottomY-(len(lines)-lineIdx)*lineStep)
 				nextLabel := fmt.Sprintf("[vsub%d]", subFilterIdx)
 				subFilterIdx++
-				segFilters = append(segFilters, fmt.Sprintf("%sdrawtext=textfile='%s'%s:fontsize=%d:fontcolor=white:borderw=%d:bordercolor=black@0.95:shadowx=0:shadowy=3:shadowcolor=black@0.55:x=(w-text_w)/2:y=%d:enable='between(t,%.3f,%.3f)'%s",
+				segFilters = append(segFilters, fmt.Sprintf("%sdrawtext=textfile='%s'%s:fontsize=%d:fontcolor=white:borderw=%d:bordercolor=black@0.95:shadowx=0:shadowy=3:shadowcolor=black@0.55:x=(w-text_w)/2:y=%d:enable='gte(t,%.3f)*lt(t,%.3f)'%s",
 					segVideoOut, ffmpegFilterPathEscape(textFile), fontArg, fontSize, borderW, lineY, sub.startSec, sub.endSec, nextLabel))
 				segVideoOut = nextLabel
 			}
@@ -738,8 +743,8 @@ func ComposeCanvasVideo(ctx context.Context, user model.AuthUser, taskID string,
 		// 混入当前镜头的口播音频（如有）。
 		segAudioOut := "[aout]"
 		if voiceSrc != "" {
-			segArgs = append(segArgs, "-i", voiceSrc)
-			segFilters = append(segFilters, fmt.Sprintf("[1:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur=%.3f,atrim=0:%.3f,asetpts=PTS-STARTPTS[vo]", clipDur, clipDur))
+			segArgs = append(segArgs, "-ss", fmt.Sprintf("%.3f", clip.VoiceOffsetSec), "-i", voiceSrc)
+			segFilters = append(segFilters, fmt.Sprintf("[1:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=%d:all=1,apad=whole_dur=%.3f,atrim=0:%.3f,asetpts=PTS-STARTPTS[vo]", int(math.Round(clip.VoiceDelaySec*1000)), clipDur, clipDur))
 			segFilters = append(segFilters, "[abase][vo]amix=inputs=2:duration=first:normalize=0,dynaudnorm=f=150:g=15:p=0.9,alimiter=limit=0.92[aout]")
 		} else if hasClipAudio {
 			segFilters = append(segFilters, "[abase]alimiter=limit=0.92[aout]")
@@ -951,7 +956,7 @@ func splitComposeSubtitleLine(text string, limit int) []string {
 	splitAt := -1
 	for offset := 0; offset <= 5; offset++ {
 		for _, pos := range []int{mid + offset, mid - offset} {
-			if pos > 2 && pos < len(runes)-2 {
+			if pos > 2 && pos < len(runes)-3 && pos < limit {
 				r := runes[pos]
 				if r == '，' || r == '。' || r == '、' || r == '；' || r == '！' || r == '？' || r == ',' || r == ' ' {
 					splitAt = pos + 1
@@ -964,7 +969,7 @@ func splitComposeSubtitleLine(text string, limit int) []string {
 		}
 	}
 	if splitAt <= 0 {
-		splitAt = min(limit, len(runes)-1)
+		splitAt = min(limit, mid)
 	}
 	line1 := strings.TrimRight(strings.TrimSpace(string(runes[:splitAt])), "，,、；;")
 	line2 := strings.TrimSpace(string(runes[splitAt:]))

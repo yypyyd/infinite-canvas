@@ -6,7 +6,6 @@ import (
 	"math"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/yypyyd/infinite-canvas/model"
@@ -120,7 +119,7 @@ func resolveDramaVisionModels(userID, preferredText string, settings model.Publi
 	}
 	add(preferredText)
 	for _, item := range settings.ModelChannel.Models {
-		if item.Enabled && item.Modality == "text" {
+		if item.Enabled && item.Modality == "text" && (len(settings.ModelChannel.AvailableModels) == 0 || slices.Contains(settings.ModelChannel.AvailableModels, item.ID)) {
 			add(item.ID)
 		}
 	}
@@ -142,9 +141,6 @@ func resolveDramaVisionModels(userID, preferredText string, settings model.Publi
 	if len(best) == 1 {
 		return best[0], ""
 	}
-	if preferredText != "" {
-		return preferredText, ""
-	}
 	return "", ""
 }
 
@@ -164,7 +160,7 @@ func resolveDramaModels(user model.AuthUser, project model.DramaProject) (resolv
 	}
 	firstPublic := func(modality string) string {
 		for _, item := range settings.ModelChannel.Models {
-			if item.Enabled && item.Modality == modality {
+			if item.Enabled && item.Modality == modality && (len(settings.ModelChannel.AvailableModels) == 0 || slices.Contains(settings.ModelChannel.AvailableModels, item.ID)) {
 				return item.ID
 			}
 		}
@@ -301,8 +297,12 @@ func collectDramaShotImageRefs(shot model.DramaShot, assets map[string]model.Dra
 		}
 		add(shot.KeyframeStorageKey, role, "首帧")
 	}
-	// Character mother sheets first to prevent face/outfit drift
-	for _, cid := range shot.CharacterAssetIDs {
+	// 多人镜先保留主体和场景，旁观角色不能挤掉场景图。角色列表由导演按主次排序。
+	characters := shot.CharacterAssetIDs
+	if includeKeyframe && len(characters) > 2 {
+		characters = characters[:2]
+	}
+	for _, cid := range characters {
 		if a, ok := assets[cid]; ok && a.ImageStorageKey != "" {
 			add(a.ImageStorageKey, fmt.Sprintf("角色「%s」的人物脸部、发型与服装定妆参考", a.Name), a.Name)
 		}
@@ -315,6 +315,11 @@ func collectDramaShotImageRefs(shot model.DramaShot, assets map[string]model.Dra
 	for _, pid := range shot.PropAssetIDs {
 		if a, ok := assets[pid]; ok && a.ImageStorageKey != "" {
 			add(a.ImageStorageKey, fmt.Sprintf("道具「%s」外观参考", a.Name), a.Name)
+		}
+	}
+	for _, cid := range shot.CharacterAssetIDs[len(characters):] {
+		if a, ok := assets[cid]; ok {
+			add(a.ImageStorageKey, fmt.Sprintf("角色「%s」外观参考", a.Name), a.Name)
 		}
 	}
 	return refs
@@ -374,6 +379,13 @@ func firstStaticMoment(visualPrompt string) string {
 	return truncateAgentRunes(s, 180)
 }
 
+func dramaVoiceoverRule(shot model.DramaShot) string {
+	if slices.Contains(shot.CharacterAssetIDs, shot.SpeakerAssetID) {
+		return "旁白者本人在画面中按动作表演，内心独白不动嘴、不对口型。"
+	}
+	return "旁白者不在本镜出镜名单内，保持画外，不添加人物或对口型。"
+}
+
 func compileDramaVideoPrompt(project model.DramaProject, shot model.DramaShot, videoModel string, assets map[string]model.DramaAsset, imgRefs []dramaRefEntry, audioRefs []dramaRefEntry, durationSec int, generateAudio bool) string {
 	family := dramaVideoModelFamily(videoModel)
 	speakerName := ""
@@ -381,7 +393,7 @@ func compileDramaVideoPrompt(project model.DramaProject, shot model.DramaShot, v
 	if sp, ok := assets[shot.SpeakerAssetID]; ok {
 		speakerName = sp.Name
 		speakerVoiceHint = strings.TrimSpace(sp.VoiceInstructions)
-	} else if len(shot.CharacterAssetIDs) > 0 {
+	} else if shot.DialogueMode != "voiceover" && len(shot.CharacterAssetIDs) > 0 {
 		if sp, ok := assets[shot.CharacterAssetIDs[0]]; ok {
 			speakerName = sp.Name
 			speakerVoiceHint = strings.TrimSpace(sp.VoiceInstructions)
@@ -393,6 +405,23 @@ func compileDramaVideoPrompt(project model.DramaProject, shot model.DramaShot, v
 	camera := strings.TrimSpace(shot.CameraMove)
 	lighting := strings.TrimSpace(shot.LightingNote)
 	visual := strings.TrimSpace(shot.VisualPrompt)
+	if shot.EndState != "" {
+		visual += " 收尾定格：" + shot.EndState
+	}
+	for _, id := range shot.PropAssetIDs {
+		if prop, ok := assets[id]; ok && !slices.ContainsFunc(imgRefs, func(ref dramaRefEntry) bool { return ref.StorageKey == prop.ImageStorageKey }) {
+			visual += " " + prop.Name + "外观：" + truncateAgentRunes(firstPricingNonEmpty(prop.LockPrompt, prop.Description), 70)
+		}
+	}
+	if isVoiceover {
+		visual = dramaVoiceoverRule(shot) + visual
+	}
+	if firstPricingNonEmpty(shot.AudioMode, project.VoiceMode) == "tts" && dialogue != "" {
+		visual = "对白另轨制作，原片只保留拟音与环境声，禁止生成人声台词。" + visual
+		dialogue = ""
+	} else if generateAudio && dialogue != "" {
+		visual = fmt.Sprintf("在第 %.1f 秒开始说话，逐字说完，不得漏句或在结尾截断。", shot.DialogueStartSec) + visual
+	}
 	style := strings.TrimSpace(project.StylePrompt)
 
 	voiceTag := ""
@@ -491,7 +520,7 @@ func compileDramaVideoPrompt(project model.DramaProject, shot model.DramaShot, v
 		if generateAudio && dialogue != "" {
 			if isVoiceover {
 				who := firstPricingNonEmpty(speakerName, "男主")
-				parts = append(parts, fmt.Sprintf("画外音旁白与环境声：以%s%s清晰沉稳的中文画外音旁白说出：“%s”（说话人不出镜，画面中人物或动物保持自然动作不张嘴对口型），并融合贴合画面的真实环境音与动作拟音。", who, voiceTag, dialogue))
+				parts = append(parts, fmt.Sprintf("画外音旁白与环境声：以%s%s清晰沉稳的中文画外音旁白说出：“%s”，并融合贴合画面的真实环境音与动作拟音。", who, voiceTag, dialogue))
 			} else if speakerName != "" {
 				parts = append(parts, fmt.Sprintf("现场对白与声音：仅由出镜角色%s%s以自然气息与口型说出中文台词：“%s”，画面中其余人物闭嘴倾听不抢话；同时融合贴合场景的环境底噪与动作拟音。", speakerName, voiceTag, dialogue))
 			} else {
@@ -571,40 +600,9 @@ func cleanDramaDialogueText(raw string) string {
 	return sb.String()
 }
 
-type dramaTimeRange struct {
-	Start float64
-	End   float64
-}
-
-func parseDramaSpeechSegments(segments []string, durationSec float64) []dramaTimeRange {
-	out := make([]dramaTimeRange, 0, len(segments))
-	for _, seg := range segments {
-		clean := strings.TrimSuffix(strings.TrimSpace(seg), "s")
-		parts := strings.Split(clean, "–")
-		if len(parts) != 2 {
-			parts = strings.Split(clean, "-")
-		}
-		if len(parts) != 2 {
-			continue
-		}
-		s, err1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
-		e, err2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
-		if err1 == nil && err2 == nil && e > s+0.15 {
-			if durationSec > 0 && e > durationSec {
-				e = durationSec
-			}
-			out = append(out, dramaTimeRange{Start: s, End: e})
-		}
-	}
-	return out
-}
-
-// buildDramaShotSubtitles 将台词切分为不超过 24 字的分时字幕，优先贴合 silencedetect 探测到的发声区间。
-func buildDramaShotSubtitles(dialogue string, durationSec float64, speechRanges []dramaTimeRange) []model.DramaSubtitleLine {
+// 只在台词被识别并对齐后生成正式字幕，不用环境音长度猜测时间。
+func dramaDialogueLines(dialogue string) []string {
 	clean := cleanDramaDialogueText(dialogue)
-	if clean == "" || durationSec <= 0.3 {
-		return []model.DramaSubtitleLine{}
-	}
 	rawParts := dramaSentenceSplitPattern.Split(clean, -1)
 	chunks := make([]string, 0, len(rawParts))
 	for _, p := range rawParts {
@@ -613,13 +611,19 @@ func buildDramaShotSubtitles(dialogue string, durationSec float64, speechRanges 
 			continue
 		}
 		runes := []rune(p)
-		for len(runes) > 22 {
-			cut := 22
-			for i := 20; i >= 12; i-- {
+		for len(runes) > 8 {
+			cut := 0
+			for i := min(15, len(runes)-5); i >= 4; i-- {
 				if runes[i] == '，' || runes[i] == ',' || runes[i] == '、' || runes[i] == ' ' {
 					cut = i
 					break
 				}
+			}
+			if cut == 0 {
+				if len(runes) <= 22 {
+					break
+				}
+				cut = min(16, len(runes)/2)
 			}
 			part := strings.TrimSpace(strings.TrimRight(string(runes[:cut]), "，,、 "))
 			if part != "" {
@@ -631,66 +635,5 @@ func buildDramaShotSubtitles(dialogue string, durationSec float64, speechRanges 
 			chunks = append(chunks, strings.TrimSpace(string(runes)))
 		}
 	}
-	if len(chunks) == 0 {
-		return []model.DramaSubtitleLine{}
-	}
-	if len(chunks) > 12 {
-		chunks = chunks[:12]
-	}
-	// If speech segments match chunk count cleanly, align directly
-	if len(speechRanges) == len(chunks) {
-		lines := make([]model.DramaSubtitleLine, len(chunks))
-		for i, text := range chunks {
-			lines[i] = model.DramaSubtitleLine{
-				Text:     text,
-				StartSec: roundTenths(speechRanges[i].Start),
-				EndSec:   roundTenths(min(durationSec, speechRanges[i].End+0.15)),
-			}
-		}
-		return lines
-	}
-	// Otherwise distribute across the overall active speech span, capping absurdly stretched short lines
-	winStart, winEnd := 0.25, max(0.8, durationSec-0.2)
-	if len(speechRanges) > 0 {
-		winStart = speechRanges[0].Start
-		winEnd = min(durationSec, speechRanges[len(speechRanges)-1].End+0.15)
-		if winEnd <= winStart+0.4 {
-			winStart, winEnd = 0.25, max(0.8, durationSec-0.2)
-		}
-	}
-	totalRunes := 0
-	for _, c := range chunks {
-		totalRunes += max(1, len([]rune(c)))
-	}
-	// If ambient wind/noise caused silencedetect to span the full clip for a short line (e.g. 8 chars across 14s),
-	// keep the subtitle tightly bounded to a realistic reading/speaking window instead of freezing on screen forever.
-	maxReasonableSpan := max(2.4, float64(totalRunes)/2.4+1.2)
-	if winEnd-winStart > maxReasonableSpan && len(speechRanges) <= 1 {
-		if len(chunks) == 1 && durationSec >= 6 {
-			// Single punchline in a longer action shot typically lands in the latter half or peak beat
-			winStart = max(0.4, min(durationSec-maxReasonableSpan-0.3, durationSec*0.35))
-		}
-		winEnd = min(durationSec-0.15, winStart+maxReasonableSpan)
-	}
-	span := max(0.4, winEnd-winStart)
-	cursor := winStart
-	lines := make([]model.DramaSubtitleLine, 0, len(chunks))
-	for i, text := range chunks {
-		weight := float64(max(1, len([]rune(text)))) / float64(totalRunes)
-		end := cursor + span*weight
-		if i == len(chunks)-1 {
-			end = winEnd
-		}
-		lines = append(lines, model.DramaSubtitleLine{
-			Text:     text,
-			StartSec: roundTenths(cursor),
-			EndSec:   roundTenths(max(cursor+0.3, min(durationSec, end))),
-		})
-		cursor = end
-	}
-	return lines
-}
-
-func roundTenths(v float64) float64 {
-	return math.Round(v*10) / 10
+	return chunks
 }

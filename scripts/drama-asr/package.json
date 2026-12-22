@@ -1,0 +1,9 @@
+{
+  "name": "drama-asr",
+  "private": true,
+  "dependencies": {
+    "diff": "8.0.3",
+    "pinyin-pro": "3.29.5",
+    "sherpa-onnx-node": "2.0.4"
+  }
+}

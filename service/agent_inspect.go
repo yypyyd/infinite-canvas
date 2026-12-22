@@ -50,7 +50,7 @@ func inspectAgentImages(ctx context.Context, user model.AuthUser, run model.Agen
 		}
 		images = append(images, image)
 	}
-	return requestAgentVisualInspection(ctx, user, run, callID, input.Criteria, fmt.Sprintf("附带的 %d 张图片", len(images)), false, 0, images)
+	return requestVisualInspection(ctx, user, run.Model, "agent-inspect:"+run.ID+":"+callID, input.Criteria, fmt.Sprintf("附带的 %d 张图片", len(images)), false, 0, images)
 }
 
 // inspectAgentVideo 按时间顺序抽取关键帧并探测音频发声区间后交给视觉模型验收。
@@ -68,14 +68,15 @@ func inspectAgentVideo(ctx context.Context, user model.AuthUser, run model.Agent
 	if audioNote != "" {
 		sourceDesc += "；" + audioNote
 	}
-	inspection := requestAgentVisualInspection(ctx, user, run, callID, input.Criteria, sourceDesc, true, duration, frames)
+	inspection := requestVisualInspection(ctx, user, run.Model, "agent-inspect:"+run.ID+":"+callID, input.Criteria, sourceDesc, true, duration, frames)
 	if audioNote != "" && inspection.Status != "unavailable" {
 		inspection.Summary = truncateAgentRunes(strings.TrimSpace(inspection.Summary)+"（"+audioNote+"）", 1000)
 	}
 	return inspection
 }
 
-func requestAgentVisualInspection(ctx context.Context, user model.AuthUser, run model.AgentRun, callID, criteria, source string, isVideo bool, duration float64, images []string) AgentToolInspection {
+// 请求编号由调用方生成。只有真实的画布助手运行才使用 agent-inspect: 并计入助手预算。
+func requestVisualInspection(ctx context.Context, user model.AuthUser, modelID, requestID, criteria, source string, isVideo bool, duration float64, images []string) AgentToolInspection {
 	triage := "验收尺度要务实：只要主体身份/核心服装特征清晰、场景与主动作基本成立、构图完整且无明显畸变/穿模/乱字/多余水印，即判通过；不要因为笔触纹理略柔和、细小配饰或表情幅度略含蓄等 AI 生图常见细微偏差反复打回。通过时输出 {\"status\":\"passed\",\"verdict\":\"keep\",\"summary\":\"简洁中文结论\",\"issues\":[]}；仅在存在明显硬伤（主体错乱、肢体畸形、严重穿模、完全跑题或大段乱字水印）时输出 {\"status\":\"needs_revision\",\"verdict\":\"regenerate|fix_reference\",\"summary\":\"简洁中文结论\",\"issues\":[\"具体可见硬伤\"],\"revisedPrompt\":\"一段可直接重新生成的完整提示词\"}。verdict 选择：底图/参考图本身存在明显错漏需先修首帧母图用 fix_reference，单次抽风用 regenerate。"
 	if isVideo {
 		triage = "验收尺度要务实并按缺陷轻重分流：1) 主体一致、动作流畅可用（即便细小配饰或次要表情略含蓄）→ status=\"passed\", verdict=\"keep\"；2) 仅片头呆立/空白停顿，或片尾微崩/多出破坏包袱的收尾动作、掐头去尾后核心动作完整 → 优先给 status=\"passed\", verdict=\"trim\"，并给出可用区间 trimStartSec 与 trimEndSec（秒，0 至总时长之间，不浪费算力重拍）；3) 明显是首帧/参考垫图从第 1 帧就错（错人/错服/错场景）→ status=\"needs_revision\", verdict=\"fix_reference\"；4) 中段严重穿模、明显换脸、服装头饰大变形、完全跑题或乱字水印且无法靠裁切避让 → status=\"needs_revision\", verdict=\"regenerate\" 并给 revisedPrompt。注意：绝不建议把崩坏废图传回当参考。通过时输出 {\"status\":\"passed\",\"verdict\":\"keep|trim\",\"summary\":\"简洁中文结论\",\"issues\":[],\"trimStartSec\":0.4,\"trimEndSec\":4.8}（verdict 为 keep 时省略 trim 字段）；需返工时输出 {\"status\":\"needs_revision\",\"verdict\":\"fix_reference|regenerate\",\"summary\":\"简洁中文结论\",\"issues\":[\"具体可见硬伤\"],\"revisedPrompt\":\"可直接重新生成的完整提示词\"}。"
@@ -84,21 +85,24 @@ func requestAgentVisualInspection(ctx context.Context, user model.AuthUser, run 
 	for _, image := range images {
 		content = append(content, map[string]any{"type": "image_url", "image_url": map[string]any{"url": image}})
 	}
-	body, err := json.Marshal(map[string]any{"model": run.Model, "messages": []any{map[string]any{"role": "user", "content": content}}})
+	body, err := json.Marshal(map[string]any{"model": modelID, "messages": []any{map[string]any{"role": "user", "content": content}}})
 	if err != nil {
-		return agentUnavailableInspection("视觉模型调用或结果解析失败")
+		return agentUnavailableInspection("视觉质检请求编码失败")
 	}
 	select {
 	case <-ctx.Done():
 		return agentUnavailableInspection("视觉模型响应超时")
-	case response := <-requestAgentAI(ctx, user, "/chat/completions", "application/json", "agent-inspect:"+run.ID+":"+callID, body):
+	case response := <-requestAgentAI(ctx, user, "/chat/completions", "application/json", requestID, body):
+		if msg := agentAIResponseError(response); msg != "" {
+			return agentUnavailableInspection("质检请求失败：" + truncateAgentRunes(msg, 160))
+		}
 		message, err := parseAgentCompletionJSON(response)
 		if err != nil {
-			return agentUnavailableInspection("视觉模型调用或结果解析失败")
+			return agentUnavailableInspection("视觉模型未返回有效的对话结果")
 		}
 		inspection, ok := parseAgentMediaInspection(message.Content, isVideo, duration)
 		if !ok {
-			return agentUnavailableInspection("视觉模型调用或结果解析失败")
+			return agentUnavailableInspection("视觉模型返回的质检结论格式不正确")
 		}
 		return inspection
 	}
@@ -125,6 +129,9 @@ func parseAgentMediaInspection(answer string, isVideo bool, duration float64) (A
 	inspection.Issues = issues
 	switch inspection.Status {
 	case "passed":
+		if len(issues) != 0 || inspection.Verdict != "keep" && !(isVideo && inspection.Verdict == "trim" && inspection.TrimStartSec != nil && inspection.TrimEndSec != nil) {
+			return inspection, false
+		}
 		inspection.RevisedPrompt = ""
 		if isVideo && inspection.Verdict == "trim" && inspection.TrimStartSec != nil && inspection.TrimEndSec != nil {
 			s, e := *inspection.TrimStartSec, *inspection.TrimEndSec
@@ -134,7 +141,7 @@ func parseAgentMediaInspection(answer string, isVideo bool, duration float64) (A
 					inspection.TrimEndSec = &e
 				}
 			} else {
-				inspection.Verdict, inspection.TrimStartSec, inspection.TrimEndSec = "keep", nil, nil
+				return inspection, false
 			}
 		} else {
 			inspection.Verdict, inspection.TrimStartSec, inspection.TrimEndSec = "keep", nil, nil
@@ -185,14 +192,11 @@ func agentVideoKeyFrames(ctx context.Context, organizationID, storageKey string)
 	frames := make([]string, 0, agentInspectionFrameCount)
 	for index := range agentInspectionFrameCount {
 		position := min(max(0, duration-0.05), duration*(0.05+float64(index)/float64(agentInspectionFrameCount-1)*0.9))
-		frameCtx, cancelFrame := context.WithTimeout(ctx, agentInspectionFrameTimeout)
-		frame, err := exec.CommandContext(frameCtx, ffmpegBinary(), "-hide_banner", "-loglevel", "error", "-threads", "1", "-ss", strconv.FormatFloat(position, 'f', 3, 64), "-i", source,
-			"-an", "-frames:v", "1", "-vf", "scale='min(768,iw)':-2", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "pipe:1").Output()
-		cancelFrame()
-		if err != nil || len(frame) == 0 {
-			return nil, 0, "", fmt.Errorf("video frame %d extraction failed: %v", index+1, err)
+		frame, err := inspectionFrame(ctx, source, position)
+		if err != nil {
+			return nil, 0, "", fmt.Errorf("video frame %d extraction failed: %w", index+1, err)
 		}
-		frames = append(frames, "data:image/jpeg;base64,"+base64.StdEncoding.EncodeToString(frame))
+		frames = append(frames, frame)
 	}
 	audioNote := ""
 	if !hasAudio {
@@ -205,7 +209,18 @@ func agentVideoKeyFrames(ctx context.Context, organizationID, storageKey string)
 	return frames, duration, audioNote, nil
 }
 
-// agentVideoAudioSegments 用 ffmpeg 语音频段滤波 + silencedetect 提取视频音频的活跃发声区间，供裁切避开截断台词与字幕对时参考。
+func inspectionFrame(ctx context.Context, source string, position float64) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, agentInspectionFrameTimeout)
+	defer cancel()
+	frame, err := exec.CommandContext(ctx, ffmpegBinary(), "-hide_banner", "-loglevel", "error", "-threads", "1", "-ss", strconv.FormatFloat(position, 'f', 3, 64), "-i", source,
+		"-an", "-frames:v", "1", "-vf", "scale='min(768,iw)':-2", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "pipe:1").Output()
+	if err != nil || len(frame) == 0 {
+		return "", errors.New("无法读取视频关键帧")
+	}
+	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(frame), nil
+}
+
+// agentVideoAudioSegments 提取画布助手视频中的声音活跃区间，不能用作对白识别结果。
 func agentVideoAudioSegments(ctx context.Context, source string, duration float64) []string {
 	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()

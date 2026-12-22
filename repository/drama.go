@@ -265,10 +265,11 @@ func ListDramaEpisodes(organizationID, projectID string) ([]model.DramaEpisode, 
 		EpisodeID string
 		Total     int
 		Ready     int
+		Passed    int
 	}
 	var stats []shotStat
 	_ = db.Model(&model.DramaShot{}).
-		Select("episode_id, count(*) as total, sum(case when video_storage_key <> '' then 1 else 0 end) as ready").
+		Select("episode_id, count(*) as total, sum(case when video_storage_key <> '' then 1 else 0 end) as ready, sum(case when video_storage_key <> '' and status = 'ready' and inspect_status = 'passed' and inspect_basis <> '' then 1 else 0 end) as passed").
 		Where("organization_id = ? AND episode_id IN ?", organizationID, epIDs).
 		Group("episode_id").
 		Scan(&stats).Error
@@ -279,6 +280,7 @@ func ListDramaEpisodes(organizationID, projectID string) ([]model.DramaEpisode, 
 	for i := range items {
 		items[i].ShotCount = statMap[items[i].ID].Total
 		items[i].ReadyShotCount = statMap[items[i].ID].Ready
+		items[i].PassedShotCount = statMap[items[i].ID].Passed
 	}
 	return items, nil
 }
@@ -467,6 +469,28 @@ func SaveDramaShot(shot model.DramaShot, timestamp string) error {
 		}
 		return tx.Model(&model.DramaEpisode{}).Where("organization_id = ? AND id = ?", shot.OrganizationID, shot.EpisodeID).Update("updated_at", timestamp).Error
 	})
+}
+
+// SaveDramaInspection 只写本次检查的字段，禁止迟到的结果覆盖用户刚编辑、换版或删除的镜头。
+func SaveDramaInspection(shot model.DramaShot, expectedUpdatedAt string) (bool, error) {
+	db, err := DB()
+	if err != nil {
+		return false, err
+	}
+	encodeDramaShotJSON(&shot)
+	var saved bool
+	err = transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
+		res := tx.Model(&model.DramaShot{}).
+			Where("organization_id = ? AND id = ? AND updated_at = ? AND video_storage_key = ?", shot.OrganizationID, shot.ID, expectedUpdatedAt, shot.VideoStorageKey).
+			Select("inspect_basis", "inspect_status", "inspect_verdict", "inspect_summary", "subtitles_json", "trim_start_sec", "trim_end_sec", "video_duration_ms", "status", "error_message", "updated_at").Updates(&shot)
+		saved = res.RowsAffected == 1
+		if res.Error != nil || !saved || shot.SelectedTakeID == "" {
+			return res.Error
+		}
+		return tx.Model(&model.DramaShotTake{}).Where("organization_id = ? AND shot_id = ? AND id = ?", shot.OrganizationID, shot.ID, shot.SelectedTakeID).
+			Updates(map[string]any{"inspect_verdict": shot.InspectVerdict, "inspect_summary": shot.InspectSummary}).Error
+	})
+	return saved, err
 }
 
 func SaveDramaShotTake(take model.DramaShotTake, shot *model.DramaShot, timestamp string) error {

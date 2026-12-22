@@ -3,7 +3,7 @@ import axios from "axios";
 import { apiDelete, apiGet, apiPost, organizationHeaders } from "@/services/api/request";
 
 export type DramaAssetKind = "character" | "scene" | "prop";
-export type DramaEpisodeStatus = "draft" | "running" | "completed" | "failed" | "cancelled";
+export type DramaEpisodeStatus = "draft" | "running" | "completed" | "review" | "failed" | "cancelled";
 export type DramaPipelineStage = "idle" | "script" | "assets" | "keyframes" | "videos" | "inspect" | "compose" | "done";
 
 export type DramaStylePreset = {
@@ -120,6 +120,7 @@ export type DramaEpisode = {
     composedDurationMs: number;
     shotCount: number;
     readyShotCount: number;
+    passedShotCount: number;
     createdAt: string;
     updatedAt: string;
 };
@@ -156,6 +157,9 @@ export type DramaShot = {
     propAssetIds: string[];
     speakerAssetId: string;
     dialogueMode?: "onscreen" | "voiceover" | string;
+    dialogueStartSec: number;
+    endState: string;
+    manualSubtitles: boolean;
     continueFromPrev: boolean;
     durationSec: number;
     cameraMove: string;
@@ -312,6 +316,9 @@ export type SaveDramaShotPayload = {
     propAssetIds?: string[];
     speakerAssetId?: string;
     dialogueMode?: string;
+    dialogueStartSec?: number;
+    endState?: string;
+    manualSubtitles?: boolean;
     continueFromPrev?: boolean;
     durationSec?: number;
     cameraMove?: string;
@@ -347,7 +354,7 @@ export const fetchDramaEpisodeDetail = (episodeId: string) => apiGet<DramaEpisod
 export const updateDramaEpisode = (episodeId: string, payload: SaveDramaEpisodePayload) => apiPost<DramaEpisode>(`/api/drama/episodes/${encodeURIComponent(episodeId)}`, payload);
 export const deleteDramaEpisode = (episodeId: string) => apiDelete<{ ok: boolean }>(`/api/drama/episodes/${encodeURIComponent(episodeId)}`);
 export const parseDramaEpisodeScript = (episodeId: string, replaceUnlocked = true) => apiPost<DramaEpisodeDetail>(`/api/drama/episodes/${encodeURIComponent(episodeId)}/parse-script`, { replaceUnlocked }, undefined, { timeout: 300_000 });
-export const runDramaEpisodePipeline = (episodeId: string, payload?: { reparseScript?: boolean; skipInspect?: boolean }) => apiPost<DramaEpisode>(`/api/drama/episodes/${encodeURIComponent(episodeId)}/run`, payload ?? {});
+export const runDramaEpisodePipeline = (episodeId: string, payload?: { reparseScript?: boolean; skipInspect?: boolean; inspectOnly?: boolean }) => apiPost<DramaEpisode>(`/api/drama/episodes/${encodeURIComponent(episodeId)}/run`, payload ?? {});
 export const cancelDramaEpisodePipeline = (episodeId: string) => apiPost<DramaEpisode>(`/api/drama/episodes/${encodeURIComponent(episodeId)}/cancel`, {});
 export const composeDramaEpisode = (episodeId: string) => apiPost<DramaEpisode>(`/api/drama/episodes/${encodeURIComponent(episodeId)}/compose`, {}, undefined, { timeout: 600_000 });
 export const generateDramaPublishKit = (episodeId: string) => apiPost<DramaPublishKit>(`/api/drama/episodes/${encodeURIComponent(episodeId)}/publish-kit`, {}, undefined, { timeout: 180_000 });

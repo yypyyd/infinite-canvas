@@ -251,14 +251,14 @@ export default function DramaStudioPage() {
         setEpisode(updated);
     };
 
-    const handleRunPipeline = async (reparseScript = false) => {
+    const handleRunPipeline = async (reparseScript = false, inspectOnly = false) => {
         if (!episode || busyKey === "pipeline:parse" || busyKey === "pipeline:run") return;
         setBusyKey("pipeline:run");
         try {
-            await saveScriptIfDirty();
-            const updated = await runDramaEpisodePipeline(episode.id, { reparseScript });
+            if (!inspectOnly) await saveScriptIfDirty();
+            const updated = await runDramaEpisodePipeline(episode.id, { reparseScript, inspectOnly });
             setEpisode(updated);
-            message.success("已启动后台全自动流水线，关闭页面也会继续执行");
+            message.success(inspectOnly ? "已启动后台复检，不会重拍或重新配音" : "已启动后台全自动流水线，关闭页面也会继续执行");
         } catch (error) {
             message.error(error instanceof Error ? error.message : "启动失败");
         } finally {
@@ -344,6 +344,7 @@ export default function DramaStudioPage() {
         try {
             const updated = await updateDramaProject(project.id, payload);
             setProject(updated);
+            if (episode) await loadEpisode(episode.id, true);
             setProjectModalOpen(false);
             message.success("剧目设置已保存");
         } catch (error) {
@@ -385,6 +386,7 @@ export default function DramaStudioPage() {
         try {
             const updated = await updateDramaShot(shotId, payload);
             replaceShotInList(updated);
+            if (!options?.silent && updated.videoStorageKey) await loadEpisode(updated.episodeId, true);
             if (!options?.silent) message.success("分镜已保存");
         } catch (error) {
             if (options?.silent) throw error;
@@ -398,6 +400,7 @@ export default function DramaStudioPage() {
         try {
             await deleteDramaShot(shotId);
             setShots((prev) => prev.filter((s) => s.id !== shotId));
+            if (episode) await loadEpisode(episode.id, true);
             if (selectedShotId === shotId) {
                 setSelectedShotId("");
                 setPanelTab("compose");
@@ -422,6 +425,7 @@ export default function DramaStudioPage() {
                 reordered.map((s) => s.id),
             );
             setShots(saved);
+            await loadEpisode(episode.id, true);
         } catch (error) {
             message.error(error instanceof Error ? error.message : "调序失败");
         }
@@ -432,7 +436,12 @@ export default function DramaStudioPage() {
         try {
             const updated = await fn();
             replaceShotInList(updated);
-            message.success(okMsg);
+            if (key.startsWith("ins:") && updated.inspectStatus !== "passed") {
+                message.warning(updated.inspectSummary || "质检未通过，请查看分镜详情");
+            } else {
+                message.success(okMsg);
+            }
+            if (updated.videoStorageKey) await loadEpisode(updated.episodeId, true);
         } catch (error) {
             message.error(error instanceof Error ? error.message : "操作失败");
         } finally {
@@ -557,7 +566,10 @@ export default function DramaStudioPage() {
     }
 
     const isRunning = episode?.status === "running";
-    const curStageIdx = episode ? stageIndex(episode.pipelineStage) : -1;
+    const pendingChecks = shots.filter((s) => s.videoStorageKey && (s.inspectStatus !== "passed" || s.status !== "ready"));
+    const missingVideos = shots.filter((s) => !s.videoStorageKey).length;
+    const needReview = !isRunning && (pendingChecks.length > 0 || (missingVideos > 0 && shots.length > missingVideos));
+    const curStageIdx = needReview ? stageIndex(missingVideos ? "videos" : "inspect") : episode ? stageIndex(episode.pipelineStage) : -1;
 
     return (
         <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
@@ -580,7 +592,7 @@ export default function DramaStudioPage() {
                 {episode ? (
                     <div className="hidden items-center gap-1 xl:flex">
                         {PIPELINE_STEPS.map((step, idx) => {
-                            const done = curStageIdx > idx || episode.pipelineStage === "done";
+                            const done = curStageIdx > idx;
                             const active = isRunning && curStageIdx === idx;
                             return (
                                 <div key={step.key} className="flex items-center gap-1">
@@ -748,10 +760,10 @@ export default function DramaStudioPage() {
                     {episode ? (
                         <>
                             {/* Live Pipeline Status Banner */}
-                            {episode.status === "running" || episode.pipelineError || episode.pipelineMessage ? (
+                            {episode.status === "running" || episode.pipelineError || episode.pipelineMessage || needReview ? (
                                 <div
                                     className={cn(
-                                        "flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs",
+                                        "flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs",
                                         episode.status === "running"
                                             ? "border-primary/40 bg-primary/10 text-foreground"
                                             : episode.status === "failed"
@@ -762,13 +774,25 @@ export default function DramaStudioPage() {
                                     <div className="flex min-w-0 items-center gap-2">
                                         {episode.status === "running" ? (
                                             <Loader2 className="size-4 shrink-0 animate-spin text-primary" />
-                                        ) : episode.status === "failed" ? (
-                                            <AlertCircle className="size-4 shrink-0" />
+                                        ) : episode.status === "failed" || needReview || episode.status === "cancelled" ? (
+                                            <AlertCircle className="size-4 shrink-0 text-amber-500" />
                                         ) : (
                                             <CheckCircle2 className="size-4 shrink-0 text-emerald-500" />
                                         )}
-                                        <span className="truncate">{episode.pipelineError || episode.pipelineMessage}</span>
+                                        <span className="break-words">
+                                            {episode.pipelineError ||
+                                                (needReview
+                                                    ? `质检通过 ${shots.length - missingVideos - pendingChecks.length}/${shots.length} 镜 · ${pendingChecks.length} 镜待复核${missingVideos ? ` · ${missingVideos} 镜缺视频` : ""}`
+                                                    : episode.pipelineMessage)}
+                                        </span>
                                     </div>
+                                    {needReview && pendingChecks.length > 0 ? (
+                                        <Tooltip title="仅核对未通过且未锁定的镜头，不生成图片、视频或配音。视觉模型按现有配置计费。">
+                                            <Button size="small" icon={<RefreshCw className="size-3.5" />} disabled={!!busyKey || pendingChecks.every((s) => s.locked)} onClick={() => void handleRunPipeline(false, true)}>
+                                                仅重试质检
+                                            </Button>
+                                        </Tooltip>
+                                    ) : null}
                                     {episode.status === "running" ? <span className="shrink-0 text-[11px] opacity-75">后台执行中 · 可放心关闭页面</span> : null}
                                 </div>
                             ) : null}
@@ -922,7 +946,8 @@ export default function DramaStudioPage() {
                                                             ) : null}
                                                             {shot.status === "failed" ? <Tag color="error">失败</Tag> : null}
                                                             {shot.inspectStatus === "passed" ? <Tag color="success">{shot.inspectVerdict === "trim" ? "已裁切" : "质检通过"}</Tag> : null}
-                                                            {shot.inspectStatus === "needs_revision" ? <Tag color="warning">建议重拍</Tag> : null}
+                                                            {shot.inspectStatus === "needs_revision" ? <Tag color="warning">{shot.inspectVerdict === "review_audio" ? "核对声音" : "需返工"}</Tag> : null}
+                                                            {shot.videoStorageKey && (!shot.inspectStatus || shot.inspectStatus === "unavailable") ? <Tag color="warning">{shot.inspectStatus === "unavailable" ? "质检未完成" : "待质检"}</Tag> : null}
                                                         </div>
 
                                                         <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
@@ -970,6 +995,7 @@ export default function DramaStudioPage() {
                                                         </p>
                                                     ) : null}
                                                     {shot.errorMessage ? <p className="m-0 text-xs text-destructive">{shot.errorMessage}</p> : null}
+                                                    {shot.inspectSummary && shot.inspectStatus !== "passed" ? <p className="m-0 line-clamp-2 text-xs leading-relaxed text-muted-foreground">{shot.inspectSummary}</p> : null}
 
                                                     {/* Bottom Action Bar */}
                                                     <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-1" onClick={(e) => e.stopPropagation()}>

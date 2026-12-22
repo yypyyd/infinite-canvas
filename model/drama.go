@@ -13,6 +13,7 @@ type DramaEpisodeStatus string
 const (
 	DramaEpisodeStatusDraft     DramaEpisodeStatus = "draft"
 	DramaEpisodeStatusRunning   DramaEpisodeStatus = "running"
+	DramaEpisodeStatusReview    DramaEpisodeStatus = "review"
 	DramaEpisodeStatusCompleted DramaEpisodeStatus = "completed"
 	DramaEpisodeStatusFailed    DramaEpisodeStatus = "failed"
 	DramaEpisodeStatusCancelled DramaEpisodeStatus = "cancelled"
@@ -139,6 +140,7 @@ type DramaEpisode struct {
 	PipelineMessage    string             `json:"pipelineMessage" gorm:"type:text"`
 	PipelineError      string             `json:"pipelineError" gorm:"type:text"`
 	PipelineRunID      string             `json:"pipelineRunId" gorm:"index"`
+	PipelineMode       string             `json:"-"`
 	PipelineLeaseToken string             `json:"-" gorm:"index"`
 	PipelineLeaseAt    string             `json:"-" gorm:"index"`
 	BGMStorageKey      string             `json:"bgmStorageKey"`
@@ -148,6 +150,7 @@ type DramaEpisode struct {
 	ComposedDurationMS int                `json:"composedDurationMs"`
 	ShotCount          int                `json:"shotCount" gorm:"-"`
 	ReadyShotCount     int                `json:"readyShotCount" gorm:"-"`
+	PassedShotCount    int                `json:"passedShotCount" gorm:"-"`
 	CreatedAt          string             `json:"createdAt"`
 	UpdatedAt          string             `json:"updatedAt"`
 }
@@ -166,6 +169,8 @@ type DramaShot struct {
 	PropAssetIDs          []string            `json:"propAssetIds" gorm:"-"`
 	SpeakerAssetID        string              `json:"speakerAssetId"`
 	DialogueMode          string              `json:"dialogueMode"` // onscreen | voiceover
+	DialogueStartSec      float64             `json:"dialogueStartSec"`
+	EndState              string              `json:"endState" gorm:"type:text"`
 	ContinueFromPrev      bool                `json:"continueFromPrev"`
 	DurationSec           int                 `json:"durationSec"`
 	CameraMove            string              `json:"cameraMove"`
@@ -185,6 +190,8 @@ type DramaShot struct {
 	TrimEndSec            *float64            `json:"trimEndSec,omitempty"`
 	SubtitlesJSON         string              `json:"-" gorm:"type:text"`
 	Subtitles             []DramaSubtitleLine `json:"subtitles" gorm:"-"`
+	ManualSubtitles       bool                `json:"manualSubtitles"`
+	InspectBasis          string              `json:"-"`
 	InspectStatus         string              `json:"inspectStatus"`
 	InspectVerdict        string              `json:"inspectVerdict"`
 	InspectSummary        string              `json:"inspectSummary" gorm:"type:text"`

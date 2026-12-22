@@ -40,6 +40,8 @@ function responseHeaders(response: Response) {
 function shouldCompress(request: NextRequest, response: Response) {
     if (request.method === "HEAD" || response.status === 204 || response.status === 304) return false;
     if (!/\bgzip\b/i.test(request.headers.get("accept-encoding") || "")) return false;
+    if (response.headers.get("x-accel-buffering")?.toLowerCase() === "no") return false;
+    if (/\bno-transform\b/i.test(response.headers.get("cache-control") || "")) return false;
     const contentType = response.headers.get("content-type") || "";
     return /^application\/json\b/i.test(contentType) && !response.headers.has("content-range");
 }

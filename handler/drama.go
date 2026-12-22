@@ -142,7 +142,7 @@ func ParseDramaEpisodeScript(w http.ResponseWriter, r *http.Request, episodeID s
 		detail, err := service.ParseDramaEpisodeScript(r.Context(), user, episodeID, input.ReplaceUnlocked)
 		done <- parseOutcome{detail: detail, err: err}
 	}()
-	ticker := time.NewTicker(20 * time.Second)
+	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {

@@ -230,12 +230,7 @@ export function AccessAndRegistrationSettingsEditor() {
                     </Space>
                 }
             >
-                <Alert
-                    className="mb-4"
-                    type="info"
-                    showIcon
-                    message="实扣算力 = 定价规则（含分组/专属折扣）× 渠道倍率；倍率为 0 时真正免费并跳过最低扣费；单个用户可在「用户管理」中单独覆盖。"
-                />
+                <Alert className="mb-4" type="info" showIcon message="实扣算力 = 定价规则（含分组/专属折扣）× 渠道倍率；倍率为 0 时真正免费并跳过最低扣费；单个用户可在「用户管理」中单独覆盖。" />
                 <Row gutter={16}>
                     <Col xs={24} md={8}>
                         <Form.Item

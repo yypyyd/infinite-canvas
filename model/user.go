@@ -23,27 +23,27 @@ type UserNumberSequence struct {
 
 // User 系统用户。
 type User struct {
-	PublicID        *int64     `json:"publicId" gorm:"uniqueIndex"`
-	ID              string     `json:"id" gorm:"primaryKey"`
-	Username        string     `json:"username" gorm:"uniqueIndex"`
-	Password        string     `json:"password,omitempty"`
-	TokenVersion    int64      `json:"-" gorm:"not null;default:1"`
-	Email           string     `json:"email" gorm:"index"`
-	EmailKey        *string    `json:"-" gorm:"uniqueIndex"`
-	DisplayName     string     `json:"displayName"`
-	AvatarURL       string     `json:"avatarUrl"`
-	OrganizationID  string     `json:"organizationId" gorm:"index"`
-	Role            UserRole   `json:"role"`
-	Group           string     `json:"group"`
-	BalanceCents    int64      `json:"balanceCents" gorm:"not null;default:0"`
-	Credits         int        `json:"credits"`
-	ReservedCredits int        `json:"-" gorm:"not null;default:0"`
-	AffCode         string     `json:"affCode" gorm:"uniqueIndex"`
-	AffCount        int        `json:"affCount"`
-	InviterID       string     `json:"inviterId"`
-	GithubID        string     `json:"githubId"`
-	LinuxDoID       string     `json:"linuxDoId" gorm:"index"`
-	WechatID        string     `json:"wechatId"`
+	PublicID           *int64     `json:"publicId" gorm:"uniqueIndex"`
+	ID                 string     `json:"id" gorm:"primaryKey"`
+	Username           string     `json:"username" gorm:"uniqueIndex"`
+	Password           string     `json:"password,omitempty"`
+	TokenVersion       int64      `json:"-" gorm:"not null;default:1"`
+	Email              string     `json:"email" gorm:"index"`
+	EmailKey           *string    `json:"-" gorm:"uniqueIndex"`
+	DisplayName        string     `json:"displayName"`
+	AvatarURL          string     `json:"avatarUrl"`
+	OrganizationID     string     `json:"organizationId" gorm:"index"`
+	Role               UserRole   `json:"role"`
+	Group              string     `json:"group"`
+	BalanceCents       int64      `json:"balanceCents" gorm:"not null;default:0"`
+	Credits            int        `json:"credits"`
+	ReservedCredits    int        `json:"-" gorm:"not null;default:0"`
+	AffCode            string     `json:"affCode" gorm:"uniqueIndex"`
+	AffCount           int        `json:"affCount"`
+	InviterID          string     `json:"inviterId"`
+	GithubID           string     `json:"githubId"`
+	LinuxDoID          string     `json:"linuxDoId" gorm:"index"`
+	WechatID           string     `json:"wechatId"`
 	Status             UserStatus `json:"status"`
 	WebBillingRatio    *float64   `json:"webBillingRatio,omitempty"`
 	APIKeyBillingRatio *float64   `json:"apiKeyBillingRatio,omitempty"`
@@ -51,9 +51,9 @@ type User struct {
 	WebConcurrency     *int       `json:"webConcurrency,omitempty"`
 	APIKeyConcurrency  *int       `json:"apiKeyConcurrency,omitempty"`
 	LastLoginAt        string     `json:"lastLoginAt"`
-	Extra           string     `json:"extra" gorm:"type:text"`
-	CreatedAt       string     `json:"createdAt"`
-	UpdatedAt       string     `json:"updatedAt"`
+	Extra              string     `json:"extra" gorm:"type:text"`
+	CreatedAt          string     `json:"createdAt"`
+	UpdatedAt          string     `json:"updatedAt"`
 }
 
 // UserList 用户分页结果。

@@ -1,7 +1,9 @@
 package repository
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/yypyyd/infinite-canvas/model"
 	"gorm.io/gorm"
@@ -56,6 +58,10 @@ func SaveUserTextProvider(item model.UserTextProvider, isCreate bool, limit int)
 			}
 			return tx.Create(&item).Error
 		}
+		encodedModels, err := json.Marshal(item.Models)
+		if err != nil {
+			return err
+		}
 		result := tx.Model(&model.UserTextProvider{}).
 			Where("user_id = ? AND id = ?", item.UserID, item.ID).
 			Updates(map[string]any{
@@ -64,7 +70,7 @@ func SaveUserTextProvider(item model.UserTextProvider, isCreate bool, limit int)
 				"base_url":          item.BaseURL,
 				"api_key_encrypted": item.APIKeyEncrypted,
 				"api_key_hint":      item.APIKeyHint,
-				"models":            item.Models,
+				"models":            string(encodedModels),
 				"enabled":           item.Enabled,
 				"updated_at":        item.UpdatedAt,
 			})
@@ -77,6 +83,34 @@ func SaveUserTextProvider(item model.UserTextProvider, isCreate bool, limit int)
 		return nil
 	})
 	return item, err
+}
+
+func repairUserTextProviderModels(db *gorm.DB) error {
+	var rows []struct {
+		ID     string
+		Models string
+	}
+	if err := db.Table("user_text_providers").Select("id, models").Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, row := range rows {
+		trimmed := strings.TrimSpace(row.Models)
+		if trimmed == "" {
+			continue
+		}
+		var parsed []string
+		if json.Unmarshal([]byte(trimmed), &parsed) == nil {
+			continue
+		}
+		fixed, err := json.Marshal([]string{trimmed})
+		if err != nil {
+			return err
+		}
+		if err := db.Table("user_text_providers").Where("id = ?", row.ID).Update("models", string(fixed)).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func DeleteUserTextProvider(userID, id string) error {

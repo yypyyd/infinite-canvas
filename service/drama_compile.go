@@ -166,6 +166,7 @@ func resolveDramaModels(user model.AuthUser, project model.DramaProject) (resolv
 		}
 		return ""
 	}
+	audioModel := resolveAvailableModalityModel(user.ID, settings, "audio", project.AudioModel, prefAI["audioModel"], firstPublic("audio"), FirstEnabledUserProviderModel(user.ID, "audio"))
 	textModel := firstPricingNonEmpty(strings.TrimSpace(project.TextModel), strings.TrimSpace(prefAI["textModel"]), firstPublic("text"), FirstEnabledUserProviderModel(user.ID, "text"))
 	visionModel, visionFallback := resolveDramaVisionModels(user.ID, textModel, settings)
 	res := resolvedDramaModels{
@@ -174,11 +175,42 @@ func resolveDramaModels(user model.AuthUser, project model.DramaProject) (resolv
 		VisionFallbackModel: visionFallback,
 		ImageModel:          firstPricingNonEmpty(strings.TrimSpace(project.ImageModel), strings.TrimSpace(prefAI["imageModel"]), strings.TrimSpace(prefAI["model"]), firstPublic("image")),
 		VideoModel:          firstPricingNonEmpty(strings.TrimSpace(project.VideoModel), strings.TrimSpace(prefAI["videoModel"]), firstPublic("video")),
-		AudioModel:          firstPricingNonEmpty(strings.TrimSpace(project.AudioModel), strings.TrimSpace(prefAI["audioModel"]), firstPublic("audio"), FirstEnabledUserProviderModel(user.ID, "audio")),
+		AudioModel:          audioModel,
 		AudioVoice:          firstPricingNonEmpty(strings.TrimSpace(prefAI["audioVoice"]), "alloy"),
 		Settings:            settings,
 	}
 	return res, nil
+}
+
+func resolveAvailableModalityModel(userID string, settings model.PublicSetting, modality string, candidates ...string) string {
+	byokModels := ListEnabledUserProviderModels(userID, modality)
+	isPublicAvailable := func(id string) bool {
+		if len(settings.ModelChannel.Models) == 0 {
+			return len(settings.ModelChannel.AvailableModels) > 0 && slices.Contains(settings.ModelChannel.AvailableModels, id)
+		}
+		for _, item := range settings.ModelChannel.Models {
+			if item.Enabled && item.Modality == modality && item.ID == id && (len(settings.ModelChannel.AvailableModels) == 0 || slices.Contains(settings.ModelChannel.AvailableModels, item.ID)) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, raw := range candidates {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if IsUserTextModelID(id) {
+			if slices.Contains(byokModels, id) {
+				return id
+			}
+			continue
+		}
+		if isPublicAvailable(id) {
+			return id
+		}
+	}
+	return ""
 }
 
 func dramaVideoModelFamily(modelID string) string {

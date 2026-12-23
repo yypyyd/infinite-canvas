@@ -259,8 +259,14 @@ export function TextProviderSection() {
                     setEditorOpen(false);
                     setEditing(null);
                 }}
-                onSaved={(saved) => {
+                onSaved={(saved, isCreate) => {
                     syncProviders((current) => (current.some((item) => item.id === saved.id) ? current.map((item) => (item.id === saved.id ? saved : item)) : [...current, saved]));
+                    if (saved.enabled && saved.models?.length && normalizeUserProviderModality(saved.modality) === "audio") {
+                        const cur = useConfigStore.getState().config.audioModel.trim();
+                        if (isCreate || !cur || !effectiveConfig.audioModels.includes(cur)) {
+                            updateConfig("audioModel", formatUserTextModelId(saved.id, saved.models[0]));
+                        }
+                    }
                 }}
             />
         </>

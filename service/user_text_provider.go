@@ -602,12 +602,14 @@ func probeUserProviderChatCompletion(ctx context.Context, client *http.Client, b
 }
 
 func probeUserProviderAudioSpeech(ctx context.Context, client *http.Client, baseURL, apiKey, modelName string) error {
-	payload, err := json.Marshal(map[string]any{
+	bodyMap := map[string]any{
 		"model":           modelName,
 		"input":           "你好",
 		"voice":           "alloy",
 		"response_format": "mp3",
-	})
+	}
+	AdaptAudioSpeechPayload(baseURL, modelName, bodyMap)
+	payload, err := json.Marshal(bodyMap)
 	if err != nil {
 		return err
 	}
@@ -863,4 +865,81 @@ func newUserTextProviderID() (string, error) {
 		return "", err
 	}
 	return "utp_" + hex.EncodeToString(buf), nil
+}
+
+var siliconFlowPresetVoices = map[string]bool{
+	"alex": true, "benjamin": true, "charles": true, "david": true,
+	"anna": true, "bella": true, "claire": true, "diana": true,
+}
+
+var openAIToSiliconFlowVoice = map[string]string{
+	"alloy": "alex", "cedar": "alex",
+	"onyx": "benjamin", "ash": "benjamin",
+	"echo": "charles", "verse": "charles",
+	"fable": "david",
+	"nova":  "anna",
+	"coral": "bella",
+	"sage":  "claire", "ballad": "claire",
+	"shimmer": "diana", "marin": "diana",
+}
+
+func isSiliconFlowAudioSpeech(baseURL, modelName string) bool {
+	lowerModel := strings.ToLower(strings.TrimSpace(modelName))
+	if strings.HasPrefix(lowerModel, "funaudiollm/cosyvoice") || strings.HasPrefix(lowerModel, "fnlp/moss-ttsd") {
+		return true
+	}
+	if parsed, err := url.Parse(strings.TrimSpace(baseURL)); err == nil {
+		host := strings.ToLower(parsed.Hostname())
+		if host == "siliconflow.cn" || strings.HasSuffix(host, ".siliconflow.cn") || host == "siliconflow.com" || strings.HasSuffix(host, ".siliconflow.com") {
+			return true
+		}
+	}
+	return false
+}
+
+// AdaptAudioSpeechPayload 适配硅基流动等 OpenAI 兼容 TTS 上游的参数差异（模型前缀音色与移除不支持字段）。
+func AdaptAudioSpeechPayload(baseURL, modelName string, payload map[string]any) {
+	if payload == nil || !isSiliconFlowAudioSpeech(baseURL, modelName) {
+		return
+	}
+	trimmedModel := strings.TrimSpace(modelName)
+	rawVoice := strings.TrimSpace(fmt.Sprint(payload["voice"]))
+	if rawVoice == "<nil>" {
+		rawVoice = ""
+	}
+	if !strings.HasPrefix(rawVoice, "speech:") && !strings.Contains(rawVoice, ":") {
+		lowerVoice := strings.ToLower(rawVoice)
+		preset := "alex"
+		if siliconFlowPresetVoices[lowerVoice] {
+			preset = lowerVoice
+		} else if mapped, ok := openAIToSiliconFlowVoice[lowerVoice]; ok {
+			preset = mapped
+		}
+		if trimmedModel != "" {
+			payload["voice"] = trimmedModel + ":" + preset
+		} else {
+			payload["voice"] = preset
+		}
+	}
+	delete(payload, "instructions")
+	if rawFmt := strings.ToLower(strings.TrimSpace(fmt.Sprint(payload["response_format"]))); rawFmt == "aac" || rawFmt == "flac" {
+		payload["response_format"] = "mp3"
+	}
+}
+
+// AdaptAudioSpeechRequestBody 对 /audio/speech JSON 请求体执行上游协议参数适配。
+func AdaptAudioSpeechRequestBody(baseURL, modelName string, body []byte, contentType string) ([]byte, string) {
+	if !isSiliconFlowAudioSpeech(baseURL, modelName) || len(body) == 0 {
+		return body, contentType
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil || payload == nil {
+		return body, contentType
+	}
+	AdaptAudioSpeechPayload(baseURL, modelName, payload)
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return body, contentType
+	}
+	return encoded, "application/json"
 }

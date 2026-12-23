@@ -106,18 +106,23 @@ export function AppConfigModal() {
     };
 
     const handleProviderSaved = (saved: UserTextProvider, isCreate: boolean) => {
-        if (!isCreate || !saved.enabled || !saved.models?.length) return;
+        if (!saved.enabled || !saved.models?.length) return;
         const firstModelId = formatUserTextModelId(saved.id, saved.models[0]);
         const modality = normalizeUserProviderModality(saved.modality);
         if (modality === "audio") {
-            updateConfig("audioModel", firstModelId);
-        } else {
+            if (isCreate || !config.audioModel.trim() || !modelConfig.audioModels.includes(config.audioModel)) {
+                updateConfig("audioModel", firstModelId);
+            }
+        } else if (isCreate || !config.textModel.trim() || !modelConfig.textModels.includes(config.textModel)) {
             updateConfig("textModel", firstModelId);
             updateConfig("model", firstModelId);
         }
     };
 
     const finishConfig = () => {
+        if (modelConfig.audioModel && modelConfig.audioModel !== config.audioModel) {
+            updateConfig("audioModel", modelConfig.audioModel);
+        }
         setConfigDialogOpen(false);
         if (!modelConfig.imageModel.trim() || !modelConfig.videoModel.trim() || !modelConfig.textModel.trim()) return;
         message.success(shouldPromptContinue ? "配置已保存，请继续刚才的请求" : "配置已保存");

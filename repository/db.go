@@ -197,6 +197,9 @@ func DB() (*gorm.DB, error) {
 		if dbErr == nil {
 			dbErr = deleteOtherPromptCategories(db)
 		}
+		if dbErr == nil {
+			dbErr = repairUserTextProviderModels(db)
+		}
 	})
 	return db, dbErr
 }

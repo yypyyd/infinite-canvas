@@ -732,6 +732,9 @@ func buildAIUpstreamRequest(r *http.Request, path string, body []byte, contentTy
 		return nil, err
 	}
 	isUserBYOK := service.IsUserTextChannel(selection.Channel)
+	if path == "/audio/speech" {
+		body, contentType = service.AdaptAudioSpeechRequestBody(selection.Channel.BaseURL, selection.Model.UpstreamModel, body, contentType)
+	}
 	var request *http.Request
 	if isUserBYOK {
 		request, err = http.NewRequestWithContext(r.Context(), http.MethodPost, service.BuildUserTextProviderURL(selection.Channel.BaseURL, path), bytes.NewReader(body))

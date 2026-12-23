@@ -361,18 +361,14 @@ func executeAgentAudioGenerate(ctx context.Context, user model.AuthUser, run mod
 	if err != nil {
 		return nil, err
 	}
-	modelName := firstPricingNonEmpty(strings.TrimSpace(input.Model), strings.TrimSpace(canvas.Defaults["audioModel"]))
-	if modelName == "" {
-		for _, item := range settings.ModelChannel.Models {
-			if item.Enabled && item.Modality == "audio" {
-				modelName = item.ID
-				break
-			}
+	firstPublicAudio := ""
+	for _, item := range settings.ModelChannel.Models {
+		if item.Enabled && item.Modality == "audio" {
+			firstPublicAudio = item.ID
+			break
 		}
 	}
-	if modelName == "" {
-		modelName = FirstEnabledUserProviderModel(user.ID, "audio")
-	}
+	modelName := resolveAvailableModalityModel(user.ID, settings, "audio", input.Model, canvas.Defaults["audioModel"], firstPublicAudio, FirstEnabledUserProviderModel(user.ID, "audio"))
 	if modelName == "" {
 		return nil, safeMessageError{message: "当前未配置可用的音频/配音模型，请在「模型配置」中接入自有音频模型或联系管理员启用"}
 	}

@@ -153,19 +153,24 @@ func SaveUser(user model.User) (model.User, error) {
 		user.Extra = current.Extra
 		user.LastLoginAt = current.LastLoginAt
 		return tx.Model(&model.User{}).Where("id = ?", user.ID).Updates(map[string]any{
-			"username":      user.Username,
-			"email":         user.Email,
-			"email_key":     user.EmailKey,
-			"display_name":  user.DisplayName,
-			"password":      user.Password,
-			"role":          user.Role,
-			"group":         user.Group,
-			"status":        user.Status,
-			"avatar_url":    user.AvatarURL,
-			"aff_code":      user.AffCode,
-			"linux_do_id":   user.LinuxDoID,
-			"token_version": user.TokenVersion,
-			"updated_at":    user.UpdatedAt,
+			"username":              user.Username,
+			"email":                 user.Email,
+			"email_key":             user.EmailKey,
+			"display_name":          user.DisplayName,
+			"password":              user.Password,
+			"role":                  user.Role,
+			"group":                 user.Group,
+			"status":                user.Status,
+			"web_billing_ratio":     user.WebBillingRatio,
+			"api_key_billing_ratio": user.APIKeyBillingRatio,
+			"api_key_enabled":       user.APIKeyEnabled,
+			"web_concurrency":       user.WebConcurrency,
+			"api_key_concurrency":   user.APIKeyConcurrency,
+			"avatar_url":            user.AvatarURL,
+			"aff_code":              user.AffCode,
+			"linux_do_id":           user.LinuxDoID,
+			"token_version":         user.TokenVersion,
+			"updated_at":            user.UpdatedAt,
 		}).Error
 	})
 	return user, err

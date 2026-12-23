@@ -674,12 +674,23 @@ func CountActiveUsersSince(since string) (int64, error) {
 }
 
 func CountRunningAPIKeyGenerationTasks(userID string) (int64, error) {
+	return CountRunningUserGenerationTasks(userID, true)
+}
+
+func CountRunningUserGenerationTasks(userID string, viaAPIKey bool) (int64, error) {
 	db, err := DB()
 	if err != nil {
 		return 0, err
 	}
+	query := db.Model(&model.GenerationTask{}).
+		Where("user_id = ? AND status = ? AND modality IN ?", userID, model.GenerationTaskStatusRunning, []string{"image", "video"})
+	if viaAPIKey {
+		query = query.Where("api_key_id <> ''")
+	} else {
+		query = query.Where("api_key_id = '' AND batch_job_id = ''")
+	}
 	var total int64
-	err = db.Model(&model.GenerationTask{}).Where("user_id = ? AND status = ? AND api_key_id <> ''", userID, model.GenerationTaskStatusRunning).Count(&total).Error
+	err = query.Count(&total).Error
 	return total, err
 }
 

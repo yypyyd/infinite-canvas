@@ -121,11 +121,14 @@ export default function VideoPage() {
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const pricingRules = useConfigStore((state) => state.publicSettings?.modelChannel.pricingRules);
     const groupRatios = useConfigStore((state) => state.publicSettings?.modelChannel.groupRatios);
+    const apiSetting = useConfigStore((state) => state.publicSettings?.api);
     const fileMaxAgeDays = useConfigStore((state) => state.publicSettings?.fileMaxAgeDays || 0);
     const addAsset = useAssetStore((state) => state.addAsset);
     const userGroup = useUserStore((state) => state.user?.group || "default");
     const specPricing = usePricingStore((state) => state.specPricing);
     const currentGroupRatio = usePricingStore((state) => state.groupRatio);
+    const channelRatio = usePricingStore((state) => state.channelRatio) ?? apiSetting?.webBillingRatio;
+    const videoChannelRatio = usePricingStore((state) => state.videoChannelRatio) ?? apiSetting?.webVideoBillingRatio ?? apiSetting?.webBillingRatio;
     const historyOwnerId = useUserStore((state) => (state.user ? workspaceOwnerId(state.user.id, state.user.organizationId) : "guest"));
     const [prompt, setPrompt] = useState("");
     const [references, setReferences] = useState<ReferenceImage[]>([]);
@@ -161,6 +164,8 @@ export default function VideoPage() {
         pricingRules,
         specPricing,
         currentGroupRatio,
+        channelRatio,
+        videoChannelRatio,
         groupRatios,
         userGroup,
         model,

@@ -354,7 +354,11 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 			Fail(w, err.Error())
 			return
 		}
-		pricingResolver, err := service.NewPricingResolver(user.ID, user.Group)
+		pricingChannel := service.PricingChannelWeb
+		if service.APIKeyIDFromContext(r.Context()) != "" {
+			pricingChannel = service.PricingChannelAPIKey
+		}
+		pricingResolver, err := service.NewPricingResolverForChannel(user.ID, user.Group, pricingChannel)
 		if err != nil {
 			log.Printf("AI proxy load pricing failed: model=%s path=%s err=%v", requestMeta.ModelName, path, err)
 			FailError(w, err)

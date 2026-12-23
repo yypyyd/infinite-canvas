@@ -10,7 +10,11 @@ import (
 	"github.com/yypyyd/infinite-canvas/repository"
 )
 
-const MaxUserPricingDiscounts = 500
+const (
+	MaxUserPricingDiscounts    = 500
+	defaultChannelBillingRatio = 1.0
+	maxChannelBillingRatio     = 10.0
+)
 
 type PricingSource string
 
@@ -18,6 +22,13 @@ const (
 	PricingSourceUserSpec PricingSource = "user_spec"
 	PricingSourceGroup    PricingSource = "group"
 	PricingSourceDefault  PricingSource = "default"
+)
+
+type PricingChannel string
+
+const (
+	PricingChannelWeb    PricingChannel = "web"
+	PricingChannelAPIKey PricingChannel = "api_key"
 )
 
 type PricingResult struct {
@@ -29,20 +40,43 @@ type PricingResult struct {
 
 // PricingResolver keeps the settings and user discounts used by one request together.
 type PricingResolver struct {
-	modelChannel model.PublicModelChannelSetting
-	userGroup    string
-	discounts    map[string]model.UserPricingDiscount
+	modelChannel      model.PublicModelChannelSetting
+	userGroup         string
+	channel           PricingChannel
+	channelRatio      float64
+	videoChannelRatio float64
+	discounts         map[string]model.UserPricingDiscount
 }
 
 func NewPricingResolver(userID string, userGroup string) (*PricingResolver, error) {
+	return NewPricingResolverForChannel(userID, userGroup, PricingChannelWeb)
+}
+
+func NewPricingResolverForChannel(userID string, userGroup string, channel PricingChannel) (*PricingResolver, error) {
 	settings, err := repository.GetSettings()
 	if err != nil {
 		return nil, err
 	}
+	public := normalizePublicSetting(settings.Public)
+	if channel != PricingChannelAPIKey {
+		channel = PricingChannelWeb
+	}
+	var user *model.User
+	if trimmedID := strings.TrimSpace(userID); trimmedID != "" {
+		if saved, ok, getErr := repository.GetUserByID(trimmedID); getErr != nil {
+			return nil, getErr
+		} else if ok {
+			user = &saved
+		}
+	}
+	chRatio, videoChRatio := resolveChannelBillingRatios(public.API, user, channel)
 	resolver := &PricingResolver{
-		modelChannel: normalizePublicSetting(settings.Public).ModelChannel,
-		userGroup:    normalizePricingToken(userGroup),
-		discounts:    map[string]model.UserPricingDiscount{},
+		modelChannel:      public.ModelChannel,
+		userGroup:         normalizePricingToken(userGroup),
+		channel:           channel,
+		channelRatio:      chRatio,
+		videoChannelRatio: videoChRatio,
+		discounts:         map[string]model.UserPricingDiscount{},
 	}
 	if resolver.userGroup == "" {
 		resolver.userGroup = "default"
@@ -72,17 +106,27 @@ func (resolver *PricingResolver) Resolve(request PricingRequest) (PricingResult,
 		return PricingResult{}, safeMessageError{message: "该模型或当前规格未设置价格"}
 	}
 	groupRatio, source := resolver.groupRatio()
-	effectiveRatio := groupRatio
+	baseRatio := groupRatio
 	var userSpecRatio *float64
 	key := pricingSpecKey(rule.Model, rule.Modality, rule.Operation, rule.Unit, rule.ResolutionTier)
 	if discount, exists := resolver.discounts[key]; exists && validPricingRatio(discount.Ratio) {
-		effectiveRatio, source = discount.Ratio, PricingSourceUserSpec
-		userSpecRatio = &effectiveRatio
+		baseRatio, source = discount.Ratio, PricingSourceUserSpec
+		val := discount.Ratio
+		userSpecRatio = &val
 	}
-	credits := calculateRuleCredits(rule, request.Quantity, effectiveRatio)
-	if rule.MinCredits > credits {
-		credits = rule.MinCredits
+	chRatio := resolver.ChannelRatioForModality(rule.Modality)
+	effectiveRatio := roundPricingRatio(baseRatio * chRatio)
+	var credits int
+	if effectiveRatio <= 0 {
+		effectiveRatio = 0
+		credits = 0
+	} else {
+		credits = calculateRuleCredits(rule, request.Quantity, effectiveRatio)
+		if rule.MinCredits > credits {
+			credits = rule.MinCredits
+		}
 	}
+	chRatioCopy := chRatio
 	snapshot := model.PricingSnapshot{
 		Model:           rule.Model,
 		Modality:        rule.Modality,
@@ -99,6 +143,8 @@ func (resolver *PricingResolver) Resolve(request PricingRequest) (PricingResult,
 		UserGroup:       resolver.userGroup,
 		GroupRatio:      groupRatio,
 		UserSpecRatio:   userSpecRatio,
+		Channel:         string(resolver.channel),
+		ChannelRatio:    &chRatioCopy,
 		EffectiveRatio:  effectiveRatio,
 		Source:          string(source),
 		Credits:         credits,
@@ -113,6 +159,101 @@ func (resolver *PricingResolver) Group() string {
 func (resolver *PricingResolver) BaseGroupRatio() float64 {
 	ratio, _ := resolver.groupRatio()
 	return ratio
+}
+
+func (resolver *PricingResolver) Channel() PricingChannel {
+	return resolver.channel
+}
+
+func (resolver *PricingResolver) ChannelRatio() float64 {
+	return resolver.channelRatio
+}
+
+func (resolver *PricingResolver) VideoChannelRatio() float64 {
+	return resolver.videoChannelRatio
+}
+
+func (resolver *PricingResolver) ChannelRatioForModality(modality string) float64 {
+	if normalizePricingToken(modality) == "video" {
+		return resolver.videoChannelRatio
+	}
+	return resolver.channelRatio
+}
+
+func resolveChannelBillingRatios(api model.PublicAPISetting, user *model.User, channel PricingChannel) (float64, float64) {
+	if channel == PricingChannelAPIKey {
+		ratio := defaultChannelBillingRatio
+		if api.APIKeyBillingRatio != nil {
+			ratio = clampChannelBillingRatio(*api.APIKeyBillingRatio)
+		}
+		if user != nil && user.APIKeyBillingRatio != nil {
+			ratio = clampChannelBillingRatio(*user.APIKeyBillingRatio)
+		}
+		return ratio, ratio
+	}
+	webRatio := defaultChannelBillingRatio
+	if api.WebBillingRatio != nil {
+		webRatio = clampChannelBillingRatio(*api.WebBillingRatio)
+	}
+	videoRatio := webRatio
+	if api.WebVideoBillingRatio != nil {
+		videoRatio = clampChannelBillingRatio(*api.WebVideoBillingRatio)
+	}
+	if user != nil && user.WebBillingRatio != nil {
+		webRatio = clampChannelBillingRatio(*user.WebBillingRatio)
+		videoRatio = webRatio
+	}
+	return webRatio, videoRatio
+}
+
+func roundPricingRatio(ratio float64) float64 {
+	if math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio <= 0 {
+		return 0
+	}
+	return math.Round(ratio*10000) / 10000
+}
+
+func clampChannelBillingRatio(ratio float64) float64 {
+	if math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio < 0 {
+		return 0
+	}
+	if ratio > maxChannelBillingRatio {
+		return maxChannelBillingRatio
+	}
+	return roundPricingRatio(ratio)
+}
+
+func validateChannelBillingRatio(ratio float64, label string) (float64, error) {
+	if math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio < 0 || ratio > maxChannelBillingRatio {
+		return 0, safeMessageError{message: label + "必须在 0 到 10 之间（0 表示免费）"}
+	}
+	return roundPricingRatio(ratio), nil
+}
+
+func normalizePublicAPISetting(setting model.PublicAPISetting) model.PublicAPISetting {
+	setting.KeyConcurrency = apiKeyConcurrency(setting)
+	webConc := webConcurrency(setting)
+	setting.WebConcurrency = &webConc
+	apiEnabled := true
+	if setting.APIKeyEnabled != nil {
+		apiEnabled = *setting.APIKeyEnabled
+	}
+	setting.APIKeyEnabled = &apiEnabled
+	webRatio := defaultChannelBillingRatio
+	if setting.WebBillingRatio != nil {
+		webRatio = clampChannelBillingRatio(*setting.WebBillingRatio)
+	}
+	setting.WebBillingRatio = &webRatio
+	if setting.WebVideoBillingRatio != nil {
+		videoRatio := clampChannelBillingRatio(*setting.WebVideoBillingRatio)
+		setting.WebVideoBillingRatio = &videoRatio
+	}
+	apiKeyRatio := defaultChannelBillingRatio
+	if setting.APIKeyBillingRatio != nil {
+		apiKeyRatio = clampChannelBillingRatio(*setting.APIKeyBillingRatio)
+	}
+	setting.APIKeyBillingRatio = &apiKeyRatio
+	return setting
 }
 
 // ResolveAll returns one quantity-one result for every enabled exact pricing specification.

@@ -43,7 +43,7 @@ func EstimateVideoRenderPricing(userID, userGroup string, durationMs int, output
 	if err != nil {
 		return videoRenderFallbackPricing(request, seconds), nil
 	}
-	if result.Credits < 1 {
+	if result.Credits < 1 && result.EffectiveRatio > 0 {
 		return videoRenderFallbackPricing(request, seconds), nil
 	}
 	return result, nil

@@ -29,14 +29,19 @@ type sendEmailCodeRequest struct {
 }
 
 type saveUserRequest struct {
-	ID          string           `json:"id"`
-	Username    string           `json:"username"`
-	Password    string           `json:"password"`
-	Email       string           `json:"email"`
-	DisplayName string           `json:"displayName"`
-	Role        model.UserRole   `json:"role"`
-	Group       string           `json:"group"`
-	Status      model.UserStatus `json:"status"`
+	ID                 string           `json:"id"`
+	Username           string           `json:"username"`
+	Password           string           `json:"password"`
+	Email              string           `json:"email"`
+	DisplayName        string           `json:"displayName"`
+	Role               model.UserRole   `json:"role"`
+	Group              string           `json:"group"`
+	Status             model.UserStatus `json:"status"`
+	WebBillingRatio    *float64         `json:"webBillingRatio"`
+	APIKeyBillingRatio *float64         `json:"apiKeyBillingRatio"`
+	APIKeyEnabled      *bool            `json:"apiKeyEnabled"`
+	WebConcurrency     *int             `json:"webConcurrency"`
+	APIKeyConcurrency  *int             `json:"apiKeyConcurrency"`
 }
 
 type adjustUserCreditsRequest struct {
@@ -219,13 +224,18 @@ func AdminSaveUser(w http.ResponseWriter, r *http.Request) {
 	var request saveUserRequest
 	_ = json.NewDecoder(r.Body).Decode(&request)
 	user, err := service.SaveUser(model.User{
-		ID:          request.ID,
-		Username:    request.Username,
-		Email:       request.Email,
-		DisplayName: request.DisplayName,
-		Role:        request.Role,
-		Group:       request.Group,
-		Status:      request.Status,
+		ID:                 request.ID,
+		Username:           request.Username,
+		Email:              request.Email,
+		DisplayName:        request.DisplayName,
+		Role:               request.Role,
+		Group:              request.Group,
+		Status:             request.Status,
+		WebBillingRatio:    request.WebBillingRatio,
+		APIKeyBillingRatio: request.APIKeyBillingRatio,
+		APIKeyEnabled:      request.APIKeyEnabled,
+		WebConcurrency:     request.WebConcurrency,
+		APIKeyConcurrency:  request.APIKeyConcurrency,
 	}, request.Password)
 	if err != nil {
 		FailError(w, err)

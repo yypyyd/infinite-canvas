@@ -426,11 +426,38 @@ func SaveUser(user model.User, password string) (model.User, error) {
 	if isCreate && user.Password == "" {
 		return user, safeMessageError{message: "密码不能为空"}
 	}
+	if err := validateUserChannelOverrides(&user); err != nil {
+		return user, err
+	}
 	user.UpdatedAt = now()
 	user.Group = normalizeUserGroup(user.Group)
 	user, err := repository.SaveUser(user)
 	user.Password = ""
 	return user, err
+}
+
+func validateUserChannelOverrides(user *model.User) error {
+	if user.WebBillingRatio != nil {
+		val, err := validateChannelBillingRatio(*user.WebBillingRatio, "网页端计费倍率")
+		if err != nil {
+			return err
+		}
+		user.WebBillingRatio = &val
+	}
+	if user.APIKeyBillingRatio != nil {
+		val, err := validateChannelBillingRatio(*user.APIKeyBillingRatio, "API Key 计费倍率")
+		if err != nil {
+			return err
+		}
+		user.APIKeyBillingRatio = &val
+	}
+	if user.WebConcurrency != nil && (*user.WebConcurrency < 0 || *user.WebConcurrency > maxUserConcurrency) {
+		return safeMessageError{message: "网页端并发上限必须在 0 到 1000 之间（0 表示不限制）"}
+	}
+	if user.APIKeyConcurrency != nil && (*user.APIKeyConcurrency < 0 || *user.APIKeyConcurrency > maxUserConcurrency) {
+		return safeMessageError{message: "API Key 并发上限必须在 0 到 1000 之间（0 表示不限制）"}
+	}
+	return nil
 }
 
 func AdjustUserCredits(id string, credits int) (model.User, error) {

@@ -50,7 +50,14 @@ const emptySettings: AdminSettings = {
         access: { blockChina: false },
         announcements: { enabled: false, items: [] },
         checkIn: { enabled: false, reward: false, rewardCredits: 0 },
-        api: { keyConcurrency: 3 },
+        api: {
+            keyConcurrency: 3,
+            webConcurrency: 5,
+            apiKeyEnabled: true,
+            webBillingRatio: 1,
+            webVideoBillingRatio: null,
+            apiKeyBillingRatio: 1,
+        },
     },
     private: {
         channels: [],
@@ -571,9 +578,35 @@ function normalizePublicSetting(setting: Partial<AdminSettings["public"]> = {}):
             rewardCredits: Math.max(0, Number(setting.checkIn?.rewardCredits) || 0),
         },
         api: {
-            keyConcurrency: Math.max(1, Math.floor(Number(setting.api?.keyConcurrency)) || 3),
+            keyConcurrency: Math.max(1, Math.min(1000, Math.floor(Number(setting.api?.keyConcurrency)) || 3)),
+            webConcurrency: normalizeNonNegativeInt(setting.api?.webConcurrency, 5, 1000),
+            apiKeyEnabled: setting.api?.apiKeyEnabled !== false,
+            webBillingRatio: normalizeNonNegativeRatio(setting.api?.webBillingRatio, 1),
+            webVideoBillingRatio: normalizeNullableRatio(setting.api?.webVideoBillingRatio),
+            apiKeyBillingRatio: normalizeNonNegativeRatio(setting.api?.apiKeyBillingRatio, 1),
         },
     };
+}
+
+function normalizeNonNegativeInt(value: unknown, fallback: number, max: number) {
+    if (value === null || value === undefined || value === "") return fallback;
+    const parsed = Math.floor(Number(value));
+    if (!Number.isFinite(parsed) || parsed < 0) return fallback;
+    return Math.min(max, parsed);
+}
+
+function normalizeNonNegativeRatio(value: unknown, fallback: number) {
+    if (value === null || value === undefined || value === "") return fallback;
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || parsed < 0) return fallback;
+    return Math.round(Math.min(10, parsed) * 10000) / 10000;
+}
+
+function normalizeNullableRatio(value: unknown) {
+    if (value === null || value === undefined || value === "") return null;
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || parsed < 0) return null;
+    return Math.round(Math.min(10, parsed) * 10000) / 10000;
 }
 
 function normalizeModelAspectRatios(items: Record<string, string[]>): Record<string, string[]> {

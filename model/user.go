@@ -44,8 +44,13 @@ type User struct {
 	GithubID        string     `json:"githubId"`
 	LinuxDoID       string     `json:"linuxDoId" gorm:"index"`
 	WechatID        string     `json:"wechatId"`
-	Status          UserStatus `json:"status"`
-	LastLoginAt     string     `json:"lastLoginAt"`
+	Status             UserStatus `json:"status"`
+	WebBillingRatio    *float64   `json:"webBillingRatio,omitempty"`
+	APIKeyBillingRatio *float64   `json:"apiKeyBillingRatio,omitempty"`
+	APIKeyEnabled      *bool      `json:"apiKeyEnabled,omitempty"`
+	WebConcurrency     *int       `json:"webConcurrency,omitempty"`
+	APIKeyConcurrency  *int       `json:"apiKeyConcurrency,omitempty"`
+	LastLoginAt        string     `json:"lastLoginAt"`
 	Extra           string     `json:"extra" gorm:"type:text"`
 	CreatedAt       string     `json:"createdAt"`
 	UpdatedAt       string     `json:"updatedAt"`

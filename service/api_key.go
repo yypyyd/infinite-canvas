@@ -28,6 +28,13 @@ func ListUserAPIKeys(user model.AuthUser) ([]model.UserAPIKey, error) {
 }
 
 func CreateUserAPIKey(user model.AuthUser, name string) (model.UserAPIKeyCredential, error) {
+	if saved, ok, err := repository.GetUserByID(user.ID); err != nil {
+		return model.UserAPIKeyCredential{}, err
+	} else if ok {
+		if err := CheckUserAPIKeyEnabled(saved); err != nil {
+			return model.UserAPIKeyCredential{}, err
+		}
+	}
 	organization, _, err := ResolveOrganizationAccess(user, user.OrganizationID)
 	if err != nil {
 		return model.UserAPIKeyCredential{}, err
@@ -99,6 +106,9 @@ func AuthenticateUserAPIKey(secret string) (model.AuthUser, model.UserAPIKey, er
 	if !ok || user.Status == model.UserStatusBan || user.Role == model.UserRoleGuest {
 		return model.AuthUser{}, model.UserAPIKey{}, safeMessageError{message: "API Key 无效或已撤销"}
 	}
+	if err := CheckUserAPIKeyEnabled(user); err != nil {
+		return model.AuthUser{}, model.UserAPIKey{}, err
+	}
 	authUser := model.PublicUser(user)
 	organization, _, err := ResolveOrganizationAccess(authUser, item.OrganizationID)
 	if err != nil {
@@ -117,4 +127,22 @@ func AuthenticateUserAPIKey(secret string) (model.AuthUser, model.UserAPIKey, er
 func userAPIKeyHash(secret string) string {
 	hash := sha256.Sum256([]byte(secret))
 	return hex.EncodeToString(hash[:])
+}
+
+func CheckUserAPIKeyEnabled(user model.User) error {
+	if user.APIKeyEnabled != nil {
+		if !*user.APIKeyEnabled {
+			return safeMessageError{message: "当前账号已禁止使用 API Key，请联系管理员"}
+		}
+		return nil
+	}
+	settings, err := repository.GetSettings()
+	if err != nil {
+		return err
+	}
+	api := normalizePublicSetting(settings.Public).API
+	if api.APIKeyEnabled != nil && !*api.APIKeyEnabled {
+		return safeMessageError{message: "平台暂未开放 API Key 调用，请联系管理员"}
+	}
+	return nil
 }

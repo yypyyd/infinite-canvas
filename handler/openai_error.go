@@ -78,6 +78,8 @@ func classifyOpenAIError(msg string) (int, string, string, *string) {
 		return http.StatusTooManyRequests, "insufficient_quota", "insufficient_quota", nil
 	case strings.Contains(msg, "不能访问其他企业"):
 		return http.StatusForbidden, "permission_error", "organization_mismatch", nil
+	case strings.Contains(msg, "禁止使用 API Key"), strings.Contains(msg, "暂未开放 API Key"):
+		return http.StatusForbidden, "permission_error", "api_key_disabled", nil
 	case strings.Contains(msg, "企业不可用"), strings.Contains(msg, "企业不存在"), strings.Contains(msg, "权限不足"):
 		return http.StatusForbidden, "permission_error", "insufficient_permissions", nil
 	case strings.Contains(msg, "缺少模型"):

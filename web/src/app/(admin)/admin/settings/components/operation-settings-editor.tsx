@@ -197,8 +197,13 @@ export function OperationsAlertSettingsEditor() {
 }
 
 export function AccessAndRegistrationSettingsEditor() {
+    const form = Form.useFormInstance();
     const newUserReward = Form.useWatch(["public", "auth", "newUserReward"]) === true;
     const emailDomainRestriction = Form.useWatch(["public", "auth", "emailDomainRestriction"]) === true;
+
+    const setRatioField = (field: "webBillingRatio" | "webVideoBillingRatio" | "apiKeyBillingRatio", value: number | null) => {
+        form.setFieldValue(["public", "api", field], value);
+    };
 
     return (
         <Flex vertical gap={16}>
@@ -221,13 +226,96 @@ export function AccessAndRegistrationSettingsEditor() {
                 title={
                     <Space>
                         <KeyRound className="size-4" />
-                        API 调用
+                        计费通道与并发调控
                     </Space>
                 }
             >
-                <Form.Item name={["public", "api", "keyConcurrency"]} label="每人 API Key 并发上限" extra="每个用户通过 API Key 同时进行的生成任务数，超出时返回 429；网页端生成不计入" style={{ marginBottom: 0 }}>
-                    <InputNumber min={1} precision={0} className="!w-48" addonAfter="个" />
-                </Form.Item>
+                <Alert
+                    className="mb-4"
+                    type="info"
+                    showIcon
+                    message="实扣算力 = 定价规则（含分组/专属折扣）× 渠道倍率；倍率为 0 时真正免费并跳过最低扣费；单个用户可在「用户管理」中单独覆盖。"
+                />
+                <Row gutter={16}>
+                    <Col xs={24} md={8}>
+                        <Form.Item
+                            name={["public", "api", "webBillingRatio"]}
+                            label="网页端默认计费倍率"
+                            extra={
+                                <Flex gap={6} wrap="wrap" className="mt-1">
+                                    <Button size="small" onClick={() => setRatioField("webBillingRatio", 0)}>
+                                        免费 (0)
+                                    </Button>
+                                    <Button size="small" onClick={() => setRatioField("webBillingRatio", 0.5)}>
+                                        半价 (0.5)
+                                    </Button>
+                                    <Button size="small" onClick={() => setRatioField("webBillingRatio", 1)}>
+                                        原价 (1)
+                                    </Button>
+                                </Flex>
+                            }
+                        >
+                            <InputNumber min={0} max={10} step={0.1} precision={4} className="!w-full" addonAfter="倍" />
+                        </Form.Item>
+                    </Col>
+                    <Col xs={24} md={8}>
+                        <Form.Item
+                            name={["public", "api", "webVideoBillingRatio"]}
+                            label="网页端视频单独倍率"
+                            extra={
+                                <Flex gap={6} wrap="wrap" className="mt-1">
+                                    <Button size="small" onClick={() => setRatioField("webVideoBillingRatio", null)}>
+                                        同网页默认
+                                    </Button>
+                                    <Button size="small" onClick={() => setRatioField("webVideoBillingRatio", 0)}>
+                                        免费 (0)
+                                    </Button>
+                                    <Button size="small" onClick={() => setRatioField("webVideoBillingRatio", 1)}>
+                                        原价 (1)
+                                    </Button>
+                                </Flex>
+                            }
+                        >
+                            <InputNumber min={0} max={10} step={0.1} precision={4} className="!w-full" placeholder="留空跟随网页默认倍率" addonAfter="倍" />
+                        </Form.Item>
+                    </Col>
+                    <Col xs={24} md={8}>
+                        <Form.Item
+                            name={["public", "api", "apiKeyBillingRatio"]}
+                            label="API Key 默认计费倍率"
+                            extra={
+                                <Flex gap={6} wrap="wrap" className="mt-1">
+                                    <Button size="small" onClick={() => setRatioField("apiKeyBillingRatio", 0)}>
+                                        免费 (0)
+                                    </Button>
+                                    <Button size="small" onClick={() => setRatioField("apiKeyBillingRatio", 0.5)}>
+                                        半价 (0.5)
+                                    </Button>
+                                    <Button size="small" onClick={() => setRatioField("apiKeyBillingRatio", 1)}>
+                                        原价 (1)
+                                    </Button>
+                                </Flex>
+                            }
+                        >
+                            <InputNumber min={0} max={10} step={0.1} precision={4} className="!w-full" addonAfter="倍" />
+                        </Form.Item>
+                    </Col>
+                    <Col xs={24} md={8}>
+                        <Form.Item name={["public", "api", "apiKeyEnabled"]} label="全站允许使用 API Key" extra="关闭后普通用户无法使用 API Key（单用户显式允许除外）" valuePropName="checked" style={{ marginBottom: 0 }}>
+                            <Switch checkedChildren="允许" unCheckedChildren="已禁止" />
+                        </Form.Item>
+                    </Col>
+                    <Col xs={24} md={8}>
+                        <Form.Item name={["public", "api", "webConcurrency"]} label="每人网页端并发上限" extra="网页端同时进行的生图/视频任务数，0 表示不限制；与 API Key 独立计数" style={{ marginBottom: 0 }}>
+                            <InputNumber min={0} max={1000} precision={0} className="!w-full" addonAfter="个" />
+                        </Form.Item>
+                    </Col>
+                    <Col xs={24} md={8}>
+                        <Form.Item name={["public", "api", "keyConcurrency"]} label="每人 API Key 并发上限" extra="每个用户通过 API Key 同时进行的生图/视频任务数，超出返回 429" style={{ marginBottom: 0 }}>
+                            <InputNumber min={1} max={1000} precision={0} className="!w-full" addonAfter="个" />
+                        </Form.Item>
+                    </Col>
+                </Row>
             </Card>
 
             <Card

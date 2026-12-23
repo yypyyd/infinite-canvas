@@ -196,6 +196,11 @@ Agent 的长期记忆表。记忆同时绑定企业、用户和可选画布项�
 | `linux_do_id` | string | 历史预留字段，当前登录流程不再使用 |
 | `wechat_id` | string | 微信用户 ID |
 | `status` | string | 用户状态：`active`、`ban` |
+| `web_billing_ratio` | nullable float | 网页端计费倍率覆盖（0 为免费，留空跟随全站默认） |
+| `api_key_billing_ratio` | nullable float | API Key 计费倍率覆盖（0 为免费，留空跟随全站默认） |
+| `api_key_enabled` | nullable bool | 是否允许使用 API Key 覆盖（留空跟随全站总开关） |
+| `web_concurrency` | nullable int | 网页端生图/视频并发上限覆盖（0 为不限，留空跟随全站默认） |
+| `api_key_concurrency` | nullable int | API Key 生图/视频并发上限覆盖（0 为不限，留空跟随全站默认） |
 | `last_login_at` | string | 最近登录时间 |
 | `extra` | json | 扩展信息 |
 | `created_at` | string | 创建时间 |

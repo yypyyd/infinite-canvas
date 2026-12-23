@@ -1811,13 +1811,17 @@ function AssistantComposer({
     const effectiveConfig = useEffectiveConfig();
     const pricingRules = useConfigStore((state) => state.publicSettings?.modelChannel.pricingRules);
     const groupRatios = useConfigStore((state) => state.publicSettings?.modelChannel.groupRatios);
+    const apiSetting = useConfigStore((state) => state.publicSettings?.api);
     const specPricing = usePricingStore((state) => state.specPricing);
     const currentGroupRatio = usePricingStore((state) => state.groupRatio);
+    const channelRatio = usePricingStore((state) => state.channelRatio) ?? apiSetting?.webBillingRatio;
+    const videoChannelRatio = usePricingStore((state) => state.videoChannelRatio) ?? apiSetting?.webVideoBillingRatio ?? apiSetting?.webBillingRatio;
     const userGroup = useUserStore((state) => state.user?.group || "default");
     const imageQuote = requestCreditQuote({
         pricingRules,
         specPricing,
         currentGroupRatio,
+        channelRatio,
         groupRatios,
         userGroup,
         model: effectiveConfig.imageModel || effectiveConfig.model,
@@ -1832,6 +1836,8 @@ function AssistantComposer({
         pricingRules,
         specPricing,
         currentGroupRatio,
+        channelRatio,
+        videoChannelRatio,
         groupRatios,
         userGroup,
         model: effectiveConfig.videoModel || effectiveConfig.model,

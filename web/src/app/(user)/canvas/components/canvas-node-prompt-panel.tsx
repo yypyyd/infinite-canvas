@@ -62,9 +62,12 @@ export function CanvasNodePromptPanel({
     const pricingRules = useConfigStore((state) => state.publicSettings?.modelChannel.pricingRules);
     const groupRatios = useConfigStore((state) => state.publicSettings?.modelChannel.groupRatios);
     const managedModels = useConfigStore((state) => state.publicSettings?.modelChannel.models);
+    const apiSetting = useConfigStore((state) => state.publicSettings?.api);
     const userGroup = useUserStore((state) => state.user?.group || "default");
     const specPricing = usePricingStore((state) => state.specPricing);
     const currentGroupRatio = usePricingStore((state) => state.groupRatio);
+    const channelRatio = usePricingStore((state) => state.channelRatio) ?? apiSetting?.webBillingRatio;
+    const videoChannelRatio = usePricingStore((state) => state.videoChannelRatio) ?? apiSetting?.webVideoBillingRatio ?? apiSetting?.webBillingRatio;
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const mode = defaultMode(node.type);
@@ -84,6 +87,8 @@ export function CanvasNodePromptPanel({
         pricingRules,
         specPricing,
         currentGroupRatio,
+        channelRatio,
+        videoChannelRatio,
         groupRatios,
         userGroup,
         model: config.model,

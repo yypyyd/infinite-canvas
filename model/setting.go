@@ -185,7 +185,12 @@ type PublicAccessSetting struct {
 }
 
 type PublicAPISetting struct {
-	KeyConcurrency int `json:"keyConcurrency"`
+	KeyConcurrency       int      `json:"keyConcurrency"`
+	WebConcurrency       *int     `json:"webConcurrency,omitempty"`
+	APIKeyEnabled        *bool    `json:"apiKeyEnabled,omitempty"`
+	WebBillingRatio      *float64 `json:"webBillingRatio,omitempty"`
+	WebVideoBillingRatio *float64 `json:"webVideoBillingRatio,omitempty"`
+	APIKeyBillingRatio   *float64 `json:"apiKeyBillingRatio,omitempty"`
 }
 
 type PublicAuthSetting struct {

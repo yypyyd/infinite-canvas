@@ -14,7 +14,11 @@ import (
 	"github.com/yypyyd/infinite-canvas/repository"
 )
 
-const defaultAPIKeyConcurrency = 3
+const (
+	defaultAPIKeyConcurrency = 3
+	defaultWebConcurrency    = 5
+	maxUserConcurrency       = 1000
+)
 
 var ErrGenerationTaskNotRunning = repository.ErrGenerationTaskNotRunning
 
@@ -255,12 +259,17 @@ func BeginGenerationTask(input GenerationTaskInput) (model.GenerationTask, error
 	if input.RequestID == "" {
 		input.RequestID = newID("request")
 	}
-	if input.APIKeyID != "" {
-		value, _ := apiKeyTaskLocks.LoadOrStore(input.UserID, &sync.Mutex{})
+	if (input.Modality == "image" || input.Modality == "video") && input.BatchJobID == "" && !IsUserTextModelID(input.Model) {
+		viaAPIKey := input.APIKeyID != ""
+		lockKey := input.UserID + ":web"
+		if viaAPIKey {
+			lockKey = input.UserID + ":api_key"
+		}
+		value, _ := apiKeyTaskLocks.LoadOrStore(lockKey, &sync.Mutex{})
 		lock := value.(*sync.Mutex)
 		lock.Lock()
 		defer lock.Unlock()
-		if err := checkAPIKeyConcurrency(input.UserID); err != nil {
+		if err := checkUserGenerationConcurrency(input.UserID, viaAPIKey); err != nil {
 			return model.GenerationTask{}, err
 		}
 	}
@@ -322,27 +331,70 @@ func BeginGenerationTask(input GenerationTaskInput) (model.GenerationTask, error
 	return task, err
 }
 
-func checkAPIKeyConcurrency(userID string) error {
+func checkUserGenerationConcurrency(userID string, viaAPIKey bool) error {
 	settings, err := repository.GetSettings()
 	if err != nil {
 		return err
 	}
-	limit := apiKeyConcurrency(settings.Public.API)
-	running, err := repository.CountRunningAPIKeyGenerationTasks(userID)
+	api := normalizePublicSetting(settings.Public).API
+	var user *model.User
+	if saved, ok, getErr := repository.GetUserByID(strings.TrimSpace(userID)); getErr != nil {
+		return getErr
+	} else if ok {
+		user = &saved
+	}
+	var limit int
+	if viaAPIKey {
+		if user != nil && user.APIKeyConcurrency != nil {
+			limit = clampConcurrency(*user.APIKeyConcurrency)
+		} else {
+			limit = apiKeyConcurrency(api)
+		}
+	} else {
+		if user != nil && user.WebConcurrency != nil {
+			limit = clampConcurrency(*user.WebConcurrency)
+		} else {
+			limit = webConcurrency(api)
+		}
+	}
+	if limit <= 0 {
+		return nil
+	}
+	running, err := repository.CountRunningUserGenerationTasks(userID, viaAPIKey)
 	if err != nil {
 		return err
 	}
 	if running >= int64(limit) {
-		return safeMessageError{message: fmt.Sprintf("API Key 并发已达上限：每个账号最多同时进行 %d 个生成，请等待已有任务完成后再试", limit)}
+		if viaAPIKey {
+			return safeMessageError{message: fmt.Sprintf("API Key 并发已达上限：当前账号最多同时进行 %d 个生图/视频任务，请等待已有任务完成后再试", limit)}
+		}
+		return safeMessageError{message: fmt.Sprintf("并发已达上限：当前账号网页端最多同时进行 %d 个生图/视频任务，请等待已有任务完成后再试", limit)}
 	}
 	return nil
+}
+
+func clampConcurrency(limit int) int {
+	if limit < 0 {
+		return 0
+	}
+	if limit > maxUserConcurrency {
+		return maxUserConcurrency
+	}
+	return limit
 }
 
 func apiKeyConcurrency(setting model.PublicAPISetting) int {
 	if setting.KeyConcurrency <= 0 {
 		return defaultAPIKeyConcurrency
 	}
-	return setting.KeyConcurrency
+	return clampConcurrency(setting.KeyConcurrency)
+}
+
+func webConcurrency(setting model.PublicAPISetting) int {
+	if setting.WebConcurrency == nil {
+		return defaultWebConcurrency
+	}
+	return clampConcurrency(*setting.WebConcurrency)
 }
 
 // FinishGenerationTask is the sole refund point for generation tasks. Failed
@@ -384,6 +436,12 @@ func generationTaskCreditExtra(modelName string, path string, snapshot model.Pri
 	if snapshot.Source != "" {
 		extra["pricingSource"] = snapshot.Source
 		extra["effectiveRatio"] = snapshot.EffectiveRatio
+	}
+	if snapshot.Channel != "" {
+		extra["channel"] = snapshot.Channel
+	}
+	if snapshot.ChannelRatio != nil {
+		extra["channelRatio"] = *snapshot.ChannelRatio
 	}
 	value, _ := json.Marshal(extra)
 	return string(value)

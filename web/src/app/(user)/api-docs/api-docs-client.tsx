@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { videoOutputSize } from "@/lib/video-format";
 import type { AdminManagedModel, AdminPricingRule, AdminPublicModelChannelSettings } from "@/services/api/admin";
 import { fetchModelStatus, type ModelStatusItem } from "@/services/api/model-status";
+import { fetchEffectivePricing } from "@/services/api/pricing";
 import { useConfigStore } from "@/stores/use-config-store";
 import { usePricingStore } from "@/stores/use-pricing-store";
 import { useUserStore } from "@/stores/use-user-store";
@@ -22,7 +23,7 @@ type ModelOperation = "generation" | "edit" | "speech";
 type ModalityFilter = "all" | ModelModality;
 type OperationFilter = "all" | ModelOperation;
 type MarketplaceModel = AdminManagedModel & { modality: ModelModality };
-type PricingContext = { specPricing: UserSpecPricingIndex; currentGroupRatio: number | null; groupRatios?: Record<string, number>; userGroup: string };
+type PricingContext = { specPricing: UserSpecPricingIndex; currentGroupRatio: number | null; channelRatio?: number | null; groupRatios?: Record<string, number>; userGroup: string };
 
 const pageSize = 16;
 const modalityMeta: Record<ModelModality, { label: string; description: string; icon: LucideIcon; iconTone: string }> = {
@@ -36,12 +37,15 @@ export function ApiDocsClient({ initialModelChannel }: { initialModelChannel?: A
     const copyText = useCopyText();
     const searchRef = useRef<HTMLInputElement>(null);
     const liveModelChannel = useConfigStore((state) => state.publicSettings?.modelChannel || null);
+    const apiSetting = useConfigStore((state) => state.publicSettings?.api);
     const modelChannel = liveModelChannel || initialModelChannel || null;
     const isLoading = useConfigStore((state) => state.isPublicSettingsLoading) && !modelChannel;
     const loadPublicSettings = useConfigStore((state) => state.loadPublicSettings);
     const specPricing = usePricingStore((state) => state.specPricing);
     const currentGroupRatio = usePricingStore((state) => state.groupRatio);
+    const userId = useUserStore((state) => state.user?.id || "");
     const userGroup = useUserStore((state) => state.user?.group || "default");
+    const [apiChannelRatio, setApiChannelRatio] = useState<number | null>(null);
     const [endpoint, setEndpoint] = useState("/api/v1");
     const [keyword, setKeyword] = useState("");
     const [modality, setModality] = useState<ModalityFilter>("all");
@@ -106,7 +110,31 @@ export function ApiDocsClient({ initialModelChannel }: { initialModelChannel?: A
     const selectedOperations = selectedModel ? modelOperations(selectedModel) : [];
     const activeOperation = selectedOperations.includes(selectedOperation) ? selectedOperation : selectedOperations[0];
     const selectedRules = selectedModel ? enabledPricingRules(modelChannel?.pricingRules || [], selectedModel, activeOperation) : [];
-    const pricingContext = { specPricing, currentGroupRatio, groupRatios: modelChannel?.groupRatios, userGroup };
+    const pricingContext: PricingContext = {
+        specPricing,
+        currentGroupRatio,
+        channelRatio: apiChannelRatio ?? apiSetting?.apiKeyBillingRatio,
+        groupRatios: modelChannel?.groupRatios,
+        userGroup,
+    };
+
+    useEffect(() => {
+        if (!userId) {
+            setApiChannelRatio(null);
+            return;
+        }
+        let cancelled = false;
+        void fetchEffectivePricing("api_key")
+            .then((result) => {
+                if (cancelled) return;
+                const ratio = result.channelRatio === undefined ? null : Number(result.channelRatio);
+                setApiChannelRatio(ratio !== null && Number.isFinite(ratio) && ratio >= 0 ? ratio : null);
+            })
+            .catch(() => undefined);
+        return () => {
+            cancelled = true;
+        };
+    }, [userId]);
     const hasFilters = Boolean(keyword.trim() || modality !== "all" || operation !== "all");
 
     const chooseModel = (model: MarketplaceModel) => {
@@ -739,6 +767,7 @@ function effectiveRuleQuote(rule: AdminPricingRule, pricing: PricingContext) {
         pricingRules: [rule],
         specPricing: pricing.specPricing,
         currentGroupRatio: pricing.currentGroupRatio,
+        channelRatio: pricing.channelRatio,
         groupRatios: pricing.groupRatios,
         userGroup: pricing.userGroup,
         model: rule.model,

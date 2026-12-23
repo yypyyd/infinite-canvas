@@ -11,7 +11,14 @@ import { useConfigStore } from "@/stores/use-config-store";
 import { UserSpecPricingDrawer } from "./components/user-spec-pricing-drawer";
 import { useAdminUsers } from "./use-admin-users";
 
-type UserFormValues = Partial<AdminUser> & { password?: string };
+type ApiKeyAccessMode = "inherit" | "allow" | "deny";
+type UserFormValues = Partial<AdminUser> & { password?: string; apiKeyAccessMode?: ApiKeyAccessMode };
+
+const apiKeyAccessOptions: { label: string; value: ApiKeyAccessMode }[] = [
+    { label: "跟随全站默认", value: "inherit" },
+    { label: "允许使用 API Key", value: "allow" },
+    { label: "禁止使用 API Key", value: "deny" },
+];
 
 const roleOptions = [
     { label: "普通用户", value: "user" },
@@ -41,16 +48,39 @@ export default function AdminUsersPage() {
     useEffect(() => setKeywordText(keyword), [keyword]);
 
     useEffect(() => {
-        if (editingUser) form.setFieldsValue({ role: "user", group: "default", status: "active", ...editingUser, password: "" });
+        if (!editingUser) return;
+        const apiKeyAccessMode: ApiKeyAccessMode = editingUser.apiKeyEnabled === true ? "allow" : editingUser.apiKeyEnabled === false ? "deny" : "inherit";
+        form.setFieldsValue({
+            role: "user",
+            group: "default",
+            status: "active",
+            ...editingUser,
+            webBillingRatio: editingUser.webBillingRatio ?? null,
+            apiKeyBillingRatio: editingUser.apiKeyBillingRatio ?? null,
+            webConcurrency: editingUser.webConcurrency ?? null,
+            apiKeyConcurrency: editingUser.apiKeyConcurrency ?? null,
+            apiKeyAccessMode,
+            password: "",
+        });
     }, [editingUser, form]);
 
     const userGroupOptions = mergeGroupOptions(groupOptions, Object.keys(groupRatios || {}), editingUser?.group);
 
     const saveUser = async () => {
         const value = await form.validateFields();
-        const userValue = { ...value };
-        delete userValue.credits;
-        await saveAdminUser({ ...editingUser, ...userValue, password: value.password || undefined });
+        const { apiKeyAccessMode, ...rest } = value;
+        delete rest.credits;
+        const apiKeyEnabled = apiKeyAccessMode === "allow" ? true : apiKeyAccessMode === "deny" ? false : null;
+        await saveAdminUser({
+            ...editingUser,
+            ...rest,
+            apiKeyEnabled,
+            webBillingRatio: normalizeNullableNumber(value.webBillingRatio),
+            apiKeyBillingRatio: normalizeNullableNumber(value.apiKeyBillingRatio),
+            webConcurrency: normalizeNullableInt(value.webConcurrency),
+            apiKeyConcurrency: normalizeNullableInt(value.apiKeyConcurrency),
+            password: value.password || undefined,
+        });
         setEditingUser(null);
     };
 
@@ -117,6 +147,12 @@ export default function AdminUsersPage() {
             dataIndex: "credits",
             width: 100,
             render: (_, item) => <Typography.Text>{item.credits}</Typography.Text>,
+        },
+        {
+            title: "通道 / 并发",
+            key: "channelPolicy",
+            width: 190,
+            render: (_, item) => renderUserChannelTags(item),
         },
         {
             title: "最近登录",
@@ -256,6 +292,76 @@ export default function AdminUsersPage() {
                             </Form.Item>
                         </Col>
                     </Row>
+                    <Divider style={{ margin: "4px 0 16px" }} />
+                    <Flex align="center" justify="space-between" style={{ marginBottom: 12 }}>
+                        <Typography.Text strong>通道计费与并发覆盖</Typography.Text>
+                        <Typography.Text type="secondary">留空或选跟随全站则使用系统设置默认值</Typography.Text>
+                    </Flex>
+                    <Row gutter={14}>
+                        <Col span={12}>
+                            <Form.Item
+                                name="webBillingRatio"
+                                label="网页端计费倍率"
+                                extra={
+                                    <Flex gap={6} wrap="wrap" className="mt-1">
+                                        <Button size="small" onClick={() => form.setFieldValue("webBillingRatio", null)}>
+                                            跟随
+                                        </Button>
+                                        <Button size="small" onClick={() => form.setFieldValue("webBillingRatio", 0)}>
+                                            免费 (0)
+                                        </Button>
+                                        <Button size="small" onClick={() => form.setFieldValue("webBillingRatio", 0.5)}>
+                                            半价 (0.5)
+                                        </Button>
+                                        <Button size="small" onClick={() => form.setFieldValue("webBillingRatio", 1)}>
+                                            原价 (1)
+                                        </Button>
+                                    </Flex>
+                                }
+                            >
+                                <InputNumber min={0} max={10} step={0.1} precision={4} style={{ width: "100%" }} placeholder="留空跟随全站" addonAfter="倍" />
+                            </Form.Item>
+                        </Col>
+                        <Col span={12}>
+                            <Form.Item
+                                name="apiKeyBillingRatio"
+                                label="API Key 计费倍率"
+                                extra={
+                                    <Flex gap={6} wrap="wrap" className="mt-1">
+                                        <Button size="small" onClick={() => form.setFieldValue("apiKeyBillingRatio", null)}>
+                                            跟随
+                                        </Button>
+                                        <Button size="small" onClick={() => form.setFieldValue("apiKeyBillingRatio", 0)}>
+                                            免费 (0)
+                                        </Button>
+                                        <Button size="small" onClick={() => form.setFieldValue("apiKeyBillingRatio", 0.5)}>
+                                            半价 (0.5)
+                                        </Button>
+                                        <Button size="small" onClick={() => form.setFieldValue("apiKeyBillingRatio", 1)}>
+                                            原价 (1)
+                                        </Button>
+                                    </Flex>
+                                }
+                            >
+                                <InputNumber min={0} max={10} step={0.1} precision={4} style={{ width: "100%" }} placeholder="留空跟随全站" addonAfter="倍" />
+                            </Form.Item>
+                        </Col>
+                        <Col span={8}>
+                            <Form.Item name="apiKeyAccessMode" label="API Key 权限">
+                                <Select options={apiKeyAccessOptions} />
+                            </Form.Item>
+                        </Col>
+                        <Col span={8}>
+                            <Form.Item name="webConcurrency" label="网页并发上限" extra="0 为不限">
+                                <InputNumber min={0} max={1000} precision={0} style={{ width: "100%" }} placeholder="跟随全站" addonAfter="个" />
+                            </Form.Item>
+                        </Col>
+                        <Col span={8}>
+                            <Form.Item name="apiKeyConcurrency" label="API Key 并发上限" extra="0 为不限">
+                                <InputNumber min={0} max={1000} precision={0} style={{ width: "100%" }} placeholder="跟随全站" addonAfter="个" />
+                            </Form.Item>
+                        </Col>
+                    </Row>
                     {editingUser?.id ? (
                         <>
                             <Divider style={{ margin: "4px 0 16px" }} />
@@ -305,4 +411,47 @@ function mergeGroupOptions(baseOptions: { label: string; value: string }[], conf
         if (group.trim()) groups.add(group.trim());
     }
     return Array.from(groups).map((group) => ({ label: group, value: group }));
+}
+
+function normalizeNullableNumber(value: unknown): number | null {
+    if (value === null || value === undefined || value === "") return null;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+}
+
+function normalizeNullableInt(value: unknown): number | null {
+    if (value === null || value === undefined || value === "") return null;
+    const parsed = Math.floor(Number(value));
+    return Number.isFinite(parsed) ? parsed : null;
+}
+
+function renderUserChannelTags(item: AdminUser) {
+    const tags: { key: string; label: string; color?: string }[] = [];
+    if (item.webBillingRatio !== null && item.webBillingRatio !== undefined) {
+        tags.push({ key: "web-r", label: item.webBillingRatio === 0 ? "网页免费" : `网页 ${item.webBillingRatio}x`, color: item.webBillingRatio === 0 ? "green" : "blue" });
+    }
+    if (item.apiKeyEnabled === false) {
+        tags.push({ key: "api-off", label: "禁 API", color: "red" });
+    } else if (item.apiKeyEnabled === true) {
+        tags.push({ key: "api-on", label: "允 API", color: "cyan" });
+    }
+    if (item.apiKeyBillingRatio !== null && item.apiKeyBillingRatio !== undefined) {
+        tags.push({ key: "api-r", label: item.apiKeyBillingRatio === 0 ? "API免费" : `API ${item.apiKeyBillingRatio}x`, color: item.apiKeyBillingRatio === 0 ? "green" : "purple" });
+    }
+    if (item.webConcurrency !== null && item.webConcurrency !== undefined) {
+        tags.push({ key: "web-c", label: item.webConcurrency === 0 ? "网并发∞" : `网并发 ${item.webConcurrency}` });
+    }
+    if (item.apiKeyConcurrency !== null && item.apiKeyConcurrency !== undefined) {
+        tags.push({ key: "api-c", label: item.apiKeyConcurrency === 0 ? "API并发∞" : `API并发 ${item.apiKeyConcurrency}` });
+    }
+    if (!tags.length) return <Typography.Text type="secondary">跟随全站</Typography.Text>;
+    return (
+        <Flex gap={4} wrap="wrap">
+            {tags.map((tag) => (
+                <Tag key={tag.key} color={tag.color} style={{ marginInlineEnd: 0 }}>
+                    {tag.label}
+                </Tag>
+            ))}
+        </Flex>
+    );
 }

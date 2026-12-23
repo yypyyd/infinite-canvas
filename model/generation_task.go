@@ -28,6 +28,8 @@ type PricingSnapshot struct {
 	UserGroup       string   `json:"userGroup"`
 	GroupRatio      float64  `json:"groupRatio"`
 	UserSpecRatio   *float64 `json:"userSpecRatio,omitempty"`
+	Channel         string   `json:"channel,omitempty"`
+	ChannelRatio    *float64 `json:"channelRatio,omitempty"`
 	EffectiveRatio  float64  `json:"effectiveRatio"`
 	Source          string   `json:"source"`
 	Credits         int      `json:"credits"`

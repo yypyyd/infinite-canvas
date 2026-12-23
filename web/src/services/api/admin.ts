@@ -25,6 +25,11 @@ export type AdminUser = {
     affCount: number;
     inviterId: string;
     status: "active" | "ban";
+    webBillingRatio?: number | null;
+    apiKeyBillingRatio?: number | null;
+    apiKeyEnabled?: boolean | null;
+    webConcurrency?: number | null;
+    apiKeyConcurrency?: number | null;
     lastLoginAt: string;
     createdAt: string;
     updatedAt: string;
@@ -514,6 +519,11 @@ export type AdminPublicSettings = {
     };
     api: {
         keyConcurrency: number;
+        webConcurrency?: number;
+        apiKeyEnabled?: boolean;
+        webBillingRatio?: number;
+        webVideoBillingRatio?: number | null;
+        apiKeyBillingRatio?: number;
     };
     fileMaxAgeDays?: number;
 };

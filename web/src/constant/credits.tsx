@@ -38,6 +38,8 @@ type CreditQuoteOptions = {
     pricingRules?: PricingRule[];
     specPricing?: UserSpecPricing[] | UserSpecPricingIndex;
     currentGroupRatio?: number | null;
+    channelRatio?: number | null;
+    videoChannelRatio?: number | null;
     groupRatios?: Record<string, number>;
     userGroup?: string;
     model: string;
@@ -56,7 +58,10 @@ export function requestCreditQuote(options: CreditQuoteOptions) {
     const rule = selectPricingRule(rules, request) || (request.modality === "video" && request.unit === "second" && selectPricingRule(rules, { ...request, unit: "request" }));
     if (!rule) return { credits: 0, matched: false };
     const quantity = rule.unit === "request" ? 1 : request.quantity;
-    const ratio = userSpecRatio(options.specPricing, { ...request, unit: rule.unit }) ?? positiveRatio(options.currentGroupRatio) ?? groupRatio(options.groupRatios, options.userGroup);
+    const baseRatio = userSpecRatio(options.specPricing, { ...request, unit: rule.unit }) ?? positiveRatio(options.currentGroupRatio) ?? groupRatio(options.groupRatios, options.userGroup);
+    const channelRatio = nonNegativeRatio(request.modality === "video" ? (options.videoChannelRatio ?? options.channelRatio) : options.channelRatio) ?? 1;
+    const ratio = Math.round(baseRatio * channelRatio * 10000) / 10000;
+    if (ratio <= 0) return { credits: 0, matched: true };
     const credits = calculateRuleCredits(rule, quantity, ratio);
     return { credits: Math.max(credits, Math.max(0, Number(rule.minCredits) || 0)), matched: true };
 }
@@ -152,6 +157,12 @@ function groupRatio(items?: Record<string, number>, userGroup?: string) {
 function positiveRatio(value?: number | null) {
     const ratio = Number(value);
     return Number.isFinite(ratio) && ratio > 0 ? ratio : null;
+}
+
+function nonNegativeRatio(value?: number | null) {
+    if (value === null || value === undefined) return null;
+    const ratio = Number(value);
+    return Number.isFinite(ratio) && ratio >= 0 ? ratio : null;
 }
 
 function resolutionTierForRequest(modality: string, size: string, resolution: string) {

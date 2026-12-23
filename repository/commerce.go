@@ -1574,7 +1574,7 @@ func CreateBatchProductionJob(job model.BatchProductionJob, itemPricing map[stri
 func validBatchProductionItemPricing(job model.BatchProductionJob, pricing model.BatchProductionItemPricing) bool {
 	snapshot := pricing.PricingSnapshot
 	return strings.TrimSpace(job.Model) != "" && strings.TrimSpace(pricing.Operation) != "" && strings.TrimSpace(pricing.ResolutionTier) != "" && pricing.EstimatedCredits >= 0 &&
-		snapshot.Model == job.Model && snapshot.Modality == "image" && snapshot.Operation == pricing.Operation && snapshot.Unit == "image" && snapshot.ResolutionTier == pricing.ResolutionTier && snapshot.Quantity == 1 && snapshot.EffectiveRatio > 0 && strings.TrimSpace(snapshot.BillingMode) != "" && strings.TrimSpace(snapshot.Source) != "" && snapshot.Credits == pricing.EstimatedCredits
+		snapshot.Model == job.Model && snapshot.Modality == "image" && snapshot.Operation == pricing.Operation && snapshot.Unit == "image" && snapshot.ResolutionTier == pricing.ResolutionTier && snapshot.Quantity == 1 && snapshot.EffectiveRatio >= 0 && strings.TrimSpace(snapshot.BillingMode) != "" && strings.TrimSpace(snapshot.Source) != "" && snapshot.Credits == pricing.EstimatedCredits
 }
 
 func batchProductionHasReferences(brand *model.Brand, sku *model.ProductSKU) bool {

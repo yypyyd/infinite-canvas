@@ -764,6 +764,12 @@ func v1ErrorResponse(err error, payload map[string]any) (int, any) {
 			return http.StatusBadGateway, openaiErrorResponse("server_error", "upstream_auth_error", detail.Error())
 		case http.StatusTooManyRequests:
 			return detail.Status, openaiErrorResponse("rate_limit_error", "rate_limit_exceeded", detail.Error())
+		case http.StatusBadRequest:
+			code := ""
+			if strings.HasPrefix(detail.Error(), "内容安全审核") {
+				code = "content_policy_violation"
+			}
+			return detail.Status, openaiErrorResponse("invalid_request_error", code, detail.Error())
 		default:
 			return detail.Status, openaiErrorResponse("server_error", "", detail.Error())
 		}

@@ -104,7 +104,8 @@ func (c *Client) GenerateImage(ctx context.Context, token, prompt, aspectRatio s
 	artifact := firstGeneratedImage(body)
 	if artifact == "" {
 		if strings.Contains(body, "STREAM_ERROR_SEVERITY_FATAL") {
-			return nil, nil, fmt.Errorf("grok: image generation rejected by upstream (fatal stream error): %s", clip([]byte(body), 200))
+			reason, isPolicy := extractFatalStreamReason(body)
+			return nil, nil, &RejectionError{Reason: reason, IsContentPolicy: isPolicy}
 		}
 		if psErr != nil {
 			return nil, nil, psErr

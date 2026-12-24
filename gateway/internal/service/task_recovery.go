@@ -185,7 +185,7 @@ func (s *V1Service) startAcceptedVideoRecovery(parent context.Context, event *mo
 		if resumeErr != nil {
 			if terminalVideoRecoveryError(provider, resumeErr) {
 				publicErr := publicGenerationError(resumeErr)
-				recordBookkeepingError("finish accepted video event", s.events.UpdateStatus(ctx, event.ID, "failed", publicErr.Error(), 0))
+				recordBookkeepingError("finish accepted video event", s.events.UpdateStatus(ctx, event.ID, "failed", storedGenerationError(resumeErr), 0))
 				recordBookkeepingError("finish accepted video dispatch", s.models.Dispatch().Finish(ctx, attempt.ID, "failed", dispatchFailureClassName(resumeErr), attempt.UpstreamTaskID, publicErr))
 			}
 			return

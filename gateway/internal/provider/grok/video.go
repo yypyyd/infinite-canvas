@@ -164,7 +164,8 @@ func (c *Client) GenerateVideo(ctx context.Context, token, prompt, aspectRatio, 
 	// or any other account — fails identically and only burns the pool, so fail
 	// fast with a non-temporary error the pool won't fail over on.
 	if strings.Contains(body, "STREAM_ERROR_SEVERITY_FATAL") {
-		cause := fmt.Errorf("%w: fatal stream error", ErrVideoRejected)
+		reason, isPolicy := extractFatalStreamReason(body)
+		cause := error(&RejectionError{Reason: reason, IsContentPolicy: isPolicy})
 		if recoveryURL != "" {
 			return nil, nil, AcceptedFailure(recoveryURL, cause)
 		}

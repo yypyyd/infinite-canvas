@@ -45,11 +45,51 @@ var (
 	// ErrTaskFailed means the turn was accepted and finished without a usable
 	// artifact; it does not wrap ErrTemporaryUpstream so callers never resubmit.
 	ErrTaskFailed = errors.New("muse turn produced no artifact")
+	// ErrContentPolicy marks a turn explicitly refused by Muse's content safety
+	// or policy checks. It is terminal and never triggers account failover.
+	ErrContentPolicy = errors.New("muse content policy rejection")
 	// ErrTaskSubmissionUnknown marks a turn that the VM accepted but whose
 	// outcome we never observed. Re-sending the prompt would ask the agent for
 	// a second generation, so callers must not resubmit.
 	ErrTaskSubmissionUnknown = fmt.Errorf("%w: turn submission outcome unknown; do not resubmit", ErrTemporaryUpstream)
 )
+
+// TaskError preserves the objective failure stage and any explanation actually
+// returned by the upstream VM agent (assistant reply text or task/event error).
+type TaskError struct {
+	Cause  error
+	Kind   string
+	Stage  string
+	Reason string
+}
+
+func (e *TaskError) Error() string {
+	base := ErrTaskFailed
+	if e != nil && e.Cause != nil {
+		base = e.Cause
+	}
+	if e == nil {
+		return base.Error()
+	}
+	parts := []string{base.Error()}
+	if e.Kind != "" {
+		parts = append(parts, e.Kind)
+	}
+	if e.Stage != "" {
+		parts = append(parts, e.Stage)
+	}
+	if reason := strings.TrimSpace(e.Reason); reason != "" {
+		parts = append(parts, truncate(reason, 200))
+	}
+	return strings.Join(parts, ": ")
+}
+
+func (e *TaskError) Unwrap() error {
+	if e == nil || e.Cause == nil {
+		return ErrTaskFailed
+	}
+	return e.Cause
+}
 
 type Client struct {
 	proxypool.EgressConfig

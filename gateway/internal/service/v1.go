@@ -1653,9 +1653,11 @@ func (s *V1Service) prepareImageExecution(ctx context.Context, principal *APIPri
 	imageBytes, upstreamURL, execErr := s.dispatchImageRoutes(genCtx, eventID, modelItem, in, aspectRatio, resolution, urlOnly)
 	if execErr != nil {
 		if noRouteFailover(execErr) {
-			if errors.Is(execErr, chatgpt.ErrContentPolicy) || errors.Is(execErr, chatgpt.ErrNoImageOutput) || errors.Is(execErr, muse.ErrTaskSubmissionUnknown) || errors.Is(execErr, muse.ErrTaskFailed) {
+			if errors.Is(execErr, chatgpt.ErrContentPolicy) || errors.Is(execErr, chatgpt.ErrNoImageOutput) ||
+				errors.Is(execErr, muse.ErrContentPolicy) || errors.Is(execErr, muse.ErrTaskSubmissionUnknown) || errors.Is(execErr, muse.ErrTaskFailed) ||
+				errors.Is(execErr, grok.ErrVideoRejected) {
 				publicErr := publicGenerationError(execErr)
-				recordBookkeepingError("finish image without output", s.events.UpdateStatus(ctx, eventID, "failed", publicErr.Error(), int(time.Since(startedAt).Milliseconds())))
+				recordBookkeepingError("finish image without output", s.events.UpdateStatus(ctx, eventID, "failed", storedGenerationError(execErr), int(time.Since(startedAt).Milliseconds())))
 				return nil, publicErr
 			}
 			// create_task is non-idempotent. Accepted and submission-unknown
@@ -1683,7 +1685,7 @@ func (s *V1Service) prepareImageExecution(ctx context.Context, principal *APIPri
 			return nil, errors.Join(ErrProviderTemporary, execErr)
 		}
 		publicErr := publicGenerationError(execErr)
-		message := publicErr.Error()
+		message := storedGenerationError(execErr)
 		if detail := chatgpt.HTTPFailure(execErr); detail != nil {
 			message = detail.Stored()
 			publicErr = errors.Join(publicErr, detail)
@@ -1991,7 +1993,7 @@ func (s *V1Service) runAdminVideoTest(ctx context.Context, in V1VideoRequest, mo
 			recordBookkeepingError("queue accepted admin video recovery", s.events.SetPhase(ctx, eventID, "recovery"))
 			return
 		}
-		recordBookkeepingError("update failed admin video test", s.events.UpdateStatus(ctx, eventID, "failed", PublicGenerationMessage(execErr), 0))
+		recordBookkeepingError("update failed admin video test", s.events.UpdateStatus(ctx, eventID, "failed", storedGenerationError(execErr), 0))
 		return
 	}
 	if strings.TrimSpace(videoURL) == "" {
@@ -2174,7 +2176,7 @@ func (s *V1Service) runVideoJob(ctx context.Context, principal *APIPrincipal, in
 			recordBookkeepingError("queue accepted async video recovery", s.events.SetPhase(ctx, eventID, "recovery"))
 			return
 		}
-		recordBookkeepingError("update async video failure", s.events.UpdateStatus(ctx, eventID, "failed", PublicGenerationMessage(execErr), 0))
+		recordBookkeepingError("update async video failure", s.events.UpdateStatus(ctx, eventID, "failed", storedGenerationError(execErr), 0))
 		return
 	}
 	if strings.TrimSpace(videoURL) == "" {
@@ -3592,7 +3594,7 @@ func (s *V1Service) generateMuseVideo(ctx context.Context, eventID string, model
 }
 
 func museErrClass(err error) (isAuth, isQuota, isTemporary, isDead bool) {
-	if errors.Is(err, muse.ErrTaskSubmissionUnknown) || errors.Is(err, muse.ErrTaskFailed) {
+	if errors.Is(err, muse.ErrTaskSubmissionUnknown) || errors.Is(err, muse.ErrTaskFailed) || errors.Is(err, muse.ErrContentPolicy) {
 		return false, false, false, false
 	}
 	return errors.Is(err, muse.ErrAuth), errors.Is(err, muse.ErrQuotaExhausted), errors.Is(err, muse.ErrTemporaryUpstream), false

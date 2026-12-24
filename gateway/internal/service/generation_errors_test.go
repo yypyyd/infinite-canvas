@@ -3,8 +3,11 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
+	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/grok"
+	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/muse"
 	"github.com/yypyyd/infinite-canvas/internal/errtext"
 	"pgregory.net/rapid"
 )
@@ -20,6 +23,49 @@ func TestPropertyImageFailureReplay(t *testing.T) {
 func TestImageFailureSurvivesRecoveryAndReplay(t *testing.T) {
 	for _, detail := range []*errtext.Failure{{Status: 403, Detail: "Access Denied for Image"}, {Status: 401}, {Status: 429, Detail: "Rate Limit Reached"}} {
 		checkImageFailureReplay(t, detail)
+	}
+}
+
+func TestMuseAndGrokUpstreamErrorsSurviveStorage(t *testing.T) {
+	cases := []struct {
+		name     string
+		err      error
+		contains string
+		forbids  string
+	}{
+		{
+			name:     "muse upstream reply sanitized",
+			err:      &muse.TaskError{Cause: muse.ErrTaskFailed, Kind: "video", Stage: "task_failed", Reason: "Meta Muse failed on workspace/imagine_media/a.mp4: Duration exceeds limit https://muse.ai/help"},
+			contains: "视频生成任务失败：",
+			forbids:  "muse.ai",
+		},
+		{
+			name:     "muse content policy with reason",
+			err:      &muse.TaskError{Cause: muse.ErrContentPolicy, Kind: "video", Stage: "no_artifact", Reason: "无法生成该视频，触发内容安全限制"},
+			contains: "内容安全审核未通过：无法生成该视频，触发内容安全限制",
+		},
+		{
+			name:     "muse silent failure does not fabricate",
+			err:      &muse.TaskError{Cause: muse.ErrTaskFailed, Kind: "video", Stage: "task_failed", Reason: ""},
+			contains: "上游视频任务执行失败（未返回具体说明）",
+		},
+		{
+			name:     "grok rejection preserves upstream message",
+			err:      grok.AcceptedFailure("https://grok.com/v/1", &grok.RejectionError{Reason: "Prompt moderated by safety filter", IsContentPolicy: true}),
+			contains: "内容安全审核未通过：Prompt moderated by safety filter",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stored := storedGenerationError(tc.err)
+			got := safeStoredGenerationError(stored)
+			if !strings.Contains(got, tc.contains) {
+				t.Fatalf("got %q, want substring %q (stored=%q)", got, tc.contains, stored)
+			}
+			if tc.forbids != "" && strings.Contains(strings.ToLower(got), strings.ToLower(tc.forbids)) {
+				t.Fatalf("got %q contains forbidden %q", got, tc.forbids)
+			}
+		})
 	}
 }
 

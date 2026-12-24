@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/adobe"
@@ -13,6 +15,14 @@ import (
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/grok"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/muse"
 	"github.com/yypyyd/infinite-canvas/internal/errtext"
+)
+
+var (
+	upstreamMarkdownLinkRE  = regexp.MustCompile(`\[([^\]]+)\]\(https?://[^)]+\)`)
+	upstreamURLRE           = regexp.MustCompile(`https?://\S+`)
+	upstreamWorkspacePathRE = regexp.MustCompile(`(?i)(?:sandbox://)?/?workspace/[^\s"'<>]+`)
+	upstreamBrandRE         = regexp.MustCompile(`(?i)\b(?:muse\.ai|meta\s+muse|meta\s+ai|metaaivm|hatch[-_ ]?vm|grok|xai|chatgpt|openai|adobe\s+firefly|firefly|byteplus|lumina)\b`)
+	upstreamWhitespaceRE    = regexp.MustCompile(`\s+`)
 )
 
 var ErrAdobeUpstreamBusy = fmt.Errorf("%w: Adobe 上游服务暂时繁忙，请稍后重试", ErrProviderTemporary)
@@ -37,12 +47,26 @@ func publicGenerationError(cause error) error {
 	}
 	var grokSubmitted *grok.VideoSubmissionError
 	if errors.As(cause, &grokSubmitted) {
+		var grokRej *grok.RejectionError
+		if errors.As(grokSubmitted.Cause, &grokRej) {
+			return grokRejectionPublicError(grokRej)
+		}
 		switch {
 		case errors.Is(grokSubmitted.Cause, grok.ErrQuotaExhausted):
 			return ErrProviderQuota
-		case errors.Is(grokSubmitted.Cause, grok.ErrVideoRejected), errors.Is(grokSubmitted.Cause, grok.ErrInvalidTaskHandle):
+		case errors.Is(grokSubmitted.Cause, grok.ErrVideoRejected):
+			return grokRejectionPublicError(&grok.RejectionError{})
+		case errors.Is(grokSubmitted.Cause, grok.ErrInvalidTaskHandle):
 			return ErrProviderExecution
 		}
+	}
+	var grokRej *grok.RejectionError
+	if errors.As(cause, &grokRej) {
+		return grokRejectionPublicError(grokRej)
+	}
+	var museTaskErr *muse.TaskError
+	if errors.As(cause, &museTaskErr) {
+		return musePublicError(museTaskErr)
 	}
 	switch {
 	case errors.Is(cause, ErrAdobeTrialExhausted), errors.Is(cause, adobe.ErrTrialExhausted):
@@ -53,6 +77,10 @@ func publicGenerationError(cause error) error {
 		return ErrAdobeGenerationSession
 	case errors.Is(cause, chatgpt.ErrNoImageOutput):
 		return &errtext.Failure{Status: 502, Detail: chatgpt.ErrNoImageOutput.Error()}
+	case errors.Is(cause, muse.ErrTaskFailed):
+		return &errtext.Failure{Status: http.StatusBadGateway, Detail: "回复已结束，未生成结果"}
+	case errors.Is(cause, grok.ErrVideoRejected):
+		return grokRejectionPublicError(&grok.RejectionError{})
 	case errors.Is(cause, ErrGenerationOutcomeUnknown):
 		return ErrGenerationOutcomeUnknown
 	case errors.Is(cause, ErrIdempotencyConflict):
@@ -72,7 +100,7 @@ func publicGenerationError(cause error) error {
 		return ErrUnsupportedParams
 
 	case errors.Is(cause, ErrContentRejected), errors.Is(cause, byteplus.ErrRiskControl),
-		errors.Is(cause, chatgpt.ErrContentPolicy):
+		errors.Is(cause, chatgpt.ErrContentPolicy), errors.Is(cause, muse.ErrContentPolicy):
 		return ErrContentRejected
 	case errors.Is(cause, ErrNoProviderAccount):
 		return ErrNoProviderAccount
@@ -105,10 +133,98 @@ func publicGenerationError(cause error) error {
 	}
 }
 
+func sanitizeUpstreamReason(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	raw = upstreamMarkdownLinkRE.ReplaceAllString(raw, "$1")
+	raw = upstreamURLRE.ReplaceAllString(raw, "")
+	raw = upstreamWorkspacePathRE.ReplaceAllString(raw, "")
+	raw = upstreamBrandRE.ReplaceAllString(raw, "模型")
+	raw = strings.ReplaceAll(raw, "**", "")
+	raw = strings.ReplaceAll(raw, "`", "")
+	raw = upstreamWhitespaceRE.ReplaceAllString(raw, " ")
+	raw = strings.Trim(raw, " \t\r\n:：-—")
+	if raw == "" {
+		return ""
+	}
+	return errtext.Text(raw)
+}
+
+func musePublicError(err *muse.TaskError) error {
+	mediaLabel := "内容"
+	switch strings.ToLower(strings.TrimSpace(err.Kind)) {
+	case "video":
+		mediaLabel = "视频"
+	case "image":
+		mediaLabel = "图片"
+	}
+	reason := sanitizeUpstreamReason(err.Reason)
+	if errors.Is(err, muse.ErrContentPolicy) {
+		if reason != "" {
+			return &errtext.Failure{Status: http.StatusBadRequest, Detail: "内容安全审核未通过：" + reason}
+		}
+		return ErrContentRejected
+	}
+	if err.Stage == "download" {
+		return &errtext.Failure{Status: http.StatusBadGateway, Detail: mediaLabel + "结果读取失败，请重试"}
+	}
+	if reason != "" {
+		switch err.Stage {
+		case "task_failed":
+			return &errtext.Failure{Status: http.StatusBadGateway, Detail: mediaLabel + "生成任务失败：" + reason}
+		case "task_cancelled":
+			return &errtext.Failure{Status: http.StatusBadGateway, Detail: mediaLabel + "生成任务已取消：" + reason}
+		default:
+			return &errtext.Failure{Status: http.StatusBadGateway, Detail: "未生成" + mediaLabel + "：" + reason}
+		}
+	}
+	switch err.Stage {
+	case "task_failed":
+		return &errtext.Failure{Status: http.StatusBadGateway, Detail: "上游" + mediaLabel + "任务执行失败（未返回具体说明）"}
+	case "task_cancelled":
+		return &errtext.Failure{Status: http.StatusBadGateway, Detail: "上游" + mediaLabel + "任务已取消"}
+	case "message_failed":
+		return &errtext.Failure{Status: http.StatusBadGateway, Detail: "上游返回失败状态（未返回具体说明）"}
+	default:
+		return &errtext.Failure{Status: http.StatusBadGateway, Detail: "回复已结束，未生成" + mediaLabel}
+	}
+}
+
+func grokRejectionPublicError(err *grok.RejectionError) error {
+	reason := sanitizeUpstreamReason(err.Reason)
+	if err.IsContentPolicy {
+		if reason != "" {
+			return &errtext.Failure{Status: http.StatusBadRequest, Detail: "内容安全审核未通过：" + reason}
+		}
+		return ErrContentRejected
+	}
+	if reason != "" {
+		return &errtext.Failure{Status: http.StatusBadGateway, Detail: "上游拒绝生成：" + reason}
+	}
+	return &errtext.Failure{Status: http.StatusBadGateway, Detail: "上游拒绝了本次生成请求（未返回具体说明）"}
+}
+
 // PublicGenerationMessage keeps internal categories available for routing while
 // presenting a reason that doesn't name the provider or its accounts.
 func PublicGenerationMessage(cause error) string {
 	return displayGenerationError(publicGenerationError(cause))
+}
+
+// storedGenerationError encodes structured *errtext.Failure details as JSON so
+// async polling and admin reads preserve safe upstream explanations through
+// safeStoredGenerationError instead of collapsing them to "生成失败".
+func storedGenerationError(cause error) string {
+	safe := publicGenerationError(cause)
+	if safe == nil {
+		return ""
+	}
+	var detail *errtext.Failure
+	if errors.As(safe, &detail) {
+		return detail.Stored()
+	}
+	return displayGenerationError(safe)
 }
 
 func displayGenerationError(safe error) string {

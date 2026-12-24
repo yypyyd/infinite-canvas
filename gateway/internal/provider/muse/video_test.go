@@ -133,3 +133,48 @@ func TestMuseGatewayHandshakeRetry(t *testing.T) {
 		}
 	})
 }
+
+func TestMuseUpstreamFailureReasonCapture(t *testing.T) {
+	t.Run("final reply replaces progress text", func(t *testing.T) {
+		_, err := replayMedia(t.Context(), "video",
+			userMessage,
+			chatEvent{"task.status", []byte(`{"task_id":"t1","status":"running","session_id":"s"}`)},
+			chatEvent{"delta.text_append", []byte(`{"session_id":"s","text":"正在生成视频，请稍候..."}`)},
+			messageDone,
+			chatEvent{"task.status", []byte(`{"task_id":"t1","status":"failed","session_id":"s"}`)},
+			chatEvent{"delta.text_append", []byte(`{"session_id":"s","text":"I cannot generate this video because it violates our safety guidelines."}`)},
+			messageDone,
+		)
+		if !errors.Is(err, ErrContentPolicy) {
+			t.Fatalf("expected ErrContentPolicy, got %v", err)
+		}
+		var taskErr *TaskError
+		if !errors.As(err, &taskErr) || taskErr.Stage != "task_failed" || !strings.Contains(taskErr.Reason, "safety guidelines") || strings.Contains(taskErr.Reason, "正在生成视频") {
+			t.Fatalf("unexpected taskErr=%+v", taskErr)
+		}
+	})
+
+	t.Run("task status error takes precedence", func(t *testing.T) {
+		_, err := replayMedia(t.Context(), "video",
+			userMessage,
+			chatEvent{"task.status", []byte(`{"task_id":"t2","status":"running","session_id":"s"}`)},
+			chatEvent{"task.status", []byte(`{"task_id":"t2","status":"failed","session_id":"s","error":"Video generation tool timed out"}`)},
+			messageDone,
+		)
+		if !errors.Is(err, ErrTaskFailed) {
+			t.Fatalf("expected ErrTaskFailed, got %v", err)
+		}
+		var taskErr *TaskError
+		if !errors.As(err, &taskErr) || taskErr.Stage != "task_failed" || taskErr.Reason != "Video generation tool timed out" {
+			t.Fatalf("unexpected taskErr=%+v", taskErr)
+		}
+	})
+
+	t.Run("silent completion leaves reason empty", func(t *testing.T) {
+		_, err := replayMedia(t.Context(), "video", userMessage, messageDone)
+		var taskErr *TaskError
+		if !errors.Is(err, ErrTaskFailed) || !errors.As(err, &taskErr) || taskErr.Stage != "no_artifact" || taskErr.Reason != "" {
+			t.Fatalf("unexpected err=%v taskErr=%+v", err, taskErr)
+		}
+	})
+}

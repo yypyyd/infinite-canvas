@@ -585,10 +585,10 @@ func evaluateRouteCost(route model.ModelRoute, req model.RouteRequirements) (flo
 
 func noRouteFailover(err error) bool {
 	return errors.Is(err, chatgpt.ErrTaskAccepted) || errors.Is(err, chatgpt.ErrTaskSubmissionUnknown) ||
-		errors.Is(err, grok.ErrTaskAccepted) ||
+		errors.Is(err, grok.ErrTaskAccepted) || errors.Is(err, grok.ErrVideoRejected) ||
 		errors.Is(err, byteplus.ErrTaskAccepted) || errors.Is(err, byteplus.ErrTaskSubmissionUnknown) ||
 		errors.Is(err, byteplus.ErrRetryableTaskFailed) || errors.Is(err, errBytePlusRetryBudgetExhausted) ||
-		errors.Is(err, muse.ErrTaskSubmissionUnknown) || errors.Is(err, muse.ErrTaskFailed)
+		errors.Is(err, muse.ErrTaskSubmissionUnknown) || errors.Is(err, muse.ErrTaskFailed) || errors.Is(err, muse.ErrContentPolicy)
 }
 
 func routeFailoverSafe(err error) bool {
@@ -630,17 +630,25 @@ func dispatchFailureClass(err error) (state, class string) {
 	if errors.Is(err, chatgpt.ErrNoImageOutput) {
 		return "failed", "request"
 	}
-	if errors.Is(err, chatgpt.ErrContentPolicy) {
+	if errors.Is(err, chatgpt.ErrContentPolicy) || errors.Is(err, muse.ErrContentPolicy) {
 		return "failed", "content"
 	}
 	var grokSubmission *grok.VideoSubmissionError
 	if errors.As(err, &grokSubmission) {
+		var grokRej *grok.RejectionError
+		if errors.As(grokSubmission.Cause, &grokRej) && grokRej.IsContentPolicy {
+			return "failed", "content"
+		}
 		switch {
 		case errors.Is(grokSubmission.Cause, grok.ErrQuotaExhausted):
 			return "failed", "quota"
 		case errors.Is(grokSubmission.Cause, grok.ErrVideoRejected), errors.Is(grokSubmission.Cause, grok.ErrInvalidTaskHandle):
 			return "failed", "request"
 		}
+	}
+	var grokRej *grok.RejectionError
+	if errors.As(err, &grokRej) && grokRej.IsContentPolicy {
+		return "failed", "content"
 	}
 	switch {
 	case err == nil:

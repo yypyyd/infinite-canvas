@@ -55,6 +55,9 @@ type eventPayload struct {
 	Status    string         `json:"status"`
 	Kind      string         `json:"kind"`
 	ImagePath string         `json:"image_path"`
+	Text      string         `json:"text"`
+	Delta     string         `json:"delta"`
+	Content   string         `json:"content"`
 	Resources []turnResource `json:"resources"`
 	Data      struct {
 		Images []mediaImage `json:"images"`
@@ -246,7 +249,7 @@ func (c *Client) runMediaTurn(ctx context.Context, cookie, promptText string, re
 	raw := firstNonEmpty(artifact.Path, artifact.Variants["original"])
 	assetURL, err := mediaURL(raw)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %v", ErrTaskFailed, err)
+		return nil, nil, &TaskError{Cause: ErrTaskFailed, Kind: wantKind, Stage: "download"}
 	}
 	urlKey := "image_url"
 	if wantKind == "video" {
@@ -288,7 +291,7 @@ func (c *Client) runMediaTurn(ctx context.Context, cookie, promptText string, re
 		}
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: download result: %v", ErrTaskFailed, err)
+		return nil, nil, &TaskError{Cause: ErrTaskFailed, Kind: wantKind, Stage: "download"}
 	}
 	if detected != "" {
 		meta["content_type"] = detected
@@ -303,6 +306,8 @@ func waitMediaTurn(ctx context.Context, events <-chan chatEvent, ack turnAck, wa
 	started, progress := false, false
 	active := make(map[string]bool)
 	var grace <-chan time.Time
+	var curText strings.Builder
+	var lastText, taskErrText, eventErrText, failedTaskStatus string
 	for {
 		var event chatEvent
 		select {
@@ -314,9 +319,10 @@ func waitMediaTurn(ctx context.Context, events <-chan chatEvent, ack turnAck, wa
 		case <-ctx.Done():
 			return nil, "", fmt.Errorf("%w: %v", ErrTaskSubmissionUnknown, ctx.Err())
 		case <-grace:
-			return nil, "", ErrTaskFailed
+			reason := firstNonEmpty(taskErrText, eventErrText, curText.String(), lastText)
+			return nil, "", newMuseTaskError(wantKind, museTaskStage("", failedTaskStatus), reason)
 		}
-		if (!started && event.Event != "message.user") || event.Event == "delta.text_append" {
+		if !started && event.Event != "message.user" {
 			continue
 		}
 		var payload eventPayload
@@ -334,6 +340,12 @@ func waitMediaTurn(ctx context.Context, events <-chan chatEvent, ack turnAck, wa
 		switch event.Event {
 		case "message.user":
 			return nil, "", fmt.Errorf("%w: another turn started", ErrTaskSubmissionUnknown)
+		case "delta.text_append":
+			appendBoundedText(&curText, firstNonEmpty(payload.Text, payload.Delta, payload.Content), 1200)
+		case "error", "delta.error", "task.error":
+			if detail := extractMuseEventDetail(event.Payload); detail != "" {
+				eventErrText = detail
+			}
 		case "task.status":
 			if wantKind != "video" || payload.TaskID == "" {
 				continue
@@ -342,8 +354,14 @@ func waitMediaTurn(ctx context.Context, events <-chan chatEvent, ack turnAck, wa
 			case "pending_init", "running":
 				active[payload.TaskID] = true
 				grace = nil
-			case "completed", "failed", "cancelled", "canceled":
+			case "completed", "failed", "cancelled", "canceled", "error":
 				delete(active, payload.TaskID)
+				if payload.Status != "completed" {
+					failedTaskStatus = payload.Status
+					if detail := extractMuseEventDetail(event.Payload); detail != "" {
+						taskErrText = detail
+					}
+				}
 				// Task completion may precede the final presentation.
 				if progress && len(active) == 0 && artifact == nil && grace == nil {
 					grace = time.After(15 * time.Second)
@@ -375,11 +393,148 @@ func waitMediaTurn(ctx context.Context, events <-chan chatEvent, ack turnAck, wa
 				return artifact, payload.Status, nil
 			}
 			if payload.Status != "completed" || (len(active) == 0 && grace == nil) {
-				return nil, "", fmt.Errorf("%w: %s message status %q", ErrTaskFailed, wantKind, truncate(payload.Status, 32))
+				doneErr := extractMuseEventDetail(event.Payload)
+				reply := firstNonEmpty(curText.String(), payload.Text, payload.Content, lastText)
+				reason := firstNonEmpty(doneErr, taskErrText, eventErrText, reply)
+				return nil, "", newMuseTaskError(wantKind, museTaskStage(payload.Status, failedTaskStatus), reason)
 			}
+			if prev := strings.TrimSpace(curText.String()); prev != "" {
+				lastText = prev
+			}
+			curText.Reset()
 			progress = true
+		default:
+			if strings.HasSuffix(event.Event, ".error") {
+				if detail := extractMuseEventDetail(event.Payload); detail != "" {
+					eventErrText = detail
+				}
+			}
 		}
 	}
+}
+
+func appendBoundedText(b *strings.Builder, chunk string, maxRunes int) {
+	if chunk == "" {
+		return
+	}
+	existing := len([]rune(b.String()))
+	if existing >= maxRunes {
+		return
+	}
+	runes := []rune(chunk)
+	if remain := maxRunes - existing; len(runes) > remain {
+		runes = runes[:remain]
+	}
+	b.WriteString(string(runes))
+}
+
+func museTaskStage(messageStatus, failedTaskStatus string) string {
+	switch strings.ToLower(strings.TrimSpace(messageStatus)) {
+	case "cancelled", "canceled":
+		return "task_cancelled"
+	case "", "completed":
+	default:
+		return "message_failed"
+	}
+	switch strings.ToLower(strings.TrimSpace(failedTaskStatus)) {
+	case "failed", "error":
+		return "task_failed"
+	case "cancelled", "canceled":
+		return "task_cancelled"
+	default:
+		return "no_artifact"
+	}
+}
+
+func newMuseTaskError(kind, stage, reason string) error {
+	reason = strings.TrimSpace(reason)
+	cause := ErrTaskFailed
+	if detectMuseContentPolicy(reason) {
+		cause = ErrContentPolicy
+	}
+	return &TaskError{Cause: cause, Kind: kind, Stage: stage, Reason: reason}
+}
+
+func extractMuseEventDetail(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var payload map[string]any
+	if json.Unmarshal(raw, &payload) != nil || payload == nil {
+		return ""
+	}
+	return extractPayloadReason(payload)
+}
+
+func extractPayloadReason(value any) string {
+	switch v := value.(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case map[string]any:
+		for _, key := range []string{"error", "error_message", "failure_reason", "reason", "detail", "message", "msg"} {
+			if text := extractPayloadReason(v[key]); text != "" {
+				return text
+			}
+		}
+		if data, ok := v["data"].(map[string]any); ok {
+			if text := extractPayloadReason(data); text != "" {
+				return text
+			}
+		}
+	}
+	return ""
+}
+
+var museContentPolicyMarkers = []string{
+	"content policy",
+	"safety policy",
+	"safety guidelines",
+	"safety filter",
+	"usage policy",
+	"community standards",
+	"community guidelines",
+	"policy violation",
+	"violate our polic",
+	"violates our polic",
+	"violate safety",
+	"inappropriate content",
+	"harmful content",
+	"explicit content",
+	"nsfw",
+	"moderation",
+	"cannot generate this video",
+	"can't generate this video",
+	"can\u2019t generate this video",
+	"unable to generate this video",
+	"cannot generate this image",
+	"can't generate this image",
+	"can\u2019t generate this image",
+	"unable to generate this image",
+	"内容安全",
+	"安全审核",
+	"内容政策",
+	"安全政策",
+	"安全限制",
+	"合规限制",
+	"社区准则",
+	"敏感内容",
+	"不当内容",
+	"违反了政策",
+	"违反内容政策",
+	"不符合安全",
+}
+
+func detectMuseContentPolicy(text string) bool {
+	if strings.TrimSpace(text) == "" {
+		return false
+	}
+	lower := strings.ToLower(text)
+	for _, marker := range museContentPolicyMarkers {
+		if strings.Contains(text, marker) || strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func resourceMedia(resources []turnResource, wantKind string) *mediaImage {

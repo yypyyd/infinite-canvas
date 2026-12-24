@@ -177,4 +177,26 @@ func TestMuseUpstreamFailureReasonCapture(t *testing.T) {
 			t.Fatalf("unexpected err=%v taskErr=%+v", err, taskErr)
 		}
 	})
+
+	t.Run("rolling 7-day video quota reply classifies as ErrQuotaExhausted", func(t *testing.T) {
+		_, err := replayMedia(t.Context(), "video",
+			userMessage,
+			chatEvent{"delta.text_append", []byte(`{"session_id":"s","text":"这一版暂时生成不了：视频工具又提示近 7 天的视频额度已达上限，额度恢复后你说一声。"}`)},
+			messageDone,
+		)
+		if !errors.Is(err, ErrQuotaExhausted) || errors.Is(err, ErrTaskFailed) || errors.Is(err, ErrContentPolicy) {
+			t.Fatalf("expected ErrQuotaExhausted only, got %v", err)
+		}
+	})
+
+	t.Run("english quota text overrides generic cannot-generate phrase", func(t *testing.T) {
+		_, err := replayMedia(t.Context(), "video",
+			userMessage,
+			chatEvent{"delta.text_append", []byte(`{"session_id":"s","text":"I cannot generate this video because you reached your 7-day video quota limit."}`)},
+			messageDone,
+		)
+		if !errors.Is(err, ErrQuotaExhausted) || errors.Is(err, ErrContentPolicy) {
+			t.Fatalf("expected ErrQuotaExhausted, got %v", err)
+		}
+	})
 }

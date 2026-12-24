@@ -70,6 +70,7 @@ export type GatewayAccount = {
     quota_state: string;
     image_limited?: boolean;
     video_limited?: boolean;
+    quota_recover_at?: string | null;
     adobe_model_quotas?: Partial<Record<"image" | "video", { remaining: number; total: number; checked_at?: string } | null>>;
     muse_session?: GatewayMuseSession;
     success_total: number;

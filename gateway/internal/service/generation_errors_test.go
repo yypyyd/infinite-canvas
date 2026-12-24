@@ -50,6 +50,11 @@ func TestMuseAndGrokUpstreamErrorsSurviveStorage(t *testing.T) {
 			contains: "上游视频任务执行失败（未返回具体说明）",
 		},
 		{
+			name:     "muse quota exhaustion maps to provider quota",
+			err:      &muse.TaskError{Cause: muse.ErrQuotaExhausted, Kind: "video", Stage: "no_artifact", Reason: "视频工具又提示近 7 天的视频额度已达上限"},
+			contains: "生成额度已用完",
+		},
+		{
 			name:     "grok rejection preserves upstream message",
 			err:      grok.AcceptedFailure("https://grok.com/v/1", &grok.RejectionError{Reason: "Prompt moderated by safety filter", IsContentPolicy: true}),
 			contains: "内容安全审核未通过：Prompt moderated by safety filter",
@@ -66,6 +71,14 @@ func TestMuseAndGrokUpstreamErrorsSurviveStorage(t *testing.T) {
 				t.Fatalf("got %q contains forbidden %q", got, tc.forbids)
 			}
 		})
+	}
+	museQuotaErr := &muse.TaskError{Cause: muse.ErrQuotaExhausted, Kind: "video", Stage: "no_artifact", Reason: "近 7 天的视频额度已达上限"}
+	isAuth, isQuota, isTemp, isDead := museErrClass(museQuotaErr)
+	if isAuth || !isQuota || isTemp || isDead {
+		t.Fatalf("museErrClass(%v) = (%t,%t,%t,%t), want quota failover", museQuotaErr, isAuth, isQuota, isTemp, isDead)
+	}
+	if noRouteFailover(museQuotaErr) || !routeFailoverSafe(museQuotaErr) {
+		t.Fatalf("muse quota must allow failover: noRoute=%t safe=%t", noRouteFailover(museQuotaErr), routeFailoverSafe(museQuotaErr))
 	}
 }
 

@@ -449,10 +449,73 @@ func museTaskStage(messageStatus, failedTaskStatus string) string {
 func newMuseTaskError(kind, stage, reason string) error {
 	reason = strings.TrimSpace(reason)
 	cause := ErrTaskFailed
-	if detectMuseContentPolicy(reason) {
+	switch {
+	case detectMuseQuotaExhausted(reason):
+		cause = ErrQuotaExhausted
+	case detectMuseContentPolicy(reason):
 		cause = ErrContentPolicy
 	}
 	return &TaskError{Cause: cause, Kind: kind, Stage: stage, Reason: reason}
+}
+
+var museQuotaMarkers = []string{
+	"视频额度已达上限",
+	"图片额度已达上限",
+	"额度已达上限",
+	"额度已用完",
+	"额度用完",
+	"额度不足",
+	"额度恢复后",
+	"近 7 天的视频额度",
+	"近7天的视频额度",
+	"7 天视频额度",
+	"7天视频额度",
+	"近 7 天的图片额度",
+	"近7天的图片额度",
+	"配额已达上限",
+	"配额已满",
+	"配额已用完",
+	"配额不足",
+	"次数已达上限",
+	"次数已用完",
+	"视频生成次数已达",
+	"每日上限",
+	"每周上限",
+	"quota exceeded",
+	"quota reached",
+	"quota limit",
+	"video quota",
+	"image quota",
+	"weekly limit",
+	"7-day limit",
+	"7 day limit",
+	"daily limit",
+	"usage limit",
+	"generation limit",
+	"rate limit",
+	"limit reached",
+	"limit exceeded",
+	"reached your limit",
+	"reached the limit",
+	"exceeded your limit",
+	"out of quota",
+	"out of credits",
+	"credits exhausted",
+	"too many videos",
+	"too many generations",
+}
+
+func detectMuseQuotaExhausted(text string) bool {
+	if strings.TrimSpace(text) == "" {
+		return false
+	}
+	lower := strings.ToLower(text)
+	for _, marker := range museQuotaMarkers {
+		if strings.Contains(text, marker) || strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func extractMuseEventDetail(raw json.RawMessage) string {

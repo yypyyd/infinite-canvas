@@ -738,12 +738,11 @@ func (s *V1Service) markTokenFailure(ctx context.Context, pool string, token mod
 	}
 	switch {
 	case isQuota:
-		// Adobe quota is per-kind: a video-quota error must not block image
-		// requests (and vice-versa). Flag only the failing kind, and only sink
-		// the account into the shared "quota" waiting status once BOTH kinds are
-		// limited. Other pools (chatgpt) are single-kind, so they go straight to
-		// "quota" as before.
-		if pool == "adobe" {
+		// Adobe and Muse enforce image and video quotas independently: a
+		// video-quota wall must not block image requests (and vice-versa).
+		// Flag only the failing kind, and only sink the account into the shared
+		// "quota" status once BOTH kinds are limited.
+		if pool == "adobe" || pool == "muse" {
 			imageLimited := token.ImageLimited
 			videoLimited := token.VideoLimited
 			if kind == "video" {
@@ -761,6 +760,11 @@ func (s *V1Service) markTokenFailure(ctx context.Context, pool string, token mod
 		}
 		if strings.TrimSpace(token.CachedQuotaResetAfter) == "" {
 			recoverAt := time.Unix((time.Now().Unix()/86400+1)*86400, 0).UTC()
+			if pool == "muse" {
+				// Muse uses a rolling 7-day window; pause this kind for 24h before
+				// allowing RecoverQuota to probe whether rolling slots have freed.
+				recoverAt = time.Now().UTC().Add(24 * time.Hour)
+			}
 			patch["quota_recover_at"] = &recoverAt
 		}
 	case isAuth:

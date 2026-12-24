@@ -153,6 +153,9 @@ func sanitizeUpstreamReason(raw string) string {
 }
 
 func musePublicError(err *muse.TaskError) error {
+	if errors.Is(err, muse.ErrQuotaExhausted) {
+		return ErrProviderQuota
+	}
 	mediaLabel := "内容"
 	switch strings.ToLower(strings.TrimSpace(err.Kind)) {
 	case "video":

@@ -283,8 +283,12 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
                         render: (value: string, item: GatewayAccount) => {
                             if (item.provider === "muse") {
                                 const session = item.muse_session;
-                                const summary = `会话${formatMuseRemaining(item.session_expires_at)} · ${session?.one_tap_ready ? "免密续期✓" : "仅48h保活"}`;
+                                const limitTags = [item.video_limited ? "视频限额" : "", item.image_limited ? "图片限额" : ""].filter(Boolean);
+                                const summary = [...limitTags, `会话${formatMuseRemaining(item.session_expires_at)}`, session?.one_tap_ready ? "免密续期✓" : "仅48h保活"].join(" · ");
                                 const lines = [
+                                    item.video_limited ? "视频额度：已达上限（自动跳过，不影响生图）" : "",
+                                    item.image_limited ? "图片额度：已达上限（自动跳过，不影响视频）" : "",
+                                    (item.video_limited || item.image_limited) && item.quota_recover_at ? `预计自动恢复：${formatTime(item.quota_recover_at)}` : "",
                                     `工作区租约 (hatch_vml)：${formatTime(session?.vml_expires_at)}`,
                                     `主会话 (hatch_sess)：${formatTime(session?.sess_expires_at)}`,
                                     `免密凭据 (__Host-hatch_one_tap)：${session?.one_tap_ready ? (session?.onetap_expires_at ? formatTime(session.onetap_expires_at) : "已就绪") : "未包含"}`,
@@ -388,7 +392,7 @@ export function AccountsPanel({ provider, onProviderChange }: { provider: string
                             <Switch
                                 size="small"
                                 checked={item.status === "active"}
-                                disabled={!["active", "disabled"].includes(item.status) || Boolean(busyIds[item.id]) || batching}
+                                disabled={!(["active", "disabled"].includes(item.status) || (item.provider === "muse" && item.status === "quota")) || Boolean(busyIds[item.id]) || batching}
                                 onChange={(checked) =>
                                     void runOnAccount(
                                         item.id,

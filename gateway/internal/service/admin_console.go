@@ -565,7 +565,7 @@ func assembleAccountRow(account model.TokenAccount, bindings []model.AccountMode
 	health := "healthy"
 	if account.Dead || account.Status == "disabled" {
 		health = "unhealthy"
-	} else if account.Status == "quota" || account.Status == "pending" || account.Fails > 0 || quotaState == "empty" {
+	} else if account.Status == "quota" || account.Status == "pending" || account.Fails > 0 || quotaState == "empty" || account.ImageLimited || account.VideoLimited {
 		health = "degraded"
 	}
 	sessionExpiresAt, sessionState := bytePlusSessionStatus(account, now)
@@ -601,7 +601,8 @@ func assembleAccountRow(account model.TokenAccount, bindings []model.AccountMode
 		"success_total": account.SuccessTotal, "fail_total": account.FailTotal,
 		"consecutive_failures": account.Fails, "upstream_failures": account.UpstreamFails,
 		"image_limited": account.ImageLimited, "video_limited": account.VideoLimited,
-		"last_used_at": account.LastUsedAt, "created_at": account.CreatedAt,
+		"quota_recover_at": account.QuotaRecoverAt,
+		"last_used_at":     account.LastUsedAt, "created_at": account.CreatedAt,
 		"session_expires_at": sessionExpiresAt, "session_state": sessionState,
 	}
 	if account.Pool == "adobe" {
@@ -762,6 +763,11 @@ func (s *AdminConsoleService) UpdateAccount(ctx context.Context, accountID strin
 		// an explicit re-enable is allowed to clear it.
 		if status == "active" {
 			updates["dead"] = false
+			if account.Pool == "muse" {
+				updates["image_limited"] = false
+				updates["video_limited"] = false
+				updates["quota_recover_at"] = nil
+			}
 		}
 	}
 	if value, ok := patch["weight"]; ok {

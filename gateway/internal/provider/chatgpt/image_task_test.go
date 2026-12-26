@@ -1,9 +1,11 @@
 package chatgpt
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -326,5 +328,111 @@ func TestImageGenErrorAndLocalizedPolicyRefusalSettleFast(t *testing.T) {
 	})
 	if !strings.Contains(snap, "current_error=true") {
 		t.Fatalf("expected current_error=true in snapshot, got %q", snap)
+	}
+}
+
+type stubAssetHTTPClient struct {
+	tlsclient.HttpClient
+	calls int
+	do    func(*http.Request) (*http.Response, error)
+}
+
+func (s *stubAssetHTTPClient) Do(req *http.Request) (*http.Response, error) {
+	s.calls++
+	return s.do(req)
+}
+
+func TestOpenValidatedAssetDirectSameHostAndFallback(t *testing.T) {
+	pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0, 1}
+	estuaryURL, _ := url.Parse("https://chatgpt.com/backend-api/estuary/content?id=file_1&sig=ok")
+	cdnURL, _ := url.Parse("https://files.oaiusercontent.com/file_1.png")
+	allowedHosts := []string{"chatgpt.com", "openai.com", "oaiusercontent.com"}
+
+	makePNGResp := func() *http.Response {
+		return &http.Response{
+			StatusCode:    200,
+			ContentLength: int64(len(pngBytes)),
+			Header:        http.Header{"Content-Type": {"image/png"}},
+			Body:          io.NopCloser(bytes.NewReader(pngBytes)),
+		}
+	}
+
+	c := NewClient("http://127.0.0.1:8080")
+	key := proxyCacheKey("tok", 0, c.resolveProxy("tok", 0))
+	directStub := &stubAssetHTTPClient{}
+	proxyStub := &stubAssetHTTPClient{do: func(*http.Request) (*http.Response, error) { return makePNGResp(), nil }}
+	c.cachedBaseProxy = c.proxy
+	c.cachedAssetSessions = map[string]tlsclient.HttpClient{key: proxyStub}
+	c.cachedDirectAssetClient = directStub
+
+	// 1. Same-host chatgpt.com estuary succeeds directly without spending proxy traffic.
+	directStub.do = func(req *http.Request) (*http.Response, error) {
+		if req.Header.Get("authorization") != "Bearer tok" {
+			t.Fatalf("expected bearer header on same-host direct fetch, got %q", req.Header.Get("authorization"))
+		}
+		return makePNGResp(), nil
+	}
+	rc, ct, err := c.openValidatedAsset(t.Context(), "tok", estuaryURL, allowedHosts, 5)
+	if err != nil {
+		t.Fatalf("same-host direct failed: %v", err)
+	}
+	got, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if ct != "image/png" || !bytes.Equal(got, pngBytes) {
+		t.Fatalf("unexpected image result ct=%q len=%d", ct, len(got))
+	}
+	if directStub.calls != 1 || proxyStub.calls != 0 {
+		t.Fatalf("expected 1 direct / 0 proxy calls, got direct=%d proxy=%d", directStub.calls, proxyStub.calls)
+	}
+
+	// 2. Direct 403 and HTML-200 seamlessly fall back to proxy and arm same-host cooldown after 2 failures.
+	directStub.do = func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 403, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader("<html>cf</html>"))}, nil
+	}
+	rc, _, err = c.openValidatedAsset(t.Context(), "tok", estuaryURL, allowedHosts, 5)
+	if err != nil {
+		t.Fatalf("403 fallback failed: %v", err)
+	}
+	_, _ = io.ReadAll(rc)
+	_ = rc.Close()
+
+	directStub.do = func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader("<html>challenge</html>"))}, nil
+	}
+	rc, _, err = c.openValidatedAsset(t.Context(), "tok", estuaryURL, allowedHosts, 5)
+	if err != nil {
+		t.Fatalf("html-200 fallback failed: %v", err)
+	}
+	_, _ = io.ReadAll(rc)
+	_ = rc.Close()
+	if c.allowSameHostDirectAsset(time.Now()) {
+		t.Fatal("expected same-host direct cooldown after 2 consecutive failures")
+	}
+
+	// 3. During cooldown, chatgpt.com skips direct and goes straight to proxy.
+	directCallsBefore := directStub.calls
+	proxyCallsBefore := proxyStub.calls
+	rc, _, err = c.openValidatedAsset(t.Context(), "tok", estuaryURL, allowedHosts, 5)
+	if err != nil {
+		t.Fatalf("cooldown proxy fetch failed: %v", err)
+	}
+	_, _ = io.ReadAll(rc)
+	_ = rc.Close()
+	if directStub.calls != directCallsBefore || proxyStub.calls != proxyCallsBefore+1 {
+		t.Fatalf("expected direct skipped during cooldown: direct=%d->%d proxy=%d->%d", directCallsBefore, directStub.calls, proxyCallsBefore, proxyStub.calls)
+	}
+
+	// 4. External CDN host still tries direct even while chatgpt.com same-host direct is cooling down.
+	directStub.do = func(*http.Request) (*http.Response, error) { return makePNGResp(), nil }
+	directCallsBefore = directStub.calls
+	proxyCallsBefore = proxyStub.calls
+	rc, _, err = c.openValidatedAsset(t.Context(), "tok", cdnURL, allowedHosts, 5)
+	if err != nil {
+		t.Fatalf("external CDN direct failed: %v", err)
+	}
+	_, _ = io.ReadAll(rc)
+	_ = rc.Close()
+	if directStub.calls != directCallsBefore+1 || proxyStub.calls != proxyCallsBefore {
+		t.Fatalf("expected external CDN direct during chatgpt.com cooldown: direct=%d->%d proxy=%d->%d", directCallsBefore, directStub.calls, proxyCallsBefore, proxyStub.calls)
 	}
 }

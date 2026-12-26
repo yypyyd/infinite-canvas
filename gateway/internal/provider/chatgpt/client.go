@@ -14,6 +14,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"log"
 	"math/bits"
 	stdhttp "net/http"
 	"net/url"
@@ -35,7 +36,12 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-const bootstrapCacheTTL = 15 * time.Minute
+const (
+	bootstrapCacheTTL           = 15 * time.Minute
+	directAssetHeaderTimeout    = 10 * time.Second
+	directSameHostFailThreshold = 2
+	directSameHostCooldown      = 15 * time.Minute
+)
 
 var (
 	ErrAuth              = errors.New("chatgpt auth failed")
@@ -76,6 +82,11 @@ type Client struct {
 	bootstrapBytes     int64
 	bootstrapExpiresAt time.Time
 	bootstrapFlight    singleflight.Group
+
+	directAssetMu            sync.Mutex
+	directSameHostFails      int
+	directSameHostRetryAfter time.Time
+	directSameHostLoggedOK   bool
 }
 
 type fileEntry struct {
@@ -589,9 +600,9 @@ func (c *Client) GenerateImage(ctx context.Context, accessToken, prompt, model, 
 }
 
 // OpenAsset streams an auth-gated ChatGPT image URL using the generating
-// account's token. Signed CDN hops (e.g. oaiusercontent.com or cross-host 302
-// redirects) try direct local egress first to avoid spending metered
-// residential proxy bandwidth, seamlessly falling back to the proxy on error.
+// account's token. It tries direct local egress first (both signed CDN hosts
+// and chatgpt.com estuary streams, with a short circuit-breaker on chatgpt.com
+// if Cloudflare blocks the local IP) and seamlessly falls back to the proxy.
 func (c *Client) OpenAsset(ctx context.Context, accessToken, rawURL string) (io.ReadCloser, string, error) {
 	const maxAssetRedirects = 5
 	allowedHosts := []string{"chatgpt.com", "openai.com", "oaiusercontent.com"}
@@ -599,6 +610,49 @@ func (c *Client) OpenAsset(ctx context.Context, accessToken, rawURL string) (io.
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: rejected asset URL", ErrTemporaryUpstream)
 	}
+	return c.openValidatedAsset(ctx, accessToken, current, allowedHosts, maxAssetRedirects)
+}
+
+type cancelOnCloseReadCloser struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (r *cancelOnCloseReadCloser) Close() error {
+	err := r.ReadCloser.Close()
+	if r.cancel != nil {
+		r.cancel()
+	}
+	return err
+}
+
+func (c *Client) allowSameHostDirectAsset(now time.Time) bool {
+	c.directAssetMu.Lock()
+	defer c.directAssetMu.Unlock()
+	return c.directSameHostRetryAfter.IsZero() || !now.Before(c.directSameHostRetryAfter)
+}
+
+func (c *Client) recordSameHostDirectAssetResult(host string, ok bool, statusCode int, cause error) {
+	c.directAssetMu.Lock()
+	defer c.directAssetMu.Unlock()
+	if ok {
+		c.directSameHostFails = 0
+		c.directSameHostRetryAfter = time.Time{}
+		if !c.directSameHostLoggedOK {
+			c.directSameHostLoggedOK = true
+			log.Printf("chatgpt: direct asset download succeeded on %s", host)
+		}
+		return
+	}
+	c.directSameHostLoggedOK = false
+	c.directSameHostFails++
+	if c.directSameHostFails >= directSameHostFailThreshold {
+		c.directSameHostRetryAfter = time.Now().Add(directSameHostCooldown)
+		log.Printf("chatgpt: direct asset download on %s failed (status=%d err=%v), falling back to proxy for %s", host, statusCode, cause, directSameHostCooldown)
+	}
+}
+
+func (c *Client) openValidatedAsset(ctx context.Context, accessToken string, current *url.URL, allowedHosts []string, maxAssetRedirects int) (io.ReadCloser, string, error) {
 	originalHost := strings.ToLower(current.Hostname())
 	var proxySession tlsclient.HttpClient
 	ensureProxySession := func() (tlsclient.HttpClient, error) {
@@ -609,8 +663,8 @@ func (c *Client) OpenAsset(ctx context.Context, accessToken, rawURL string) (io.
 		proxySession, sessErr = c.newAssetSession(accessToken)
 		return proxySession, sessErr
 	}
-	buildReq := func(target *url.URL) (*http.Request, error) {
-		req, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	buildReq := func(reqCtx context.Context, target *url.URL) (*http.Request, error) {
+		req, requestErr := http.NewRequestWithContext(reqCtx, http.MethodGet, target.String(), nil)
 		if requestErr != nil {
 			return nil, requestErr
 		}
@@ -627,19 +681,64 @@ func (c *Client) OpenAsset(ctx context.Context, accessToken, rawURL string) (io.
 	}
 	for redirects := 0; redirects <= maxAssetRedirects; redirects++ {
 		sameHost := strings.EqualFold(current.Hostname(), originalHost)
-		tryDirect := isChatGPTDirectAssetHost(current.Hostname()) || !sameHost
+		sameHostChatGPT := !isChatGPTDirectAssetHost(current.Hostname()) && sameHost
+		tryDirect := c.usesProxy() && (isChatGPTDirectAssetHost(current.Hostname()) || !sameHost || c.allowSameHostDirectAsset(time.Now()))
 		var resp *http.Response
+		var guardedBody io.ReadCloser
+		var guardedType string
 		usedDirect := false
 
 		if tryDirect {
 			if directSession, dErr := c.newDirectAssetSession(); dErr == nil {
-				if req, reqErr := buildReq(current); reqErr == nil {
-					if dResp, doErr := directSession.Do(req); doErr == nil {
-						if dResp.StatusCode == 200 || (dResp.StatusCode >= 300 && dResp.StatusCode < 400) {
+				probeCtx, cancelProbe := context.WithCancel(ctx)
+				probeTimer := time.AfterFunc(directAssetHeaderTimeout, cancelProbe)
+				req, reqErr := buildReq(probeCtx, current)
+				if reqErr != nil {
+					probeTimer.Stop()
+					cancelProbe()
+				} else {
+					dResp, doErr := directSession.Do(req)
+					probeTimer.Stop()
+					if doErr != nil || probeCtx.Err() != nil {
+						if dResp != nil && dResp.Body != nil {
+							dResp.Body.Close()
+						}
+						if doErr == nil {
+							doErr = probeCtx.Err()
+						}
+						cancelProbe()
+						if sameHostChatGPT && ctx.Err() == nil {
+							c.recordSameHostDirectAssetResult(current.Hostname(), false, 0, doErr)
+						}
+					} else if dResp.StatusCode >= 300 && dResp.StatusCode < 400 {
+						cancelProbe()
+						if sameHostChatGPT {
+							c.recordSameHostDirectAssetResult(current.Hostname(), true, dResp.StatusCode, nil)
+						}
+						resp = dResp
+						usedDirect = true
+					} else if dResp.StatusCode == 200 {
+						body, contentType, guardErr := netguard.GuardStream(dResp.Body, dResp.Header.Get("Content-Type"), dResp.ContentLength, netguard.MediaImage, netguard.MaxImageBytes)
+						if guardErr == nil {
+							if sameHostChatGPT {
+								c.recordSameHostDirectAssetResult(current.Hostname(), true, dResp.StatusCode, nil)
+							}
 							resp = dResp
+							guardedBody = &cancelOnCloseReadCloser{ReadCloser: body, cancel: cancelProbe}
+							guardedType = contentType
 							usedDirect = true
 						} else {
-							dResp.Body.Close()
+							cancelProbe()
+							if sameHostChatGPT && ctx.Err() == nil {
+								c.recordSameHostDirectAssetResult(current.Hostname(), false, dResp.StatusCode, guardErr)
+							}
+						}
+					} else {
+						statusCode := dResp.StatusCode
+						dResp.Body.Close()
+						cancelProbe()
+						if sameHostChatGPT && ctx.Err() == nil {
+							c.recordSameHostDirectAssetResult(current.Hostname(), false, statusCode, nil)
 						}
 					}
 				}
@@ -651,7 +750,7 @@ func (c *Client) OpenAsset(ctx context.Context, accessToken, rawURL string) (io.
 			if sessErr != nil {
 				return nil, "", sessErr
 			}
-			req, reqErr := buildReq(current)
+			req, reqErr := buildReq(ctx, current)
 			if reqErr != nil {
 				return nil, "", reqErr
 			}
@@ -671,8 +770,9 @@ func (c *Client) OpenAsset(ctx context.Context, accessToken, rawURL string) (io.
 			if redirects == maxAssetRedirects || location == "" {
 				return nil, "", fmt.Errorf("%w: invalid asset redirect", ErrTemporaryUpstream)
 			}
-			current, err = netguard.ResolveRedirect(ctx, current, location, allowedHosts)
-			if err != nil {
+			var resolveErr error
+			current, resolveErr = netguard.ResolveRedirect(ctx, current, location, allowedHosts)
+			if resolveErr != nil {
 				return nil, "", fmt.Errorf("%w: rejected asset redirect", ErrTemporaryUpstream)
 			}
 			continue
@@ -681,9 +781,13 @@ func (c *Client) OpenAsset(ctx context.Context, accessToken, rawURL string) (io.
 			resp.Body.Close()
 			return nil, "", fmt.Errorf("%w: chatgpt asset status %d", ErrTemporaryUpstream, resp.StatusCode)
 		}
-		body, contentType, guardErr := netguard.GuardStream(resp.Body, resp.Header.Get("Content-Type"), resp.ContentLength, netguard.MediaImage, netguard.MaxImageBytes)
-		if guardErr != nil {
-			return nil, "", fmt.Errorf("%w: invalid chatgpt image asset", ErrTemporaryUpstream)
+		body, contentType := guardedBody, guardedType
+		if body == nil {
+			var guardErr error
+			body, contentType, guardErr = netguard.GuardStream(resp.Body, resp.Header.Get("Content-Type"), resp.ContentLength, netguard.MediaImage, netguard.MaxImageBytes)
+			if guardErr != nil {
+				return nil, "", fmt.Errorf("%w: invalid chatgpt image asset", ErrTemporaryUpstream)
+			}
 		}
 		if c.usesProxy() {
 			if usedDirect {

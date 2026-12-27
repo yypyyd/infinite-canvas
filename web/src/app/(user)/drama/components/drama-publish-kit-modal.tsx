@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { App, Button, Input, Modal, Segmented, Select, Slider, Spin, Switch, Tag } from "antd";
-import { Copy, Download, Image as ImageIcon, RefreshCw, Sparkles } from "lucide-react";
+import { App, Button, Input, Modal, Segmented, Select, Slider, Spin, Switch, Tag, Tooltip } from "antd";
+import { Copy, Download, Film, Image as ImageIcon, RefreshCw, Sparkles } from "lucide-react";
 import { saveAs } from "file-saver";
 
 import { useCopyText } from "@/hooks/use-copy-text";
+import { cn } from "@/lib/utils";
 import { generateDramaPublishKit, type DramaEpisode, type DramaProject, type DramaPublishKit, type DramaShot } from "@/services/api/drama";
 import { workspaceFileUrl } from "@/services/api/workspace";
 import { useUserStore } from "@/stores/use-user-store";
@@ -17,6 +18,12 @@ type DramaPublishKitModalProps = {
     episode: DramaEpisode;
     shots: DramaShot[];
 };
+
+const PLATFORM_FIELDS: Array<{ label: string; badgeColor: string; key: "douyinTitle" | "videoChannelTitle" | "xiaohongshuTitle" }> = [
+    { label: "抖音", badgeColor: "blue", key: "douyinTitle" },
+    { label: "视频号", badgeColor: "green", key: "videoChannelTitle" },
+    { label: "小红书", badgeColor: "magenta", key: "xiaohongshuTitle" },
+];
 
 function resolveCoverCanvasSize(aspectRatio: string): { width: number; height: number } {
     switch (aspectRatio) {
@@ -129,7 +136,6 @@ export function DramaPublishKitModal({ open, onClose, project, episode, shots }:
         }
     }, [coverShots, episode.episodeNo, episode.id, episode.title, fetchKit, open, project.title, selectedShotId]);
 
-    // Load fallback keyframe image if shot has no video yet
     useEffect(() => {
         if (!open || !selectedImageUrl) {
             loadedImageRef.current = null;
@@ -176,7 +182,6 @@ export function DramaPublishKitModal({ open, onClose, project, episode, shots }:
         const isPortrait = height >= width;
         const shortSide = Math.min(width, height);
 
-        // Subtle cinematic vignette at bottom for high text readability
         const gradStart = height * (isPortrait ? 0.54 : 0.48);
         const grad = ctx.createLinearGradient(0, gradStart, 0, height);
         grad.addColorStop(0, "rgba(0, 0, 0, 0)");
@@ -265,6 +270,12 @@ export function DramaPublishKitModal({ open, onClose, project, episode, shots }:
         renderCanvas();
     }, [frameReadyTick, open, renderCanvas]);
 
+    const handleSelectCoverShot = (id: string) => {
+        setSelectedShotId(id);
+        setSeekSec(0);
+        setVideoDuration(0);
+    };
+
     const handleSeek = (val: number) => {
         setSeekSec(val);
         const vid = videoRef.current;
@@ -318,9 +329,9 @@ export function DramaPublishKitModal({ open, onClose, project, episode, shots }:
             }
         >
             <div className="grid grid-cols-1 gap-5 pt-2 md:grid-cols-12">
-                {/* Left: Browser Canvas Cover Generator */}
-                <div className="flex flex-col gap-3 md:col-span-5">
-                    <div className="flex items-center justify-between gap-2">
+                {/* Left 5 Cols: Cover Generator (max-h-[72vh] + sticky bottom download) */}
+                <div className="flex max-h-[72vh] flex-col overflow-hidden md:col-span-5">
+                    <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-foreground">
                             1. 截取高光封面（{canvasSize.width}×{canvasSize.height}）
                         </span>
@@ -333,100 +344,128 @@ export function DramaPublishKitModal({ open, onClose, project, episode, shots }:
 
                     {coverShots.length > 0 ? (
                         <>
-                            <Select
-                                size="small"
-                                value={selectedShot?.id}
-                                onChange={(id) => {
-                                    setSelectedShotId(id);
-                                    setSeekSec(0);
-                                    setVideoDuration(0);
-                                }}
-                                options={coverShots.map((s) => ({
-                                    label: `#${s.sortOrder} ${s.title}${s.videoStorageKey ? "" : "（首帧）"}`,
-                                    value: s.id,
-                                }))}
-                            />
-
-                            {/* Hidden video decoder for frame extraction */}
-                            {selectedVideoUrl ? (
-                                <video
-                                    ref={videoRef}
-                                    key={selectedVideoUrl}
-                                    src={selectedVideoUrl}
-                                    crossOrigin="anonymous"
-                                    muted
-                                    playsInline
-                                    preload="auto"
-                                    className="hidden"
-                                    onLoadedMetadata={(e) => {
-                                        const vid = e.currentTarget;
-                                        const dur = Number.isFinite(vid.duration) ? vid.duration : 0;
-                                        setVideoDuration(dur);
-                                        const target = dur > 0.4 ? Math.min(dur - 0.1, Math.max(0.25, dur * 0.35)) : 0;
-                                        setSeekSec(target);
-                                        vid.currentTime = target;
-                                    }}
-                                    onLoadedData={() => setFrameReadyTick((t) => t + 1)}
-                                    onSeeked={() => setFrameReadyTick((t) => t + 1)}
+                            <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pr-1">
+                                <Select
+                                    size="small"
+                                    value={selectedShot?.id}
+                                    onChange={handleSelectCoverShot}
+                                    options={coverShots.map((s) => ({
+                                        label: `#${s.sortOrder} ${s.title}${s.videoStorageKey ? "" : "（首帧）"}`,
+                                        value: s.id,
+                                    }))}
                                 />
-                            ) : null}
 
-                            <div className="flex items-center justify-center overflow-hidden rounded-xl border border-border bg-black/90 p-2">
-                                <canvas ref={canvasRef} className={isPortrait ? "max-h-[340px] w-auto rounded-lg object-contain shadow-md" : "max-h-[240px] w-full rounded-lg object-contain shadow-md"} />
-                            </div>
+                                {/* Horizontal Storyboard Frame Strip */}
+                                <div className="thin-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1">
+                                    {coverShots.map((s) => {
+                                        const active = s.id === selectedShot?.id;
+                                        return (
+                                            <button
+                                                key={s.id}
+                                                type="button"
+                                                onClick={() => handleSelectCoverShot(s.id)}
+                                                title={`#${s.sortOrder} ${s.title}`}
+                                                className={cn(
+                                                    "relative h-12 w-12 shrink-0 cursor-pointer overflow-hidden rounded-lg border bg-muted transition",
+                                                    active ? "border-primary ring-1 ring-primary/40" : "border-border opacity-80 hover:opacity-100",
+                                                )}
+                                            >
+                                                {s.keyframeStorageKey ? (
+                                                    <img src={workspaceFileUrl(s.keyframeStorageKey, userId, organizationId, "thumb")} alt={s.title} className="h-full w-full object-cover" />
+                                                ) : (
+                                                    <div className="flex h-full w-full items-center justify-center bg-black/80 text-white/70">
+                                                        <Film className="size-3.5" />
+                                                    </div>
+                                                )}
+                                                <span className="absolute bottom-0.5 right-0.5 rounded bg-black/70 px-1 text-[9px] leading-tight text-white">#{s.sortOrder}</span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
 
-                            {selectedVideoUrl && videoDuration > 0.2 ? (
-                                <div className="flex flex-col gap-1">
-                                    <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                                        <span>
-                                            拖动微调封面定格：{seekSec.toFixed(2)}s / {videoDuration.toFixed(1)}s
-                                        </span>
-                                        <div className="flex items-center gap-1">
-                                            {[0.2, 0.5, 0.8].map((ratio) => (
-                                                <button
-                                                    key={ratio}
-                                                    type="button"
-                                                    onClick={() => handleSeek(Number((videoDuration * ratio).toFixed(2)))}
-                                                    className="cursor-pointer rounded border border-border bg-muted/40 px-1.5 py-0.5 text-muted-foreground transition hover:border-primary hover:text-primary"
-                                                >
-                                                    <span className="text-[10px] leading-none">{Math.round(ratio * 100)}%</span>
-                                                </button>
-                                            ))}
+                                {selectedVideoUrl ? (
+                                    <video
+                                        ref={videoRef}
+                                        key={selectedVideoUrl}
+                                        src={selectedVideoUrl}
+                                        crossOrigin="anonymous"
+                                        muted
+                                        playsInline
+                                        preload="auto"
+                                        className="hidden"
+                                        onLoadedMetadata={(e) => {
+                                            const vid = e.currentTarget;
+                                            const dur = Number.isFinite(vid.duration) ? vid.duration : 0;
+                                            setVideoDuration(dur);
+                                            const target = dur > 0.4 ? Math.min(dur - 0.1, Math.max(0.25, dur * 0.35)) : 0;
+                                            setSeekSec(target);
+                                            vid.currentTime = target;
+                                        }}
+                                        onLoadedData={() => setFrameReadyTick((t) => t + 1)}
+                                        onSeeked={() => setFrameReadyTick((t) => t + 1)}
+                                    />
+                                ) : null}
+
+                                <div className="flex items-center justify-center overflow-hidden rounded-xl border border-border bg-black/90 p-2">
+                                    <canvas ref={canvasRef} className={isPortrait ? "max-h-[260px] w-auto rounded-lg object-contain shadow-md" : "max-h-[210px] w-full rounded-lg object-contain shadow-md"} />
+                                </div>
+
+                                {selectedVideoUrl && videoDuration > 0.2 ? (
+                                    <div className="flex flex-col gap-1">
+                                        <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                                            <span>
+                                                拖动微调定格：{seekSec.toFixed(2)}s / {videoDuration.toFixed(1)}s
+                                            </span>
+                                            <div className="flex items-center gap-1">
+                                                {[0.2, 0.5, 0.8].map((ratio) => (
+                                                    <button
+                                                        key={ratio}
+                                                        type="button"
+                                                        onClick={() => handleSeek(Number((videoDuration * ratio).toFixed(2)))}
+                                                        className="cursor-pointer rounded border border-border bg-muted/40 px-1.5 py-0.5 text-muted-foreground transition hover:border-primary hover:text-primary"
+                                                    >
+                                                        <span className="text-[10px] leading-none">{Math.round(ratio * 100)}%</span>
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                        <Slider min={0} max={Math.max(0.1, Number((videoDuration - 0.05).toFixed(2)))} step={0.05} value={seekSec} onChange={handleSeek} />
+                                    </div>
+                                ) : null}
+
+                                <div className="flex flex-col gap-2 rounded-xl border border-border bg-muted/20 p-2.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-xs font-medium text-foreground">叠加封面花字</span>
+                                        <div className="flex items-center gap-2">
+                                            {showTitle ? (
+                                                <Segmented
+                                                    size="small"
+                                                    value={titleStyle}
+                                                    onChange={(v) => setTitleStyle(v as "gold" | "minimal")}
+                                                    options={[
+                                                        { label: "燃系金白", value: "gold" },
+                                                        { label: "极简白字", value: "minimal" },
+                                                    ]}
+                                                />
+                                            ) : null}
+                                            <Switch size="small" checked={showTitle} onChange={setShowTitle} />
                                         </div>
                                     </div>
-                                    <Slider min={0} max={Math.max(0.1, Number((videoDuration - 0.05).toFixed(2)))} step={0.05} value={seekSec} onChange={handleSeek} />
+                                    {showTitle ? (
+                                        <>
+                                            <Input size="small" value={headline} onChange={(e) => setHeadline(e.target.value)} placeholder="封面主标题（建议 4–10 字）" />
+                                            <Input size="small" value={subline} onChange={(e) => setSubline(e.target.value)} placeholder="顶部副标 / 集数标签" />
+                                        </>
+                                    ) : null}
                                 </div>
-                            ) : null}
-
-                            <div className="flex flex-col gap-2 rounded-xl border border-border bg-muted/20 p-2.5">
-                                <div className="flex items-center justify-between gap-2">
-                                    <span className="text-xs font-medium text-foreground">叠加封面花字</span>
-                                    <div className="flex items-center gap-2">
-                                        {showTitle ? (
-                                            <Segmented
-                                                size="small"
-                                                value={titleStyle}
-                                                onChange={(v) => setTitleStyle(v as "gold" | "minimal")}
-                                                options={[
-                                                    { label: "燃系金白", value: "gold" },
-                                                    { label: "极简白字", value: "minimal" },
-                                                ]}
-                                            />
-                                        ) : null}
-                                        <Switch size="small" checked={showTitle} onChange={setShowTitle} />
-                                    </div>
-                                </div>
-                                {showTitle ? (
-                                    <>
-                                        <Input size="small" value={headline} onChange={(e) => setHeadline(e.target.value)} placeholder="封面主标题（建议 4–10 字）" />
-                                        <Input size="small" value={subline} onChange={(e) => setSubline(e.target.value)} placeholder="顶部副标 / 集数标签" />
-                                    </>
-                                ) : null}
                             </div>
 
-                            <Button type="primary" block icon={<Download className="size-3.5" />} onClick={handleDownloadCover}>
-                                下载高清封面 PNG
-                            </Button>
+                            {/* Sticky Bottom Action */}
+                            <div className="mt-2.5 shrink-0 border-t border-border pt-2.5">
+                                <Button type="primary" block icon={<Download className="size-3.5" />} onClick={handleDownloadCover}>
+                                    下载高清封面 PNG
+                                </Button>
+                            </div>
                         </>
                     ) : (
                         <div className="flex h-60 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/20 text-center text-xs text-muted-foreground">
@@ -436,9 +475,9 @@ export function DramaPublishKitModal({ open, onClose, project, episode, shots }:
                     )}
                 </div>
 
-                {/* Right: Multi-Platform Copy & Hashtags */}
-                <div className="flex flex-col gap-3 md:col-span-7">
-                    <div className="flex items-center justify-between gap-2">
+                {/* Right 7 Cols: Platform Copy & Tags (max-h-[72vh] + sticky bottom copy all) */}
+                <div className="flex max-h-[72vh] flex-col overflow-hidden md:col-span-7">
+                    <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-foreground">2. 抖音 / 视频号 / 小红书发布文案与标签</span>
                         <Button size="small" icon={<RefreshCw className="size-3" />} loading={loadingKit} onClick={() => void fetchKit()}>
                             重新生成文案
@@ -451,53 +490,65 @@ export function DramaPublishKitModal({ open, onClose, project, episode, shots }:
                             <span className="text-xs text-muted-foreground">正在结合本集剧情与分镜提炼爆款封面语与发布文案...</span>
                         </div>
                     ) : kit ? (
-                        <div className="flex flex-col gap-2.5">
-                            {[
-                                { label: "抖音标题", value: kit.douyinTitle, key: "douyinTitle" as const },
-                                { label: "视频号标题", value: kit.videoChannelTitle, key: "videoChannelTitle" as const },
-                                { label: "小红书标题", value: kit.xiaohongshuTitle, key: "xiaohongshuTitle" as const },
-                            ].map((item) => (
-                                <div key={item.key} className="flex flex-col gap-1 rounded-xl border border-border bg-muted/20 p-2.5">
+                        <>
+                            <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
+                                {/* Merged Compact Platform Titles Card */}
+                                <div className="flex flex-col gap-2 rounded-xl border border-border bg-muted/20 p-3">
+                                    <span className="text-[11px] font-medium text-muted-foreground">各平台推荐标题</span>
+                                    <div className="flex flex-col gap-2">
+                                        {PLATFORM_FIELDS.map((item) => (
+                                            <div key={item.key} className="flex items-center gap-2">
+                                                <Tag color={item.badgeColor} className="!mr-0 w-14 shrink-0 text-center">
+                                                    {item.label}
+                                                </Tag>
+                                                <Input
+                                                    size="small"
+                                                    value={kit[item.key]}
+                                                    onChange={(e) => setKit((prev) => (prev ? { ...prev, [item.key]: e.target.value } : prev))}
+                                                    className="flex-1"
+                                                />
+                                                <Tooltip title={`复制${item.label}标题`}>
+                                                    <Button size="small" type="text" icon={<Copy className="size-3.5" />} onClick={() => copyText(kit[item.key], `已复制${item.label}标题`)} />
+                                                </Tooltip>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-muted/20 p-3">
                                     <div className="flex items-center justify-between gap-2">
-                                        <span className="text-[11px] font-medium text-muted-foreground">{item.label}</span>
-                                        <Button size="small" type="text" icon={<Copy className="size-3" />} onClick={() => copyText(item.value, `已复制${item.label}`)}>
+                                        <span className="text-[11px] font-medium text-muted-foreground">剧情导语 / 发布简介</span>
+                                        <Button size="small" type="text" icon={<Copy className="size-3" />} onClick={() => copyText(kit.summary, "已复制剧情简介")}>
                                             复制
                                         </Button>
                                     </div>
-                                    <Input size="small" value={item.value} onChange={(e) => setKit((prev) => (prev ? { ...prev, [item.key]: e.target.value } : prev))} />
+                                    <Input.TextArea rows={3} value={kit.summary} onChange={(e) => setKit((prev) => (prev ? { ...prev, summary: e.target.value } : prev))} />
                                 </div>
-                            ))}
 
-                            <div className="flex flex-col gap-1 rounded-xl border border-border bg-muted/20 p-2.5">
-                                <div className="flex items-center justify-between gap-2">
-                                    <span className="text-[11px] font-medium text-muted-foreground">剧情导语 / 发布简介</span>
-                                    <Button size="small" type="text" icon={<Copy className="size-3" />} onClick={() => copyText(kit.summary, "已复制剧情简介")}>
-                                        复制
-                                    </Button>
-                                </div>
-                                <Input.TextArea rows={3} value={kit.summary} onChange={(e) => setKit((prev) => (prev ? { ...prev, summary: e.target.value } : prev))} />
-                            </div>
-
-                            <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-muted/20 p-2.5">
-                                <div className="flex items-center justify-between gap-2">
-                                    <span className="text-[11px] font-medium text-muted-foreground">推荐话题标签</span>
-                                    <Button size="small" type="text" icon={<Copy className="size-3" />} onClick={() => copyText(kit.tags.map((t) => `#${t}`).join(" "), "已复制全部话题标签")}>
-                                        复制全部标签
-                                    </Button>
-                                </div>
-                                <div className="flex flex-wrap gap-1.5">
-                                    {kit.tags.map((tag) => (
-                                        <Tag key={tag} color="purple" className="!mr-0 cursor-pointer" onClick={() => copyText(`#${tag}`, `已复制 #${tag}`)}>
-                                            #{tag}
-                                        </Tag>
-                                    ))}
+                                <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-muted/20 p-3">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[11px] font-medium text-muted-foreground">推荐话题标签</span>
+                                        <Button size="small" type="text" icon={<Copy className="size-3" />} onClick={() => copyText(kit.tags.map((t) => `#${t}`).join(" "), "已复制全部话题标签")}>
+                                            复制全部标签
+                                        </Button>
+                                    </div>
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {kit.tags.map((tag) => (
+                                            <Tag key={tag} color="purple" className="!mr-0 cursor-pointer" onClick={() => copyText(`#${tag}`, `已复制 #${tag}`)}>
+                                                #{tag}
+                                            </Tag>
+                                        ))}
+                                    </div>
                                 </div>
                             </div>
 
-                            <Button type="primary" ghost block icon={<Copy className="size-3.5" />} onClick={handleCopyAll}>
-                                一键复制全套发布文案与标签
-                            </Button>
-                        </div>
+                            {/* Sticky Bottom Action */}
+                            <div className="mt-2.5 shrink-0 border-t border-border pt-2.5">
+                                <Button type="primary" ghost block icon={<Copy className="size-3.5" />} onClick={handleCopyAll}>
+                                    一键复制全套发布文案与标签
+                                </Button>
+                            </div>
+                        </>
                     ) : (
                         <div className="flex h-60 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/20 text-xs text-muted-foreground">
                             <span>点击右上角「重新生成文案」一键提炼各平台标题与标签</span>

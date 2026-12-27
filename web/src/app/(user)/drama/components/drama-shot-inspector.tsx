@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { App, Button, Input, InputNumber, Popconfirm, Segmented, Select, Slider, Switch, Tag } from "antd";
-import { Clapperboard, ExternalLink, ImagePlus, Link2, Lock, Mic, Music2, Plus, RotateCcw, Scissors, ShieldCheck, Sparkles, Trash2, Unlock, Upload, Video } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { App, Button, Collapse, Input, InputNumber, Popconfirm, Segmented, Select, Slider, Switch, Tag, Tooltip } from "antd";
+import type { CollapseProps } from "antd";
+import { Clapperboard, ExternalLink, Film, ImagePlus, Link2, Lock, Mic, Music2, Plus, RotateCcw, Save, Scissors, ShieldCheck, Sparkles, Trash2, Unlock, Upload, Video } from "lucide-react";
 import { nanoid } from "nanoid";
 
 import { ModelPicker } from "@/components/model-picker";
@@ -20,6 +21,7 @@ type DramaShotInspectorProps = {
     shots: DramaShot[];
     shot: DramaShot | null;
     panelTab: "compose" | "shot";
+    isVisible: boolean;
     onPanelTabChange: (tab: "compose" | "shot") => void;
     onSelectShot: (shotId: string) => void;
     busyKey: string | null;
@@ -42,6 +44,7 @@ export function DramaShotInspector({
     shots,
     shot,
     panelTab,
+    isVisible,
     onPanelTabChange,
     onSelectShot,
     busyKey,
@@ -63,7 +66,7 @@ export function DramaShotInspector({
     const organizationId = useUserStore((s) => s.user?.organizationId || "");
     const bgmInputRef = useRef<HTMLInputElement>(null);
 
-    const [bgmVolume, setBgmVolume] = useState(episode.bgmVolume || 0.22);
+    const [bgmVolume, setBgmVolume] = useState(episode.bgmVolume ?? 0.22);
     const [transition, setTransition] = useState(episode.transition || "cut");
     const [summary, setSummary] = useState(episode.summary || "");
     const [uploadingBgm, setUploadingBgm] = useState(false);
@@ -122,9 +125,19 @@ export function DramaShotInspector({
         setSubtitles(shot.subtitles || []);
     }, [shot]);
 
-    const characters = assets.filter((a) => a.kind === "character");
-    const scenes = assets.filter((a) => a.kind === "scene");
-    const videoTakes = (shot?.takes || []).filter((t) => t.kind === "video" && t.status === "success" && t.storageKey);
+    const { characters, scenes } = useMemo(() => {
+        const chars: DramaAsset[] = [];
+        const scns: DramaAsset[] = [];
+        for (const a of assets) {
+            if (a.kind === "character") chars.push(a);
+            else if (a.kind === "scene") scns.push(a);
+        }
+        return { characters: chars, scenes: scns };
+    }, [assets]);
+
+    const videoTakes = useMemo(() => (shot?.takes || []).filter((t) => t.kind === "video" && t.status === "success" && t.storageKey), [shot?.takes]);
+    const readyVideoShots = useMemo(() => shots.filter((s) => Boolean(s.videoStorageKey)), [shots]);
+    const hasAnyTrim = useMemo(() => shots.some((s) => !s.locked && (s.trimStartSec != null || s.trimEndSec != null)), [shots]);
 
     const handleUploadBgm = async (file: File) => {
         if (!token) return;
@@ -140,9 +153,6 @@ export function DramaShotInspector({
             setUploadingBgm(false);
         }
     };
-
-    const readyVideoShots = shots.filter((s) => Boolean(s.videoStorageKey));
-    const hasAnyTrim = shots.some((s) => !s.locked && (s.trimStartSec != null || s.trimEndSec != null));
 
     const handleBeatSyncTrims = async () => {
         if (!episode.bgmStorageKey) return;
@@ -187,7 +197,7 @@ export function DramaShotInspector({
         }
     };
 
-    const handleSaveShot = async () => {
+    const handleSaveShot = useCallback(async () => {
         if (!shot) return;
         const payload: SaveDramaShotPayload = {
             title,
@@ -215,378 +225,510 @@ export function DramaShotInspector({
             if (trimEndSec !== null) payload.trimEndSec = trimEndSec;
         }
         await onUpdateShot(shot.id, payload);
-    };
+    }, [
+        audioMode,
+        cameraMove,
+        characterAssetIds,
+        continueFromPrev,
+        dialogue,
+        dialogueMode,
+        dialogueStartSec,
+        durationSec,
+        endState,
+        keyframePrompt,
+        lightingNote,
+        onUpdateShot,
+        sceneAssetId,
+        shot,
+        speakerAssetId,
+        subtitles,
+        title,
+        trimEndSec,
+        trimStartSec,
+        videoModel,
+        visualPrompt,
+    ]);
+
+    const saveShotRef = useRef(handleSaveShot);
+    saveShotRef.current = handleSaveShot;
+
+    const canShortcutSave = isVisible && panelTab === "shot" && Boolean(shot);
+
+    useEffect(() => {
+        if (!canShortcutSave) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+                e.preventDefault();
+                void saveShotRef.current();
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [canShortcutSave]);
+
+    const composeCollapseItems: CollapseProps["items"] = [
+        {
+            key: "bgm",
+            label: (
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    <Music2 className="size-3.5 text-primary" />
+                    <span>转场与 BGM / 鼓点卡点</span>
+                </span>
+            ),
+            extra: episode.bgmStorageKey ? (
+                <Tag color="purple" className="!mr-0 !text-[10px]">
+                    已配乐
+                </Tag>
+            ) : null,
+            children: (
+                <div className="flex flex-col gap-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-muted-foreground">镜间转场</span>
+                        <Segmented
+                            size="small"
+                            value={transition}
+                            onChange={(val) => {
+                                const next = String(val);
+                                setTransition(next);
+                                void onUpdateEpisode({ transition: next });
+                            }}
+                            options={[
+                                { label: "干净硬切", value: "cut" },
+                                { label: "柔缓淡变", value: "fade" },
+                            ]}
+                        />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-muted-foreground">BGM 音轨</span>
+                        <div className="flex items-center gap-1.5">
+                            <input
+                                ref={bgmInputRef}
+                                type="file"
+                                accept="audio/*"
+                                className="hidden"
+                                onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (file) void handleUploadBgm(file);
+                                    e.target.value = "";
+                                }}
+                            />
+                            <Button size="small" icon={<Upload className="size-3.5" />} loading={uploadingBgm} onClick={() => bgmInputRef.current?.click()}>
+                                {episode.bgmStorageKey ? "更换 BGM" : "上传 BGM"}
+                            </Button>
+                            {episode.bgmStorageKey ? (
+                                <Button size="small" danger type="text" onClick={() => void onUpdateEpisode({ bgmStorageKey: "" })}>
+                                    移除
+                                </Button>
+                            ) : null}
+                        </div>
+                    </div>
+                    {episode.bgmStorageKey ? (
+                        <>
+                            <audio controls preload="metadata" src={workspaceFileUrl(episode.bgmStorageKey, userId, organizationId)} className="h-8 w-full" />
+                            <div className="flex items-center gap-3">
+                                <span className="shrink-0 text-xs text-muted-foreground">音量 {Math.round(bgmVolume * 100)}%</span>
+                                <Slider className="flex-1" min={0} max={1} step={0.02} value={bgmVolume} onChange={setBgmVolume} onChangeComplete={(v) => void onUpdateEpisode({ bgmVolume: v })} />
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-border/60 pt-2">
+                                <div className="flex items-center gap-1.5">
+                                    <Button size="small" icon={<Sparkles className="size-3" />} loading={aligningBeats} disabled={!readyVideoShots.length} onClick={() => void handleBeatSyncTrims()}>
+                                        测 BPM & 鼓点卡点
+                                    </Button>
+                                    {hasAnyTrim ? (
+                                        <Button size="small" type="text" icon={<RotateCcw className="size-3" />} loading={resettingTrims} onClick={() => void handleResetAllTrims()}>
+                                            重置裁切
+                                        </Button>
+                                    ) : null}
+                                </div>
+                                {beatInfo ? (
+                                    <Tag color="purple" className="!mr-0">
+                                        {beatInfo.bpm} BPM · {beatInfo.beatCount} 拍
+                                    </Tag>
+                                ) : null}
+                            </div>
+                        </>
+                    ) : null}
+                </div>
+            ),
+        },
+        {
+            key: "summary",
+            label: <span className="text-xs font-semibold text-foreground">本集剧情记忆摘要</span>,
+            children: (
+                <div className="flex flex-col gap-1.5">
+                    <span className="text-[11px] text-muted-foreground">自动注入下一集拆镜防吃设定</span>
+                    <Input.TextArea
+                        rows={3}
+                        value={summary}
+                        onChange={(e) => setSummary(e.target.value)}
+                        onBlur={() => {
+                            if (summary !== (episode.summary || "")) void onUpdateEpisode({ summary });
+                        }}
+                        placeholder="AI 拆镜时自动生成本集前情提要..."
+                    />
+                </div>
+            ),
+        },
+    ];
+
+    const shotCollapseItems: CollapseProps["items"] = shot
+        ? [
+              {
+                  key: "core",
+                  label: <span className="text-xs font-semibold text-foreground">导演核心</span>,
+                  children: (
+                      <div className="flex flex-col gap-2.5">
+                          <div className="grid grid-cols-2 gap-2">
+                              <div className="flex flex-col gap-1">
+                                  <span className="text-[11px] text-muted-foreground">关联场景</span>
+                                  <Select size="small" allowClear value={sceneAssetId || undefined} onChange={(v) => setSceneAssetId(v || "")} placeholder="选择场景" options={scenes.map((a) => ({ label: a.name, value: a.id }))} />
+                              </div>
+                              <div className="flex flex-col gap-1">
+                                  <span className="text-[11px] text-muted-foreground">主说话角色</span>
+                                  <Select size="small" allowClear value={speakerAssetId || undefined} onChange={(v) => setSpeakerAssetId(v || "")} placeholder="选择说话人" options={characters.map((a) => ({ label: a.name, value: a.id }))} />
+                              </div>
+                          </div>
+
+                          <div className="flex flex-col gap-1">
+                              <span className="text-[11px] text-muted-foreground">出场角色（自动注入定妆母图锁脸）</span>
+                              <Select size="small" mode="multiple" value={characterAssetIds} onChange={setCharacterAssetIds} placeholder="勾选出场角色" options={characters.map((a) => ({ label: a.name, value: a.id }))} />
+                          </div>
+
+                          <div className="flex flex-col gap-1">
+                              <span className="text-[11px] text-muted-foreground">画面动作描写（6–10s 单一动作节拍）</span>
+                              <Input.TextArea rows={3} value={visualPrompt} onChange={(e) => setVisualPrompt(e.target.value)} placeholder="描述画面连续动作与表演..." />
+                          </div>
+
+                          <div className="flex flex-col gap-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                  <span className="text-[11px] text-muted-foreground">台词 / 旁白</span>
+                                  <div className="flex items-center gap-1.5">
+                                      <Segmented
+                                          size="small"
+                                          value={dialogueMode}
+                                          onChange={(v) => setDialogueMode(String(v))}
+                                          options={[
+                                              { label: "对白", value: "onscreen" },
+                                              { label: "旁白", value: "voiceover" },
+                                          ]}
+                                      />
+                                      <Button size="small" icon={<Mic className="size-3" />} loading={busyKey === `aud:${shot.id}`} onClick={() => void onGenerateAudio(shot.id)}>
+                                          配音
+                                      </Button>
+                                  </div>
+                              </div>
+                              <Input.TextArea rows={2} value={dialogue} onChange={(e) => setDialogue(e.target.value)} placeholder="本镜唯一说话人台词或旁白" />
+                              {dialogue.trim() ? (
+                                  <label className="flex items-center justify-between gap-2">
+                                      <span className="text-xs text-muted-foreground">计划开口时间（秒）</span>
+                                      <InputNumber size="small" min={0} max={Math.max(0, durationSec - 0.1)} step={0.1} value={dialogueStartSec} onChange={(v) => setDialogueStartSec(v ?? 0)} />
+                                  </label>
+                              ) : null}
+                          </div>
+                      </div>
+                  ),
+              },
+              {
+                  key: "camera",
+                  label: <span className="text-xs font-semibold text-foreground">运镜与模型进阶</span>,
+                  children: (
+                      <div className="flex flex-col gap-2.5">
+                          <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-2.5 py-2">
+                              <span className="flex items-center gap-1 text-xs text-foreground">
+                                  <Link2 className="size-3.5 text-primary" />
+                                  <span>同场景接续上镜尾帧</span>
+                              </span>
+                              <Switch size="small" checked={continueFromPrev} onChange={setContinueFromPrev} />
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                              <div className="flex flex-col gap-1">
+                                  <span className="text-[11px] text-muted-foreground">时长（秒）</span>
+                                  <InputNumber size="small" min={3} max={30} value={durationSec} onChange={(v) => setDurationSec(Number(v) || 10)} className="!w-full" />
+                              </div>
+                              <div className="flex flex-col gap-1">
+                                  <span className="text-[11px] text-muted-foreground">声音模式</span>
+                                  <Select
+                                      size="small"
+                                      value={audioMode}
+                                      onChange={setAudioMode}
+                                      options={[
+                                          { label: "跟随全剧", value: "" },
+                                          { label: "模型原生音画", value: "native" },
+                                          { label: "角色 TTS 配音", value: "tts" },
+                                      ]}
+                                  />
+                              </div>
+                          </div>
+
+                          <div className="flex flex-col gap-1">
+                              <span className="text-[11px] text-muted-foreground">单镜视频模型覆盖（可选）</span>
+                              <ModelPicker config={config} capability="video" value={videoModel} onChange={setVideoModel} fullWidth placeholder="跟随剧目默认视频模型" />
+                          </div>
+
+                          <div className="flex flex-col gap-1">
+                              <span className="text-[11px] text-muted-foreground">场次时段与光影锁</span>
+                              <Input size="small" value={lightingNote} onChange={(e) => setLightingNote(e.target.value)} placeholder="如：黎明前冷青蓝阴天微光，湿泥地面反光" />
+                          </div>
+
+                          <div className="flex flex-col gap-1">
+                              <span className="text-[11px] text-muted-foreground">运镜与景别</span>
+                              <Input size="small" value={cameraMove} onChange={(e) => setCameraMove(e.target.value)} placeholder="如：固定中景起幅，缓推至近景" />
+                          </div>
+
+                          <div className="flex flex-col gap-1">
+                              <span className="text-[11px] text-muted-foreground">首帧静态画面（t=0 单幅定格）</span>
+                              <Input.TextArea rows={2} value={keyframePrompt} onChange={(e) => setKeyframePrompt(e.target.value)} placeholder="单一机位、单一瞬间的静态构图描述..." />
+                          </div>
+
+                          <div className="flex flex-col gap-1">
+                              <span className="text-[11px] text-muted-foreground">收尾画面 · 下一镜接续状态</span>
+                              <Input.TextArea rows={2} maxLength={400} value={endState} onChange={(e) => setEndState(e.target.value)} placeholder="人物站位、姿势与关键道具的最终状态" />
+                          </div>
+                      </div>
+                  ),
+              },
+              {
+                  key: "trim",
+                  label: <span className="text-xs font-semibold text-foreground">裁切与分时字幕</span>,
+                  extra:
+                      subtitles.length > 0 || trimStartSec !== null || trimEndSec !== null ? (
+                          <span className="text-[10px] text-muted-foreground">{subtitles.length} 条字幕</span>
+                      ) : null,
+                  children: (
+                      <div className="flex flex-col gap-3">
+                          <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-muted/20 p-2">
+                              <div className="flex items-center justify-between">
+                                  <span className="flex items-center gap-1 text-xs font-medium text-foreground">
+                                      <Scissors className="size-3.5 text-primary" />
+                                      <span>首尾裁切（秒）</span>
+                                  </span>
+                                  {trimStartSec !== null || trimEndSec !== null ? (
+                                      <Button
+                                          size="small"
+                                          type="link"
+                                          className="!h-auto !p-0 !text-xs"
+                                          onClick={() => {
+                                              setTrimStartSec(null);
+                                              setTrimEndSec(null);
+                                          }}
+                                      >
+                                          重置
+                                      </Button>
+                                  ) : null}
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                  <InputNumber size="small" min={0} step={0.1} placeholder="开始秒" value={trimStartSec} onChange={setTrimStartSec} className="!w-full" />
+                                  <InputNumber size="small" min={0} step={0.1} placeholder="结束秒" value={trimEndSec} onChange={setTrimEndSec} className="!w-full" />
+                              </div>
+                          </div>
+
+                          <div className="flex flex-col gap-1.5">
+                              <div className="flex items-center justify-between">
+                                  <span className="text-xs font-medium text-foreground">分时字幕 · 原片秒数</span>
+                                  <Button
+                                      size="small"
+                                      type="dashed"
+                                      icon={<Plus className="size-3" />}
+                                      onClick={() => setSubtitles((prev) => [...prev, { text: "", startSec: 0, endSec: Math.max(2, durationSec - 0.5) }])}
+                                  >
+                                      添加字幕
+                                  </Button>
+                              </div>
+                              {shot.manualSubtitles ? (
+                                  <div className="flex items-center justify-between gap-2">
+                                      <span className="text-xs text-muted-foreground">复检保留手动字幕</span>
+                                      <Button size="small" type="link" onClick={() => void onUpdateShot(shot.id, { manualSubtitles: false, subtitles: [] })}>
+                                          恢复自动对时
+                                      </Button>
+                                  </div>
+                              ) : null}
+                              <div className="flex flex-col gap-1.5">
+                                  {subtitles.map((line, idx) => (
+                                      <div key={idx} className="flex flex-col gap-1 rounded-lg border border-border bg-background p-2">
+                                          <Input
+                                              size="small"
+                                              value={line.text}
+                                              placeholder="纯字幕文本"
+                                              onChange={(e) => {
+                                                  setSubtitles((prev) => prev.map((item, i) => (i === idx ? { ...item, text: e.target.value } : item)));
+                                              }}
+                                          />
+                                          <div className="flex items-center gap-1.5">
+                                              <InputNumber
+                                                  size="small"
+                                                  min={0}
+                                                  step={0.1}
+                                                  value={line.startSec}
+                                                  onChange={(v) => {
+                                                      setSubtitles((prev) => prev.map((item, i) => (i === idx ? { ...item, startSec: Number(v) || 0 } : item)));
+                                                  }}
+                                                  className="!w-20"
+                                              />
+                                              <span className="text-[11px] text-muted-foreground">~</span>
+                                              <InputNumber
+                                                  size="small"
+                                                  min={0}
+                                                  step={0.1}
+                                                  value={line.endSec}
+                                                  onChange={(v) => {
+                                                      setSubtitles((prev) => prev.map((item, i) => (i === idx ? { ...item, endSec: Number(v) || 1 } : item)));
+                                                  }}
+                                                  className="!w-20"
+                                              />
+                                              <span className="text-[11px] text-muted-foreground">秒</span>
+                                              <Button
+                                                  size="small"
+                                                  type="text"
+                                                  danger
+                                                  className="ml-auto"
+                                                  icon={<Trash2 className="size-3" />}
+                                                  onClick={() => setSubtitles((prev) => prev.filter((_, i) => i !== idx))}
+                                              />
+                                          </div>
+                                      </div>
+                                  ))}
+                              </div>
+                          </div>
+                      </div>
+                  ),
+              },
+          ]
+        : [];
 
     return (
-        <aside className="flex h-full w-full shrink-0 flex-col border-l border-border bg-card lg:w-[360px] xl:w-[390px]">
-            <div className="border-b border-border px-3 py-2.5">
+        <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-card">
+            {/* Top Mode Switcher */}
+            <div className="shrink-0 border-b border-border px-3 py-2">
                 <Segmented
                     block
                     value={panelTab}
                     onChange={(v) => onPanelTabChange(v as "compose" | "shot")}
                     options={[
                         { label: "整集连播与导出", value: "compose" },
-                        { label: shot ? `分镜 #${shot.sortOrder}` : "当前分镜", value: "shot", disabled: !shot },
+                        { label: shot ? `分镜 #${shot.sortOrder}` : "单镜精调", value: "shot", disabled: !shot },
                     ]}
                 />
             </div>
 
             {panelTab === "compose" || !shot ? (
-                <div className="thin-scrollbar flex flex-1 flex-col gap-4 overflow-y-auto p-4">
-                    <DramaEpisodePlayer key={episode.id} project={project} episode={episode} shots={shots} onSelectShot={onSelectShot} />
-
-                    <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-muted/20 p-3">
-                        <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                            <Music2 className="size-3.5 text-primary" />
-                            <span>转场与背景音乐（BGM）</span>
-                        </span>
-                        <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs text-muted-foreground">镜间转场</span>
-                            <Segmented
-                                size="small"
-                                value={transition}
-                                onChange={(val) => {
-                                    const next = String(val);
-                                    setTransition(next);
-                                    void onUpdateEpisode({ transition: next });
-                                }}
-                                options={[
-                                    { label: "干净硬切", value: "cut" },
-                                    { label: "柔缓淡变", value: "fade" },
-                                ]}
-                            />
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs text-muted-foreground">BGM 音轨</span>
-                            <div className="flex items-center gap-1.5">
-                                <input
-                                    ref={bgmInputRef}
-                                    type="file"
-                                    accept="audio/*"
-                                    className="hidden"
-                                    onChange={(e) => {
-                                        const file = e.target.files?.[0];
-                                        if (file) void handleUploadBgm(file);
-                                        e.target.value = "";
-                                    }}
-                                />
-                                <Button size="small" icon={<Upload className="size-3.5" />} loading={uploadingBgm} onClick={() => bgmInputRef.current?.click()}>
-                                    {episode.bgmStorageKey ? "更换 BGM" : "上传 BGM"}
-                                </Button>
-                                {episode.bgmStorageKey ? (
-                                    <Button size="small" danger type="text" onClick={() => void onUpdateEpisode({ bgmStorageKey: "" })}>
-                                        移除
-                                    </Button>
-                                ) : null}
-                            </div>
-                        </div>
-                        {episode.bgmStorageKey ? (
-                            <>
-                                <audio controls preload="metadata" src={workspaceFileUrl(episode.bgmStorageKey, userId, organizationId)} className="h-8 w-full" />
-                                <div className="flex items-center gap-3">
-                                    <span className="shrink-0 text-xs text-muted-foreground">音量 {Math.round(bgmVolume * 100)}%</span>
-                                    <Slider className="flex-1" min={0} max={1} step={0.02} value={bgmVolume} onChange={setBgmVolume} onChangeComplete={(v) => void onUpdateEpisode({ bgmVolume: v })} />
-                                </div>
-                                <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-border/60 pt-2">
-                                    <div className="flex items-center gap-1.5">
-                                        <Button size="small" icon={<Sparkles className="size-3" />} loading={aligningBeats} disabled={!readyVideoShots.length} onClick={() => void handleBeatSyncTrims()}>
-                                            测 BPM & 鼓点卡点
-                                        </Button>
-                                        {hasAnyTrim ? (
-                                            <Button size="small" type="text" icon={<RotateCcw className="size-3" />} loading={resettingTrims} onClick={() => void handleResetAllTrims()}>
-                                                重置裁切
-                                            </Button>
-                                        ) : null}
-                                    </div>
-                                    {beatInfo ? (
-                                        <Tag color="purple" className="!mr-0">
-                                            {beatInfo.bpm} BPM · {beatInfo.beatCount} 拍
-                                        </Tag>
-                                    ) : null}
-                                </div>
-                            </>
-                        ) : null}
-                    </div>
-
-                    <div className="flex flex-col gap-1.5">
-                        <label className="text-xs font-medium text-muted-foreground">本集剧情记忆摘要（自动注入下一集拆镜防吃设定）</label>
-                        <Input.TextArea
-                            rows={3}
-                            value={summary}
-                            onChange={(e) => setSummary(e.target.value)}
-                            onBlur={() => {
-                                if (summary !== (episode.summary || "")) void onUpdateEpisode({ summary });
-                            }}
-                            placeholder="AI 拆镜时自动生成本集前情提要..."
-                        />
-                    </div>
-                </div>
+                <DramaEpisodePlayer
+                    key={episode.id}
+                    project={project}
+                    episode={episode}
+                    shots={shots}
+                    onSelectShot={onSelectShot}
+                    middleContent={<Collapse size="small" defaultActiveKey={episode.bgmStorageKey ? ["bgm"] : []} items={composeCollapseItems} />}
+                />
             ) : (
-                <div className="thin-scrollbar flex flex-1 flex-col gap-3.5 overflow-y-auto p-4">
-                    <div className="flex items-center justify-between gap-2">
-                        <Input size="small" value={title} onChange={(e) => setTitle(e.target.value)} className="font-medium" />
-                        <Button
-                            size="small"
-                            type={shot.locked ? "primary" : "default"}
-                            icon={shot.locked ? <Lock className="size-3.5" /> : <Unlock className="size-3.5" />}
-                            onClick={() => void onUpdateShot(shot.id, { locked: !shot.locked })}
-                            title={shot.locked ? "已锁定（全自动跑片跳过）" : "未锁定"}
-                        />
-                        <Popconfirm title="删除这个分镜？" onConfirm={() => void onDeleteShot(shot.id)}>
-                            <Button size="small" danger icon={<Trash2 className="size-3.5" />} />
-                        </Popconfirm>
-                    </div>
-
-                    {/* Video preview + Take switcher */}
-                    {shot.videoStorageKey ? (
-                        <div className="flex flex-col gap-2">
-                            <div className="overflow-hidden rounded-xl border border-border bg-black">
-                                <video key={shot.videoStorageKey} controls preload="metadata" src={workspaceFileUrl(shot.videoStorageKey, userId, organizationId)} className="max-h-[240px] w-full object-contain" />
-                            </div>
-                            {videoTakes.length > 1 ? (
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="text-[11px] text-muted-foreground">候选版本：</span>
-                                    {videoTakes.map((take, idx) => {
-                                        const active = take.id === shot.selectedTakeId || take.storageKey === shot.videoStorageKey;
-                                        return (
-                                            <button
-                                                key={take.id}
-                                                type="button"
-                                                onClick={() => void onSelectTake(shot.id, take.id)}
-                                                className={`cursor-pointer rounded-md border px-2 py-0.5 transition ${active ? "border-primary bg-primary/15 text-primary" : "border-border bg-card text-muted-foreground hover:text-foreground"}`}
-                                            >
-                                                <span className="text-[11px] leading-none">{take.source === "canvas" ? `画布 v${videoTakes.length - idx}` : `v${videoTakes.length - idx}`}</span>
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                            ) : null}
-                        </div>
-                    ) : null}
-
-                    {/* Quick Shot Actions */}
-                    <div className="grid grid-cols-2 gap-1.5">
-                        <Button size="small" icon={<ImagePlus className="size-3.5" />} loading={busyKey === `kf:${shot.id}`} onClick={() => void onGenerateKeyframe(shot.id)}>
-                            生成首帧
-                        </Button>
-                        <Button size="small" type="primary" icon={<Video className="size-3.5" />} loading={busyKey === `vid:${shot.id}`} onClick={() => void onGenerateVideo(shot.id)}>
-                            {shot.videoStorageKey ? "重拍新版本" : "开拍视频"}
-                        </Button>
-                        <Button size="small" icon={<Mic className="size-3.5" />} loading={busyKey === `aud:${shot.id}`} onClick={() => void onGenerateAudio(shot.id)}>
-                            生成配音
-                        </Button>
-                        <Button size="small" icon={<ShieldCheck className="size-3.5" />} loading={busyKey === `ins:${shot.id}`} disabled={!shot.videoStorageKey} onClick={() => void onInspectShot(shot.id)}>
-                            质检与对时
-                        </Button>
-                        <Button size="small" icon={<ExternalLink className="size-3.5" />} loading={busyKey === `canvas:${shot.id}`} onClick={() => void onSendToCanvas(shot.id)}>
-                            送画布精修
-                        </Button>
-                        <Button size="small" icon={<Clapperboard className="size-3.5" />} loading={busyKey === `sync:${shot.id}`} disabled={!shot.canvasProjectId} onClick={() => void onSyncFromCanvas(shot.id)}>
-                            从画布回写
-                        </Button>
-                    </div>
-
-                    {shot.inspectSummary ? (
-                        <div className="rounded-lg border border-border bg-muted/30 p-2.5 text-xs text-muted-foreground">
-                            <div className="mb-1 flex items-center gap-1.5 font-medium text-foreground">
-                                <span>质检结论</span>
-                                <Tag color={shot.inspectStatus === "passed" ? "success" : "warning"}>
-                                    {shot.inspectStatus === "passed" ? "已通过" : shot.inspectStatus === "unavailable" ? "未能完成" : shot.inspectVerdict === "review_audio" ? "核对声音" : "需返工"}
-                                </Tag>
-                            </div>
-                            <p className="m-0 leading-relaxed">{shot.inspectSummary}</p>
-                        </div>
-                    ) : null}
-
-                    {/* Asset bindings */}
-                    <div className="flex flex-col gap-2">
-                        <div className="grid grid-cols-2 gap-2">
-                            <div className="flex flex-col gap-1">
-                                <span className="text-[11px] text-muted-foreground">关联场景</span>
-                                <Select size="small" allowClear value={sceneAssetId || undefined} onChange={(v) => setSceneAssetId(v || "")} placeholder="选择场景" options={scenes.map((a) => ({ label: a.name, value: a.id }))} />
-                            </div>
-                            <div className="flex flex-col gap-1">
-                                <span className="text-[11px] text-muted-foreground">主说话角色</span>
-                                <Select size="small" allowClear value={speakerAssetId || undefined} onChange={(v) => setSpeakerAssetId(v || "")} placeholder="选择说话人" options={characters.map((a) => ({ label: a.name, value: a.id }))} />
-                            </div>
-                        </div>
-                        <div className="flex flex-col gap-1">
-                            <span className="text-[11px] text-muted-foreground">出场角色（自动注入定妆母图锁脸）</span>
-                            <Select size="small" mode="multiple" value={characterAssetIds} onChange={setCharacterAssetIds} placeholder="勾选出场角色" options={characters.map((a) => ({ label: a.name, value: a.id }))} />
-                        </div>
-                    </div>
-
-                    {/* Continuity, Model, Duration */}
-                    <div className="flex flex-col gap-2 rounded-xl border border-border bg-muted/20 p-2.5">
-                        <div className="flex items-center justify-between">
-                            <span className="flex items-center gap-1 text-xs text-foreground">
-                                <Link2 className="size-3.5 text-primary" />
-                                <span>同场景接续上镜尾帧</span>
-                            </span>
-                            <Switch size="small" checked={continueFromPrev} onChange={setContinueFromPrev} />
-                        </div>
-                        <div className="grid grid-cols-2 gap-2">
-                            <div className="flex flex-col gap-1">
-                                <span className="text-[11px] text-muted-foreground">时长（秒）</span>
-                                <InputNumber size="small" min={3} max={30} value={durationSec} onChange={(v) => setDurationSec(Number(v) || 10)} className="!w-full" />
-                            </div>
-                            <div className="flex flex-col gap-1">
-                                <span className="text-[11px] text-muted-foreground">声音模式</span>
-                                <Select
-                                    size="small"
-                                    value={audioMode}
-                                    onChange={setAudioMode}
-                                    options={[
-                                        { label: "跟随全剧", value: "" },
-                                        { label: "模型原生音画", value: "native" },
-                                        { label: "角色 TTS 配音", value: "tts" },
-                                    ]}
-                                />
-                            </div>
-                        </div>
-                        <div className="flex flex-col gap-1">
-                            <span className="text-[11px] text-muted-foreground">单镜视频模型覆盖（可选）</span>
-                            <ModelPicker config={config} capability="video" value={videoModel} onChange={setVideoModel} fullWidth placeholder="跟随剧目默认视频模型" />
-                        </div>
-                    </div>
-
-                    <div className="flex flex-col gap-1">
-                        <span className="text-[11px] text-muted-foreground">场次时段与物理光影锁（同场所有镜保持一致防昼夜跳变）</span>
-                        <Input size="small" value={lightingNote} onChange={(e) => setLightingNote(e.target.value)} placeholder="例如：黎明前冷青蓝阴天微光，湿泥地面反冷光" />
-                    </div>
-                    <div className="flex flex-col gap-1">
-                        <span className="text-[11px] text-muted-foreground">运镜与景别</span>
-                        <Input size="small" value={cameraMove} onChange={(e) => setCameraMove(e.target.value)} placeholder="例如：固定中景起幅，随人物抬头缓推至近景" />
-                    </div>
-                    <div className="flex flex-col gap-1">
-                        <span className="text-[11px] text-muted-foreground">首帧静态画面（仅描 t=0 单幅定格，防分屏漫画）</span>
-                        <Input.TextArea rows={2} value={keyframePrompt} onChange={(e) => setKeyframePrompt(e.target.value)} placeholder="单一机位、单一瞬间的静态构图描述..." />
-                    </div>
-                    <div className="flex flex-col gap-1">
-                        <span className="text-[11px] text-muted-foreground">视频连续动作推进（6–10s 单一动作节拍）</span>
-                        <Input.TextArea rows={3} value={visualPrompt} onChange={(e) => setVisualPrompt(e.target.value)} />
-                    </div>
-                    <label className="flex flex-col gap-1">
-                        <span className="text-[11px] text-muted-foreground">收尾画面 · 下一镜从这里接续</span>
-                        <Input.TextArea rows={2} maxLength={400} value={endState} onChange={(e) => setEndState(e.target.value)} placeholder="人物站位、姿势和关键道具的最终状态" />
-                    </label>
-                    <div className="flex flex-col gap-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] text-muted-foreground">本镜唯一说话人台词 / 旁白</span>
-                            <Segmented
-                                size="small"
-                                value={dialogueMode}
-                                onChange={(v) => setDialogueMode(String(v))}
-                                options={[
-                                    { label: "出镜对白", value: "onscreen" },
-                                    { label: "画外音旁白", value: "voiceover" },
-                                ]}
-                            />
-                        </div>
-                        <Input.TextArea rows={2} value={dialogue} onChange={(e) => setDialogue(e.target.value)} />
-                        {dialogue.trim() ? (
-                            <label className="flex items-center justify-between gap-2">
-                                <span className="text-xs text-muted-foreground">计划开口时间（原片秒数）</span>
-                                <InputNumber size="small" min={0} max={Math.max(0, durationSec - 0.1)} step={0.1} value={dialogueStartSec} onChange={(v) => setDialogueStartSec(v ?? 0)} />
-                            </label>
-                        ) : null}
-                    </div>
-
-                    {/* Trim */}
-                    <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-muted/20 p-2.5">
-                        <div className="flex items-center justify-between">
-                            <span className="flex items-center gap-1 text-xs font-medium text-foreground">
-                                <Scissors className="size-3.5 text-primary" />
-                                <span>首尾裁切（秒，合片生效）</span>
-                            </span>
-                            {trimStartSec !== null || trimEndSec !== null ? (
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                    {/* Sticky Header: Title + Lock/Delete + Compact Preview + Takes + 4-Grid Actions */}
+                    <div className="flex shrink-0 flex-col gap-2 border-b border-border/60 p-3">
+                        <div className="flex items-center gap-1.5">
+                            <Input size="small" value={title} onChange={(e) => setTitle(e.target.value)} className="font-medium" placeholder="分镜标题" />
+                            <Tooltip title={shot.locked ? "已锁定（全自动跳过）" : "锁定分镜"}>
                                 <Button
                                     size="small"
-                                    type="link"
-                                    className="!h-auto !p-0 !text-xs"
-                                    onClick={() => {
-                                        setTrimStartSec(null);
-                                        setTrimEndSec(null);
-                                    }}
-                                >
-                                    重置
-                                </Button>
-                            ) : null}
+                                    type={shot.locked ? "primary" : "default"}
+                                    icon={shot.locked ? <Lock className="size-3.5" /> : <Unlock className="size-3.5" />}
+                                    onClick={() => void onUpdateShot(shot.id, { locked: !shot.locked })}
+                                />
+                            </Tooltip>
+                            <Popconfirm title="删除这个分镜？" onConfirm={() => void onDeleteShot(shot.id)}>
+                                <Button size="small" danger icon={<Trash2 className="size-3.5" />} />
+                            </Popconfirm>
                         </div>
-                        <div className="grid grid-cols-2 gap-2">
-                            <InputNumber size="small" min={0} step={0.1} placeholder="开始秒" value={trimStartSec} onChange={setTrimStartSec} className="!w-full" />
-                            <InputNumber size="small" min={0} step={0.1} placeholder="结束秒" value={trimEndSec} onChange={setTrimEndSec} className="!w-full" />
-                        </div>
-                    </div>
 
-                    {/* Timed Subtitles */}
-                    <div className="flex flex-col gap-1.5">
-                        <div className="flex items-center justify-between">
-                            <span className="text-xs font-medium text-foreground">分时字幕 · 原片秒数</span>
-                            <Button size="small" type="dashed" icon={<Plus className="size-3" />} onClick={() => setSubtitles([...subtitles, { text: "", startSec: 0, endSec: Math.max(2, durationSec - 0.5) }])}>
-                                添加字幕
-                            </Button>
-                        </div>
-                        {shot.manualSubtitles ? (
-                            <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs text-muted-foreground">复检保留手动字幕</span>
-                                <Button size="small" type="link" onClick={() => void onUpdateShot(shot.id, { manualSubtitles: false, subtitles: [] })}>
-                                    恢复自动对时
-                                </Button>
+                        {/* Compact Media Preview (max-h-[180px], uncropped) */}
+                        {shot.videoStorageKey ? (
+                            <div className="overflow-hidden rounded-xl border border-border bg-black">
+                                <video
+                                    key={shot.videoStorageKey}
+                                    controls
+                                    preload="metadata"
+                                    poster={shot.keyframeStorageKey ? workspaceFileUrl(shot.keyframeStorageKey, userId, organizationId, "preview") : undefined}
+                                    src={workspaceFileUrl(shot.videoStorageKey, userId, organizationId)}
+                                    className="max-h-[180px] w-full object-contain"
+                                />
+                            </div>
+                        ) : shot.keyframeStorageKey ? (
+                            <div className="flex items-center justify-center overflow-hidden rounded-xl border border-border bg-muted/40">
+                                <img src={workspaceFileUrl(shot.keyframeStorageKey, userId, organizationId, "preview")} alt={shot.title} className="max-h-[180px] w-full object-contain" />
+                            </div>
+                        ) : (
+                            <div className="flex h-20 items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/20 text-xs text-muted-foreground">
+                                <Film className="size-4 opacity-50" />
+                                <span>尚未生成首帧或视频</span>
+                            </div>
+                        )}
+
+                        {videoTakes.length > 1 ? (
+                            <div className="flex flex-wrap items-center gap-1">
+                                <span className="text-[11px] text-muted-foreground">版本：</span>
+                                {videoTakes.map((take, idx) => {
+                                    const active = take.id === shot.selectedTakeId || take.storageKey === shot.videoStorageKey;
+                                    return (
+                                        <button
+                                            key={take.id}
+                                            type="button"
+                                            onClick={() => void onSelectTake(shot.id, take.id)}
+                                            className={`cursor-pointer rounded-md border px-2 py-0.5 transition ${active ? "border-primary bg-primary/15 text-primary" : "border-border bg-card text-muted-foreground hover:text-foreground"}`}
+                                        >
+                                            <span className="text-[11px] leading-none">{take.source === "canvas" ? `画布 v${videoTakes.length - idx}` : `v${videoTakes.length - idx}`}</span>
+                                        </button>
+                                    );
+                                })}
                             </div>
                         ) : null}
-                        <div className="flex flex-col gap-1.5">
-                            {subtitles.map((line, idx) => (
-                                <div key={idx} className="flex flex-col gap-1 rounded-lg border border-border bg-background p-2">
-                                    <Input
-                                        size="small"
-                                        value={line.text}
-                                        placeholder="纯字幕文本"
-                                        onChange={(e) => {
-                                            const next = [...subtitles];
-                                            next[idx] = { ...line, text: e.target.value };
-                                            setSubtitles(next);
-                                        }}
-                                    />
-                                    <div className="flex items-center gap-1.5">
-                                        <InputNumber
-                                            size="small"
-                                            min={0}
-                                            step={0.1}
-                                            value={line.startSec}
-                                            onChange={(v) => {
-                                                const next = [...subtitles];
-                                                next[idx] = { ...line, startSec: Number(v) || 0 };
-                                                setSubtitles(next);
-                                            }}
-                                            className="!w-20"
-                                        />
-                                        <span className="text-[11px] text-muted-foreground">~</span>
-                                        <InputNumber
-                                            size="small"
-                                            min={0}
-                                            step={0.1}
-                                            value={line.endSec}
-                                            onChange={(v) => {
-                                                const next = [...subtitles];
-                                                next[idx] = { ...line, endSec: Number(v) || 1 };
-                                                setSubtitles(next);
-                                            }}
-                                            className="!w-20"
-                                        />
-                                        <span className="text-[11px] text-muted-foreground">秒</span>
-                                        <Button size="small" type="text" danger className="ml-auto" icon={<Trash2 className="size-3" />} onClick={() => setSubtitles(subtitles.filter((_, i) => i !== idx))} />
-                                    </div>
-                                </div>
-                            ))}
+
+                        {/* Compact 4-Grid Actions */}
+                        <div className="grid grid-cols-4 gap-1">
+                            <Button size="small" icon={<ImagePlus className="size-3" />} loading={busyKey === `kf:${shot.id}`} onClick={() => void onGenerateKeyframe(shot.id)} className="!px-1.5">
+                                首帧
+                            </Button>
+                            <Button size="small" type="primary" icon={<Video className="size-3" />} loading={busyKey === `vid:${shot.id}`} onClick={() => void onGenerateVideo(shot.id)} className="!px-1.5">
+                                拍视频
+                            </Button>
+                            <Button size="small" icon={<ShieldCheck className="size-3" />} loading={busyKey === `ins:${shot.id}`} disabled={!shot.videoStorageKey} onClick={() => void onInspectShot(shot.id)} className="!px-1.5">
+                                质检
+                            </Button>
+                            <Button size="small" icon={<ExternalLink className="size-3" />} loading={busyKey === `canvas:${shot.id}`} onClick={() => void onSendToCanvas(shot.id)} className="!px-1.5">
+                                画布
+                            </Button>
                         </div>
+
+                        {shot.canvasProjectId ? (
+                            <Button size="small" block icon={<Clapperboard className="size-3.5" />} loading={busyKey === `sync:${shot.id}`} onClick={() => void onSyncFromCanvas(shot.id)}>
+                                从画布回写最新视频
+                            </Button>
+                        ) : null}
                     </div>
 
-                    <Button type="primary" block loading={busyKey === `save:${shot.id}`} onClick={() => void handleSaveShot()}>
-                        保存分镜修改
-                    </Button>
+                    {/* Middle Single Scroll Area: Inspect Summary + 3-Group Accordion */}
+                    <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
+                        {shot.inspectSummary ? (
+                            <div className="rounded-lg border border-border bg-muted/30 p-2.5 text-xs text-muted-foreground">
+                                <div className="mb-1 flex items-center gap-1.5 font-medium text-foreground">
+                                    <span>质检结论</span>
+                                    <Tag color={shot.inspectStatus === "passed" ? "success" : "warning"} className="!mr-0">
+                                        {shot.inspectStatus === "passed" ? "已通过" : shot.inspectStatus === "unavailable" ? "未能完成" : shot.inspectVerdict === "review_audio" ? "核对声音" : "需返工"}
+                                    </Tag>
+                                </div>
+                                <p className="m-0 leading-relaxed">{shot.inspectSummary}</p>
+                            </div>
+                        ) : null}
+
+                        <Collapse size="small" defaultActiveKey={["core"]} items={shotCollapseItems} />
+                    </div>
+
+                    {/* Sticky Bottom Save Bar */}
+                    <div className="shrink-0 border-t border-border bg-card p-3">
+                        <Button type="primary" block icon={<Save className="size-3.5" />} loading={busyKey === `save:${shot.id}`} onClick={() => void handleSaveShot()}>
+                            保存分镜修改
+                        </Button>
+                    </div>
                 </div>
             )}
-        </aside>
+        </div>
     );
 }

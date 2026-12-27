@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { App, Button, Input, Modal, Segmented, Switch } from "antd";
-import { Mic, Sparkles, Upload } from "lucide-react";
+import { Box, MapPin, Mic, Sparkles, Trash2, Upload, User } from "lucide-react";
 import { nanoid } from "nanoid";
 
+import { cn } from "@/lib/utils";
 import { generateDramaAssetImage, generateDramaAssetVoice, saveDramaAsset, type DramaAsset, type DramaAssetKind } from "@/services/api/drama";
 import { uploadWorkspaceFile, workspaceFileUrl } from "@/services/api/workspace";
 import { useUserStore } from "@/stores/use-user-store";
@@ -150,12 +151,15 @@ export function DramaAssetModal({ open, projectId, initial, defaultKind = "chara
         }
     };
 
+    const previewAspectClass = kind === "character" ? "aspect-[3/4]" : kind === "scene" ? "aspect-video" : "aspect-square";
+    const KindIcon = kind === "character" ? User : kind === "scene" ? MapPin : Box;
+
     return (
         <Modal
             open={open}
             title={initial ? `编辑设定 · ${initial.name}` : "新建全剧设定资产"}
             onCancel={onCancel}
-            width={620}
+            width={760}
             centered
             footer={
                 <div className="flex items-center justify-between gap-2">
@@ -172,129 +176,136 @@ export function DramaAssetModal({ open, projectId, initial, defaultKind = "chara
                 </div>
             }
         >
-            <div className="flex max-h-[72vh] flex-col gap-4 overflow-y-auto pr-1 pt-2">
-                <div className="flex flex-wrap items-center gap-3">
-                    <Segmented
-                        value={kind}
-                        onChange={(val) => setKind(val as DramaAssetKind)}
-                        options={[
-                            { label: "角色", value: "character" },
-                            { label: "场景", value: "scene" },
-                            { label: "道具", value: "prop" },
-                        ]}
-                    />
-                    <Input
-                        className="min-w-[200px] flex-1"
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder={kind === "character" ? "角色名（如：林渊）" : kind === "scene" ? "场景名（如：雨夜天台）" : "道具名（如：玉佩）"}
-                        maxLength={60}
-                    />
-                </div>
-
-                <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-medium text-muted-foreground">视觉锁定词（跨镜锁脸/锁衣/锁场景核心依据）</label>
-                    <Input.TextArea
-                        rows={3}
-                        value={lockPrompt}
-                        onChange={(e) => setLockPrompt(e.target.value)}
-                        placeholder={kind === "character" ? "例如：22岁青年男子，锋利剑眉与冷峻黑眸，碎黑短发，身穿深墨蓝修身长风衣配银色袖扣" : "例如：深夜暴雨中的摩天楼天台，霓虹紫青反光积水地面，铁丝护栏与远处城市天际线"}
-                    />
-                </div>
-
-                <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-medium text-muted-foreground">简要说明（可选）</label>
-                    <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="人物性格/身份或场景氛围说明" />
-                </div>
-
-                <div className="flex flex-col gap-2 rounded-xl border border-border bg-muted/30 p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-medium text-foreground">视觉锚点底图</span>
-                        <div className="flex items-center gap-2">
-                            <input
-                                ref={imageInputRef}
-                                type="file"
-                                accept="image/*"
-                                className="hidden"
-                                onChange={(e) => {
-                                    const file = e.target.files?.[0];
-                                    if (file) void handleUploadFile(file, "image");
-                                    e.target.value = "";
-                                }}
-                            />
-                            <Button size="small" icon={<Upload className="size-3.5" />} loading={uploading} onClick={() => imageInputRef.current?.click()}>
-                                上传底图
-                            </Button>
-                            <Button size="small" type="primary" ghost icon={<Sparkles className="size-3.5" />} loading={genImageLoading} onClick={() => void handleGenerateImage()}>
-                                AI 生成定妆图
-                            </Button>
-                        </div>
+            <div className="thin-scrollbar grid max-h-[72vh] grid-cols-1 gap-5 overflow-y-auto pr-1 pt-2 md:grid-cols-12">
+                {/* Left 5 Cols: Visual Anchor Preview + Horizontal Action Buttons */}
+                <div className="flex flex-col gap-2.5 md:col-span-5">
+                    <span className="text-xs font-medium text-foreground">视觉锚点底图</span>
+                    <div className={cn("relative w-full overflow-hidden rounded-xl border border-border bg-muted/30", previewAspectClass)}>
+                        {imageStorageKey ? (
+                            <img src={workspaceFileUrl(imageStorageKey, userId, organizationId, "preview")} alt={name || "设定底图"} className="h-full w-full object-cover" />
+                        ) : (
+                            <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center text-xs text-muted-foreground">
+                                <KindIcon className="size-8 opacity-40" />
+                                <span>尚未设置锚点图</span>
+                                <span className="text-[11px] opacity-80">全自动跑片时将按锁定词自动生成</span>
+                            </div>
+                        )}
                     </div>
-                    {imageStorageKey ? (
-                        <div className="flex items-center gap-3">
-                            <img src={workspaceFileUrl(imageStorageKey, userId, organizationId, "preview")} alt={name || "设定底图"} className="h-36 w-28 rounded-lg border border-border object-cover" />
-                            <div className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-                                <span>已绑定全剧锚点图，所有引用该设定的分镜会自动注入此图锁定一致性。</span>
-                                <Button size="small" danger type="link" className="!w-fit !px-0" onClick={() => setImageStorageKey("")}>
-                                    清除底图
-                                </Button>
-                            </div>
-                        </div>
-                    ) : (
-                        <div className="flex h-20 items-center justify-center rounded-lg border border-dashed border-border text-xs text-muted-foreground">尚未设置锚点图（全自动跑片时将自动按锁定词生成）</div>
-                    )}
-                </div>
 
-                {kind === "character" ? (
-                    <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-muted/30 p-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-xs font-medium text-foreground">角色专属声线（TTS 配音 & Seedance 参考音）</span>
-                            <div className="flex items-center gap-2">
-                                <input
-                                    ref={audioInputRef}
-                                    type="file"
-                                    accept="audio/*"
-                                    className="hidden"
-                                    onChange={(e) => {
-                                        const file = e.target.files?.[0];
-                                        if (file) void handleUploadFile(file, "audio");
-                                        e.target.value = "";
-                                    }}
-                                />
-                                <Button size="small" icon={<Upload className="size-3.5" />} loading={uploading} onClick={() => audioInputRef.current?.click()}>
-                                    上传参考音
-                                </Button>
-                                <Button size="small" icon={<Mic className="size-3.5" />} loading={genVoiceLoading} onClick={() => void handleGenerateVoice()}>
-                                    生成音色样本
-                                </Button>
-                            </div>
-                        </div>
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                            <Input value={voiceId} onChange={(e) => setVoiceId(e.target.value)} placeholder="TTS 音色名（如 alloy / nova / 自定义）" />
-                            <Input value={voiceInstructions} onChange={(e) => setVoiceInstructions(e.target.value)} placeholder="配音语气提示（如：低沉冷静、压迫感）" />
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                            {VOICE_PRESETS.map((preset) => (
-                                <button
-                                    key={preset}
-                                    type="button"
-                                    onClick={() => setVoiceId(preset)}
-                                    className={`cursor-pointer rounded-full border px-2.5 py-0.5 transition ${voiceId === preset ? "border-primary bg-primary/15 text-primary" : "border-border bg-card text-muted-foreground hover:text-foreground"}`}
-                                >
-                                    <span className="text-[11px] leading-none">{preset}</span>
-                                </button>
-                            ))}
-                        </div>
-                        {refAudioStorageKey ? (
-                            <div className="flex items-center gap-2">
-                                <audio controls preload="metadata" src={workspaceFileUrl(refAudioStorageKey, userId, organizationId)} className="h-9 flex-1" />
-                                <Button size="small" danger type="link" onClick={() => setRefAudioStorageKey("")}>
-                                    清除
-                                </Button>
-                            </div>
+                    <input
+                        ref={imageInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) void handleUploadFile(file, "image");
+                            e.target.value = "";
+                        }}
+                    />
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        <Button size="small" icon={<Upload className="size-3.5" />} loading={uploading} onClick={() => imageInputRef.current?.click()} className="flex-1">
+                            上传底图
+                        </Button>
+                        <Button size="small" type="primary" ghost icon={<Sparkles className="size-3.5" />} loading={genImageLoading} onClick={() => void handleGenerateImage()} className="flex-1">
+                            AI 定妆
+                        </Button>
+                        {imageStorageKey ? (
+                            <Button size="small" danger icon={<Trash2 className="size-3.5" />} onClick={() => setImageStorageKey("")} title="清除底图" />
                         ) : null}
                     </div>
-                ) : null}
+
+                    <span className="text-[11px] leading-relaxed text-muted-foreground">引用该设定的分镜会自动注入此图锁定跨镜一致性。</span>
+                </div>
+
+                {/* Right 7 Cols: Type & Name, Lock Prompt, Description, Character Voice */}
+                <div className="flex flex-col gap-3.5 md:col-span-7">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                        <Segmented
+                            value={kind}
+                            onChange={(val) => setKind(val as DramaAssetKind)}
+                            options={[
+                                { label: "角色", value: "character" },
+                                { label: "场景", value: "scene" },
+                                { label: "道具", value: "prop" },
+                            ]}
+                        />
+                        <Input
+                            className="min-w-[160px] flex-1"
+                            value={name}
+                            onChange={(e) => setName(e.target.value)}
+                            placeholder={kind === "character" ? "角色名（如：林渊）" : kind === "scene" ? "场景名（如：雨夜天台）" : "道具名（如：玉佩）"}
+                            maxLength={60}
+                        />
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                        <label className="text-xs font-medium text-muted-foreground">视觉锁定词（跨镜锁脸/锁衣/锁场景核心依据）</label>
+                        <Input.TextArea
+                            rows={3}
+                            value={lockPrompt}
+                            onChange={(e) => setLockPrompt(e.target.value)}
+                            placeholder={kind === "character" ? "例如：22岁青年男子，锋利剑眉与冷峻黑眸，碎黑短发，身穿深墨蓝修身长风衣配银色袖扣" : "例如：深夜暴雨中的摩天楼天台，霓虹紫青反光积水地面，铁丝护栏与远处城市天际线"}
+                        />
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                        <label className="text-xs font-medium text-muted-foreground">简要说明（可选）</label>
+                        <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="人物性格/身份或场景氛围说明" />
+                    </div>
+
+                    {kind === "character" ? (
+                        <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-muted/30 p-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-xs font-medium text-foreground">角色专属声线（TTS & 参考音）</span>
+                                <div className="flex items-center gap-1.5">
+                                    <input
+                                        ref={audioInputRef}
+                                        type="file"
+                                        accept="audio/*"
+                                        className="hidden"
+                                        onChange={(e) => {
+                                            const file = e.target.files?.[0];
+                                            if (file) void handleUploadFile(file, "audio");
+                                            e.target.value = "";
+                                        }}
+                                    />
+                                    <Button size="small" icon={<Upload className="size-3.5" />} loading={uploading} onClick={() => audioInputRef.current?.click()}>
+                                        上传参考音
+                                    </Button>
+                                    <Button size="small" icon={<Mic className="size-3.5" />} loading={genVoiceLoading} onClick={() => void handleGenerateVoice()}>
+                                        生成样本
+                                    </Button>
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                <Input value={voiceId} onChange={(e) => setVoiceId(e.target.value)} placeholder="TTS 音色名（如 alloy / nova）" />
+                                <Input value={voiceInstructions} onChange={(e) => setVoiceInstructions(e.target.value)} placeholder="配音语气提示（如：低沉冷静）" />
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                                {VOICE_PRESETS.map((preset) => (
+                                    <button
+                                        key={preset}
+                                        type="button"
+                                        onClick={() => setVoiceId(preset)}
+                                        className={`cursor-pointer rounded-full border px-2.5 py-0.5 transition ${voiceId === preset ? "border-primary bg-primary/15 text-primary" : "border-border bg-card text-muted-foreground hover:text-foreground"}`}
+                                    >
+                                        <span className="text-[11px] leading-none">{preset}</span>
+                                    </button>
+                                ))}
+                            </div>
+                            {refAudioStorageKey ? (
+                                <div className="flex items-center gap-2">
+                                    <audio controls preload="metadata" src={workspaceFileUrl(refAudioStorageKey, userId, organizationId)} className="h-9 flex-1" />
+                                    <Button size="small" danger type="link" onClick={() => setRefAudioStorageKey("")}>
+                                        清除
+                                    </Button>
+                                </div>
+                            ) : null}
+                        </div>
+                    ) : null}
+                </div>
             </div>
         </Modal>
     );

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { App, Button, Input, Modal, Segmented } from "antd";
+import { App, Button, Collapse, Input, Modal, Segmented } from "antd";
+import type { CollapseProps } from "antd";
 import { Sparkles } from "lucide-react";
 
 import { ModelPicker } from "@/components/model-picker";
@@ -33,9 +34,11 @@ export function DramaProjectModal({ open, presets, initial, submitting, onCancel
     const [imageModel, setImageModel] = useState("");
     const [videoModel, setVideoModel] = useState("");
     const [audioModel, setAudioModel] = useState("");
+    const [advancedKeys, setAdvancedKeys] = useState<string[]>([]);
 
     useEffect(() => {
         if (!open) return;
+        setAdvancedKeys([]);
         if (initial) {
             setTitle(initial.title || "");
             setDescription(initial.description || "");
@@ -92,6 +95,47 @@ export function DramaProjectModal({ open, presets, initial, submitting, onCancel
         });
     };
 
+    const advancedItems: CollapseProps["items"] = [
+        {
+            key: "advanced",
+            label: <span className="text-xs font-semibold text-foreground">进阶配置：AI 模型与世界观设定</span>,
+            extra: initial && (textModel || imageModel || videoModel || audioModel || description || worldSummary) ? <span className="text-[11px] text-muted-foreground">按需展开修改</span> : null,
+            children: (
+                <div className="flex flex-col gap-3.5">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div className="flex flex-col gap-1.5">
+                            <label className="text-xs font-medium text-muted-foreground">拆镜与场记复核模型</label>
+                            <ModelPicker config={config} capability="text" value={textModel} onChange={setTextModel} fullWidth placeholder="跟随全局默认文本模型" />
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                            <label className="text-xs font-medium text-muted-foreground">定妆与首帧生图模型</label>
+                            <ModelPicker config={config} capability="image" value={imageModel} onChange={setImageModel} fullWidth placeholder="跟随全局默认生图模型" />
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                            <label className="text-xs font-medium text-muted-foreground">动态短剧视频模型</label>
+                            <ModelPicker config={config} capability="video" value={videoModel} onChange={setVideoModel} fullWidth placeholder="跟随全局默认视频模型" />
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                            <label className="text-xs font-medium text-muted-foreground">角色配音 / 音色样本模型</label>
+                            <ModelPicker config={config} capability="audio" value={audioModel} onChange={setAudioModel} fullWidth placeholder="跟随全局默认音频模型" />
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div className="flex flex-col gap-1.5">
+                            <label className="text-xs font-medium text-muted-foreground">剧目简介（可选）</label>
+                            <Input.TextArea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="一句话介绍本剧题材和卖点" />
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                            <label className="text-xs font-medium text-muted-foreground">世界观与连戏设定（可选）</label>
+                            <Input.TextArea rows={2} value={worldSummary} onChange={(e) => setWorldSummary(e.target.value)} placeholder="时代背景、核心设定，自动注入每集拆镜" />
+                        </div>
+                    </div>
+                </div>
+            ),
+        },
+    ];
+
     return (
         <Modal
             open={open}
@@ -108,7 +152,8 @@ export function DramaProjectModal({ open, presets, initial, submitting, onCancel
                 </div>
             }
         >
-            <div className="flex max-h-[72vh] flex-col gap-4 overflow-y-auto pr-1 pt-2">
+            <div className="thin-scrollbar flex max-h-[72vh] flex-col gap-4 overflow-y-auto pr-1 pt-2">
+                {/* Section 1: Basic Info */}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="flex flex-col gap-1.5">
                         <label className="text-xs font-medium text-muted-foreground">剧目名称 *</label>
@@ -116,7 +161,7 @@ export function DramaProjectModal({ open, presets, initial, submitting, onCancel
                     </div>
                     <div className="flex flex-col gap-1.5">
                         <label className="text-xs font-medium text-muted-foreground">画幅与清晰度</label>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                             <Segmented
                                 value={aspectRatio}
                                 onChange={(val) => setAspectRatio(String(val))}
@@ -137,73 +182,52 @@ export function DramaProjectModal({ open, presets, initial, submitting, onCancel
                     </div>
                 </div>
 
-                <div className="flex flex-col gap-1.5">
-                    <label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                        <Sparkles className="size-3.5 text-primary" />
-                        <span>全剧画风预设（全集自动锁定，避免跨镜跳风）</span>
-                    </label>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                        {presets.map((preset) => {
-                            const active = styleKey === preset.key;
-                            return (
-                                <button
-                                    key={preset.key}
-                                    type="button"
-                                    onClick={() => handleSelectPreset(preset)}
-                                    className={cn("flex cursor-pointer flex-col items-start gap-1 rounded-xl border p-2.5 text-left transition", active ? "border-primary bg-primary/10" : "border-border bg-card hover:border-primary/40")}
-                                >
-                                    <span className="text-xs font-semibold leading-snug text-foreground">{preset.name}</span>
-                                    <span className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">{preset.description}</span>
-                                </button>
-                            );
-                        })}
+                {/* Section 2: Style & Voice */}
+                <div className="flex flex-col gap-3 rounded-xl border border-border bg-muted/20 p-3">
+                    <div className="flex flex-col gap-1.5">
+                        <label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                            <Sparkles className="size-3.5 text-primary" />
+                            <span>全剧画风预设（全集自动锁定，避免跨镜跳风）</span>
+                        </label>
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                            {presets.map((preset) => {
+                                const active = styleKey === preset.key;
+                                return (
+                                    <button
+                                        key={preset.key}
+                                        type="button"
+                                        onClick={() => handleSelectPreset(preset)}
+                                        className={cn(
+                                            "flex cursor-pointer flex-col items-start gap-1 rounded-xl border p-2.5 text-left transition",
+                                            active ? "border-primary bg-primary/10" : "border-border bg-card hover:border-primary/40",
+                                        )}
+                                    >
+                                        <span className="text-xs font-semibold leading-snug text-foreground">{preset.name}</span>
+                                        <span className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">{preset.description}</span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        <Input.TextArea rows={2} value={stylePrompt} onChange={(e) => setStylePrompt(e.target.value)} placeholder="全剧画风锁定词，可在预设基础上微调..." />
                     </div>
-                    <Input.TextArea rows={2} value={stylePrompt} onChange={(e) => setStylePrompt(e.target.value)} placeholder="全剧画风锁定词，可在预设基础上微调..." />
-                </div>
 
-                <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-medium text-muted-foreground">声音方案</label>
-                    <Segmented
-                        block
-                        value={voiceMode}
-                        onChange={(val) => setVoiceMode(val === "tts" ? "tts" : "native")}
-                        options={[
-                            { label: "原生对白", value: "native" },
-                            { label: "角色配音", value: "tts" },
-                        ]}
-                    />
-                    <span className="text-xs text-muted-foreground">有可用配音模型时，新拆镜的旁白会单独配音并保留环境声。配音与视觉质检按所用模型计费。</span>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="flex flex-col gap-1.5">
-                        <label className="text-xs font-medium text-muted-foreground">拆镜与场记复核模型</label>
-                        <ModelPicker config={config} capability="text" value={textModel} onChange={setTextModel} fullWidth placeholder="跟随全局默认文本模型" />
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                        <label className="text-xs font-medium text-muted-foreground">定妆与首帧生图模型</label>
-                        <ModelPicker config={config} capability="image" value={imageModel} onChange={setImageModel} fullWidth placeholder="跟随全局默认生图模型" />
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                        <label className="text-xs font-medium text-muted-foreground">动态短剧视频模型</label>
-                        <ModelPicker config={config} capability="video" value={videoModel} onChange={setVideoModel} fullWidth placeholder="跟随全局默认视频模型" />
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                        <label className="text-xs font-medium text-muted-foreground">角色配音 / 音色样本模型</label>
-                        <ModelPicker config={config} capability="audio" value={audioModel} onChange={setAudioModel} fullWidth placeholder="跟随全局默认音频模型" />
+                        <label className="text-xs font-medium text-muted-foreground">声音方案</label>
+                        <Segmented
+                            block
+                            value={voiceMode}
+                            onChange={(val) => setVoiceMode(val === "tts" ? "tts" : "native")}
+                            options={[
+                                { label: "原生对白", value: "native" },
+                                { label: "角色配音", value: "tts" },
+                            ]}
+                        />
+                        <span className="text-xs text-muted-foreground">有可用配音模型时，新拆镜的旁白会单独配音并保留环境声。配音与视觉质检按所用模型计费。</span>
                     </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div className="flex flex-col gap-1.5">
-                        <label className="text-xs font-medium text-muted-foreground">剧目简介（可选）</label>
-                        <Input.TextArea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="一句话介绍本剧题材和卖点" />
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                        <label className="text-xs font-medium text-muted-foreground">世界观与连戏设定（可选）</label>
-                        <Input.TextArea rows={2} value={worldSummary} onChange={(e) => setWorldSummary(e.target.value)} placeholder="时代背景、核心设定，自动注入每集拆镜" />
-                    </div>
-                </div>
+                {/* Section 3: Collapsible Advanced Settings */}
+                <Collapse size="small" activeKey={advancedKeys} onChange={(keys) => setAdvancedKeys(Array.isArray(keys) ? keys.map(String) : [String(keys)])} items={advancedItems} />
             </div>
         </Modal>
     );

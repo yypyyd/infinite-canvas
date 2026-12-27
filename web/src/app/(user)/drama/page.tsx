@@ -1,15 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { App, Button, Empty, Popconfirm, Spin, Tag } from "antd";
-import { BookOpen, Clapperboard, Film, Layers, Plus, Settings2, Sparkles, Trash2 } from "lucide-react";
+import { App, Button, Empty, Input, Popconfirm, Spin, Tag } from "antd";
+import { BookOpen, Clapperboard, Film, Layers, Plus, Search, Settings2, Sparkles, Trash2 } from "lucide-react";
 
-import { DramaBookImportModal } from "./components/drama-book-import-modal";
-import { DramaProjectModal } from "./components/drama-project-modal";
+import { cn } from "@/lib/utils";
 import { createDramaProject, deleteDramaProject, fetchDramaPresets, fetchDramaProjects, updateDramaProject, type DramaProject, type DramaStylePreset, type SaveDramaProjectPayload } from "@/services/api/drama";
 import { workspaceFileUrl } from "@/services/api/workspace";
 import { useUserStore } from "@/stores/use-user-store";
+import { DramaBookImportModal } from "./components/drama-book-import-modal";
+import { isLandscapeAspectRatio } from "./components/drama-layout-utils";
+import { DramaProjectModal } from "./components/drama-project-modal";
 
 export default function DramaProjectsPage() {
     const router = useRouter();
@@ -19,6 +21,7 @@ export default function DramaProjectsPage() {
 
     const [projects, setProjects] = useState<DramaProject[]>([]);
     const [presets, setPresets] = useState<DramaStylePreset[]>([]);
+    const [keyword, setKeyword] = useState("");
     const [loading, setLoading] = useState(true);
     const [modalOpen, setModalOpen] = useState(false);
     const [importModalOpen, setImportModalOpen] = useState(false);
@@ -42,7 +45,22 @@ export default function DramaProjectsPage() {
         if (organizationId) void loadData();
     }, [loadData, organizationId]);
 
-    const presetName = (key: string) => presets.find((p) => p.key === key)?.name || "自定义画风";
+    const presetNameByKey = useMemo(() => new Map(presets.map((p) => [p.key, p.name])), [presets]);
+    const getPresetName = useCallback((key: string) => presetNameByKey.get(key) || "自定义画风", [presetNameByKey]);
+
+    const filteredProjects = useMemo(() => {
+        const q = keyword.trim().toLowerCase();
+        if (!q) return projects;
+        return projects.filter((p) => {
+            const styleName = getPresetName(p.styleKey).toLowerCase();
+            return (
+                p.title.toLowerCase().includes(q) ||
+                styleName.includes(q) ||
+                (p.description || "").toLowerCase().includes(q) ||
+                (p.stylePrompt || "").toLowerCase().includes(q)
+            );
+        });
+    }, [getPresetName, keyword, projects]);
 
     const handleSubmitProject = async (payload: SaveDramaProjectPayload) => {
         setSubmitting(true);
@@ -80,25 +98,36 @@ export default function DramaProjectsPage() {
         <main className="thin-scrollbar h-full overflow-y-auto bg-background text-foreground">
             <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8">
                 <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-5">
-                    <div className="flex flex-col gap-1.5">
+                    <div className="flex min-w-0 flex-col gap-1.5">
                         <div className="flex items-center gap-2.5">
-                            <div className="flex size-9 items-center justify-center rounded-xl bg-primary/12 text-primary">
+                            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/12 text-primary">
                                 <Clapperboard className="size-5" />
                             </div>
                             <h1 className="m-0 text-xl font-bold tracking-tight text-foreground">漫剧工坊</h1>
-                            <Tag color="purple">全 AI 动态短剧</Tag>
+                            <Tag color="purple" className="!mr-0">
+                                全 AI 动态短剧
+                            </Tag>
                         </div>
-                        <p className="m-0 text-sm text-muted-foreground">
-                            粘贴剧本一键后台拍完全集：自动拆镜、跨集锁脸锁声、同场景尾帧接力与质检对时；右侧支持 0 等待无缝连播与浏览器本地硬件加速合成导出 MP4（零服务器内存开销），单镜可随时送入无限画布精修。
+                        <p className="m-0 max-w-2xl text-sm text-muted-foreground">
+                            粘贴剧本或导入小说，一站式完成拆镜、定妆、分镜出片、无缝连播与本地导出 MP4。
                         </p>
                     </div>
-                    <div className="flex items-center gap-2">
-                        <Button size="large" icon={<BookOpen className="size-4" />} onClick={() => setImportModalOpen(true)}>
+                    <div className="flex flex-wrap items-center gap-2">
+                        {projects.length > 0 ? (
+                            <Input
+                                allowClear
+                                value={keyword}
+                                onChange={(e) => setKeyword(e.target.value)}
+                                prefix={<Search className="size-3.5 text-muted-foreground" />}
+                                placeholder="搜索剧名、画风或简介"
+                                className="!w-52 sm:!w-60"
+                            />
+                        ) : null}
+                        <Button icon={<BookOpen className="size-4" />} onClick={() => setImportModalOpen(true)}>
                             导入小说 / 表格
                         </Button>
                         <Button
                             type="primary"
-                            size="large"
                             icon={<Plus className="size-4" />}
                             onClick={() => {
                                 setEditingProject(null);
@@ -115,77 +144,111 @@ export default function DramaProjectsPage() {
                         <Spin size="large" />
                     </div>
                 ) : projects.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center gap-4 rounded-2xl border border-dashed border-border bg-card/50 py-20">
-                        <Empty description="还没有短剧项目，创建第一部开始全自动出片" />
-                        <Button
-                            type="primary"
-                            icon={<Sparkles className="size-4" />}
-                            onClick={() => {
-                                setEditingProject(null);
-                                setModalOpen(true);
-                            }}
-                        >
-                            创建我的第一部短剧
+                    <div className="flex flex-col items-center justify-center gap-4 rounded-2xl border border-dashed border-border bg-card/50 py-20 text-center">
+                        <Empty description="还没有短剧项目，新建剧目或导入原著即可开始全自动出片" />
+                        <div className="flex flex-wrap items-center justify-center gap-2.5">
+                            <Button
+                                type="primary"
+                                icon={<Sparkles className="size-4" />}
+                                onClick={() => {
+                                    setEditingProject(null);
+                                    setModalOpen(true);
+                                }}
+                            >
+                                新建短剧
+                            </Button>
+                            <Button icon={<BookOpen className="size-4" />} onClick={() => setImportModalOpen(true)}>
+                                导入小说 / 表格
+                            </Button>
+                        </div>
+                    </div>
+                ) : filteredProjects.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-card/50 py-16 text-center">
+                        <Empty description={`未找到与「${keyword}」匹配的剧目`} />
+                        <Button size="small" onClick={() => setKeyword("")}>
+                            清空搜索
                         </Button>
                     </div>
                 ) : (
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                        {projects.map((project) => (
-                            <div
-                                key={project.id}
-                                onClick={() => router.push(`/drama/${encodeURIComponent(project.id)}`)}
-                                className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-border bg-card transition hover:border-primary/50 hover:shadow-md"
-                            >
-                                <div className="relative h-44 w-full overflow-hidden bg-muted/50">
-                                    {project.coverStorageKey ? (
-                                        <img src={workspaceFileUrl(project.coverStorageKey, userId, organizationId, "cover")} alt={project.title} className="h-full w-full object-cover transition duration-300 group-hover:scale-105" />
-                                    ) : (
-                                        <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-primary/15 via-muted to-background text-muted-foreground">
-                                            <Clapperboard className="size-9 opacity-45" />
-                                            <span className="text-xs opacity-70">{presetName(project.styleKey)}</span>
-                                        </div>
-                                    )}
-                                    <div className="absolute left-3 top-3 flex items-center gap-1.5">
-                                        <span className="rounded-full bg-black/65 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
-                                            {project.aspectRatio || "9:16"} · {project.resolution || "720p"}
-                                        </span>
-                                    </div>
-                                </div>
-                                <div className="flex flex-1 flex-col gap-2.5 p-4">
-                                    <div className="flex items-start justify-between gap-2">
-                                        <h2 className="m-0 line-clamp-1 text-base font-semibold text-foreground">{project.title}</h2>
-                                        <Tag className="!mr-0 shrink-0">{presetName(project.styleKey)}</Tag>
-                                    </div>
-                                    <p className="m-0 line-clamp-2 min-h-[36px] text-xs leading-relaxed text-muted-foreground">{project.description || project.stylePrompt || "全 AI 动态短剧工作台"}</p>
-                                    <div className="mt-auto flex items-center justify-between border-t border-border/60 pt-3 text-xs text-muted-foreground">
-                                        <div className="flex items-center gap-3">
-                                            <span className="inline-flex items-center gap-1">
-                                                <Film className="size-3.5" />
-                                                {project.episodeCount} 集
-                                            </span>
-                                            <span className="inline-flex items-center gap-1">
-                                                <Layers className="size-3.5" />
-                                                {project.assetCount} 设定
-                                            </span>
-                                        </div>
-                                        <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                                            <Button
-                                                size="small"
-                                                type="text"
-                                                icon={<Settings2 className="size-3.5" />}
-                                                onClick={() => {
-                                                    setEditingProject(project);
-                                                    setModalOpen(true);
-                                                }}
+                    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                        {filteredProjects.map((project) => {
+                            const isLandscape = isLandscapeAspectRatio(project.aspectRatio);
+                            return (
+                                <div
+                                    key={project.id}
+                                    onClick={() => router.push(`/drama/${encodeURIComponent(project.id)}`)}
+                                    className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-border bg-card transition hover:border-primary/50 hover:shadow-md"
+                                >
+                                    <div
+                                        className={cn(
+                                            "relative aspect-[3/4] w-full overflow-hidden",
+                                            project.coverStorageKey && isLandscape ? "bg-black/90" : "bg-muted/50",
+                                        )}
+                                    >
+                                        {project.coverStorageKey ? (
+                                            <img
+                                                src={workspaceFileUrl(project.coverStorageKey, userId, organizationId, "cover")}
+                                                alt={project.title}
+                                                className={cn(
+                                                    "h-full w-full transition duration-300",
+                                                    isLandscape ? "object-contain" : "object-cover group-hover:scale-105",
+                                                )}
                                             />
-                                            <Popconfirm title={`删除剧目「${project.title}」及全部分集？`} onConfirm={() => void handleDeleteProject(project.id)}>
-                                                <Button size="small" type="text" danger icon={<Trash2 className="size-3.5" />} />
-                                            </Popconfirm>
+                                        ) : (
+                                            <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-primary/15 via-muted to-background px-3 text-center text-muted-foreground">
+                                                <Clapperboard className="size-9 opacity-45" />
+                                                <span className="text-xs opacity-70">{getPresetName(project.styleKey)}</span>
+                                            </div>
+                                        )}
+                                        <div className="absolute left-2.5 top-2.5 flex items-center gap-1.5">
+                                            <span className="rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
+                                                {project.aspectRatio || "9:16"} · {project.resolution || "720p"}
+                                            </span>
+                                        </div>
+                                    </div>
+
+                                    <div className="flex flex-1 flex-col gap-2 p-3">
+                                        <h2 className="m-0 truncate text-sm font-semibold text-foreground" title={project.title}>
+                                            {project.title}
+                                        </h2>
+
+                                        <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-muted-foreground">
+                                            <Tag className="!mr-0 max-w-full truncate">{getPresetName(project.styleKey)}</Tag>
+                                            <div className="flex shrink-0 items-center gap-2 text-[11px]">
+                                                <span className="inline-flex items-center gap-1">
+                                                    <Film className="size-3" />
+                                                    {project.episodeCount} 集
+                                                </span>
+                                                <span className="inline-flex items-center gap-1">
+                                                    <Layers className="size-3" />
+                                                    {project.assetCount} 设定
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/60 pt-2">
+                                            <p className="m-0 min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
+                                                {project.description || project.stylePrompt || "全 AI 动态短剧工作台"}
+                                            </p>
+                                            <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
+                                                <Button
+                                                    size="small"
+                                                    type="text"
+                                                    icon={<Settings2 className="size-3.5" />}
+                                                    onClick={() => {
+                                                        setEditingProject(project);
+                                                        setModalOpen(true);
+                                                    }}
+                                                />
+                                                <Popconfirm title={`删除剧目「${project.title}」及全部分集？`} onConfirm={() => void handleDeleteProject(project.id)}>
+                                                    <Button size="small" type="text" danger icon={<Trash2 className="size-3.5" />} />
+                                                </Popconfirm>
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
-                            </div>
-                        ))}
+                            );
+                        })}
                     </div>
                 )}
             </div>

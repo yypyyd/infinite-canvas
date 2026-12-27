@@ -41,13 +41,7 @@ type EpisodeRowProps = {
 
 const EpisodeRow = memo(function EpisodeRow({ ep, active, batchMode, checked, canDelete, onSelect, onToggleCheck, onDelete }: EpisodeRowProps) {
     return (
-        <div
-            onClick={() => onSelect(ep.id)}
-            className={cn(
-                "group flex cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 transition",
-                active ? "bg-primary/12 text-primary" : "text-foreground hover:bg-muted",
-            )}
-        >
+        <div onClick={() => onSelect(ep.id)} className={cn("group flex cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 transition", active ? "bg-primary/12 text-primary" : "text-foreground hover:bg-muted")}>
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 {batchMode ? (
                     <span onClick={(e) => e.stopPropagation()} className="inline-flex shrink-0">
@@ -98,20 +92,7 @@ const EpisodeRow = memo(function EpisodeRow({ ep, active, batchMode, checked, ca
     );
 });
 
-export function DramaVolumePanel({
-    volumes,
-    episodes,
-    activeEpisodeId,
-    busyKey,
-    onSelectEpisode,
-    onCreateEpisode,
-    onDeleteEpisode,
-    onAdaptVolume,
-    onEnqueueEpisodes,
-    onPauseQueue,
-    onResumeQueue,
-    onClearQueue,
-}: DramaVolumePanelProps) {
+export function DramaVolumePanel({ volumes, episodes, activeEpisodeId, busyKey, onSelectEpisode, onCreateEpisode, onDeleteEpisode, onAdaptVolume, onEnqueueEpisodes, onPauseQueue, onResumeQueue, onClearQueue }: DramaVolumePanelProps) {
     const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
     const [batchMode, setBatchMode] = useState(false);
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -212,14 +193,7 @@ export function DramaVolumePanel({
                 <Button size="small" type="text" icon={<Plus className="size-3.5" />} loading={busyKey === "ep:create"} onClick={() => void onCreateEpisode()}>
                     新建集
                 </Button>
-                <Button
-                    size="small"
-                    type={batchMode ? "primary" : "text"}
-                    ghost={batchMode}
-                    icon={<ListChecks className="size-3.5" />}
-                    disabled={episodes.length === 0}
-                    onClick={toggleBatchMode}
-                >
+                <Button size="small" type={batchMode ? "primary" : "text"} ghost={batchMode} icon={<ListChecks className="size-3.5" />} disabled={episodes.length === 0} onClick={toggleBatchMode}>
                     {batchMode ? "退出批量" : "批量连拍"}
                 </Button>
             </div>
@@ -227,9 +201,7 @@ export function DramaVolumePanel({
             {/* Middle Single Scrollable Directory */}
             <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-2.5 py-2">
                 {volumes.length === 0 && episodes.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-border p-4 text-center text-[11px] leading-relaxed text-muted-foreground">
-                        暂无分集，点击上方「新建集」或在顶部「更多」中导入小说原著
-                    </div>
+                    <div className="rounded-xl border border-dashed border-border p-4 text-center text-[11px] leading-relaxed text-muted-foreground">暂无分集，点击上方「新建集」或在顶部「更多」中导入小说原著</div>
                 ) : null}
 
                 {volumes.map((vol) => {
@@ -241,11 +213,7 @@ export function DramaVolumePanel({
                     return (
                         <div key={vol.id} className="flex flex-col gap-1 rounded-xl border border-border/80 bg-background/60 p-2">
                             <div className="flex items-start justify-between gap-1">
-                                <button
-                                    type="button"
-                                    onClick={() => setCollapsed((prev) => ({ ...prev, [vol.id]: !prev[vol.id] }))}
-                                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 text-left text-foreground"
-                                >
+                                <button type="button" onClick={() => setCollapsed((prev) => ({ ...prev, [vol.id]: !prev[vol.id] }))} className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 text-left text-foreground">
                                     {isCollapsed ? <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" /> : <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />}
                                     <BookOpen className="size-3 shrink-0 text-primary" />
                                     <span className="truncate text-xs font-semibold leading-snug" title={vol.title}>
@@ -348,20 +316,10 @@ export function DramaVolumePanel({
                                 <span className="text-muted-foreground">已选 {validSelectedIds.length} 集</span>
                             </div>
                             <div className="flex items-center gap-1.5">
-                                <Button
-                                    size="small"
-                                    type="primary"
-                                    block
-                                    icon={<ListOrdered className="size-3" />}
-                                    disabled={validSelectedIds.length === 0}
-                                    loading={busyKey === "queue:enqueue"}
-                                    onClick={() => void handleConfirmEnqueue()}
-                                >
+                                <Button size="small" type="primary" block icon={<ListOrdered className="size-3" />} disabled={validSelectedIds.length === 0} loading={busyKey === "queue:enqueue"} onClick={() => void handleConfirmEnqueue()}>
                                     加入连拍队列 ({validSelectedIds.length})
                                 </Button>
-                                {validSelectedIds.length > 0 ? (
-                                    <Button size="small" type="text" icon={<X className="size-3" />} onClick={() => setSelectedIds([])} title="清空勾选" />
-                                ) : null}
+                                {validSelectedIds.length > 0 ? <Button size="small" type="text" icon={<X className="size-3" />} onClick={() => setSelectedIds([])} title="清空勾选" /> : null}
                             </div>
                         </div>
                     ) : null}

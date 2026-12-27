@@ -211,9 +211,7 @@ export function DramaAssetModal({ open, projectId, initial, defaultKind = "chara
                         <Button size="small" type="primary" ghost icon={<Sparkles className="size-3.5" />} loading={genImageLoading} onClick={() => void handleGenerateImage()} className="flex-1">
                             AI 定妆
                         </Button>
-                        {imageStorageKey ? (
-                            <Button size="small" danger icon={<Trash2 className="size-3.5" />} onClick={() => setImageStorageKey("")} title="清除底图" />
-                        ) : null}
+                        {imageStorageKey ? <Button size="small" danger icon={<Trash2 className="size-3.5" />} onClick={() => setImageStorageKey("")} title="清除底图" /> : null}
                     </div>
 
                     <span className="text-[11px] leading-relaxed text-muted-foreground">引用该设定的分镜会自动注入此图锁定跨镜一致性。</span>

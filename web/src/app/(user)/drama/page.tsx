@@ -53,12 +53,7 @@ export default function DramaProjectsPage() {
         if (!q) return projects;
         return projects.filter((p) => {
             const styleName = getPresetName(p.styleKey).toLowerCase();
-            return (
-                p.title.toLowerCase().includes(q) ||
-                styleName.includes(q) ||
-                (p.description || "").toLowerCase().includes(q) ||
-                (p.stylePrompt || "").toLowerCase().includes(q)
-            );
+            return p.title.toLowerCase().includes(q) || styleName.includes(q) || (p.description || "").toLowerCase().includes(q) || (p.stylePrompt || "").toLowerCase().includes(q);
         });
     }, [getPresetName, keyword, projects]);
 
@@ -108,20 +103,11 @@ export default function DramaProjectsPage() {
                                 全 AI 动态短剧
                             </Tag>
                         </div>
-                        <p className="m-0 max-w-2xl text-sm text-muted-foreground">
-                            粘贴剧本或导入小说，一站式完成拆镜、定妆、分镜出片、无缝连播与本地导出 MP4。
-                        </p>
+                        <p className="m-0 max-w-2xl text-sm text-muted-foreground">粘贴剧本或导入小说，一站式完成拆镜、定妆、分镜出片、无缝连播与本地导出 MP4。</p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                         {projects.length > 0 ? (
-                            <Input
-                                allowClear
-                                value={keyword}
-                                onChange={(e) => setKeyword(e.target.value)}
-                                prefix={<Search className="size-3.5 text-muted-foreground" />}
-                                placeholder="搜索剧名、画风或简介"
-                                className="!w-52 sm:!w-60"
-                            />
+                            <Input allowClear value={keyword} onChange={(e) => setKeyword(e.target.value)} prefix={<Search className="size-3.5 text-muted-foreground" />} placeholder="搜索剧名、画风或简介" className="!w-52 sm:!w-60" />
                         ) : null}
                         <Button icon={<BookOpen className="size-4" />} onClick={() => setImportModalOpen(true)}>
                             导入小说 / 表格
@@ -179,20 +165,12 @@ export default function DramaProjectsPage() {
                                     onClick={() => router.push(`/drama/${encodeURIComponent(project.id)}`)}
                                     className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-border bg-card transition hover:border-primary/50 hover:shadow-md"
                                 >
-                                    <div
-                                        className={cn(
-                                            "relative aspect-[3/4] w-full overflow-hidden",
-                                            project.coverStorageKey && isLandscape ? "bg-black/90" : "bg-muted/50",
-                                        )}
-                                    >
+                                    <div className={cn("relative aspect-[3/4] w-full overflow-hidden", project.coverStorageKey && isLandscape ? "bg-black/90" : "bg-muted/50")}>
                                         {project.coverStorageKey ? (
                                             <img
                                                 src={workspaceFileUrl(project.coverStorageKey, userId, organizationId, "cover")}
                                                 alt={project.title}
-                                                className={cn(
-                                                    "h-full w-full transition duration-300",
-                                                    isLandscape ? "object-contain" : "object-cover group-hover:scale-105",
-                                                )}
+                                                className={cn("h-full w-full transition duration-300", isLandscape ? "object-contain" : "object-cover group-hover:scale-105")}
                                             />
                                         ) : (
                                             <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-primary/15 via-muted to-background px-3 text-center text-muted-foreground">
@@ -227,9 +205,7 @@ export default function DramaProjectsPage() {
                                         </div>
 
                                         <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/60 pt-2">
-                                            <p className="m-0 min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
-                                                {project.description || project.stylePrompt || "全 AI 动态短剧工作台"}
-                                            </p>
+                                            <p className="m-0 min-w-0 flex-1 truncate text-[11px] text-muted-foreground">{project.description || project.stylePrompt || "全 AI 动态短剧工作台"}</p>
                                             <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
                                                 <Button
                                                     size="small"

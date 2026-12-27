@@ -218,26 +218,12 @@ export function DramaBookImportModal({ open, presets, projectId, hasExistingVolu
                 {/* 2-Step Progress Indicator */}
                 <div className="flex items-center gap-2 rounded-xl border border-border bg-muted/20 px-3 py-2 text-xs">
                     <div className={cn("flex items-center gap-1.5 font-medium", step === 1 ? "text-primary" : "text-emerald-600 dark:text-emerald-400")}>
-                        <span
-                            className={cn(
-                                "inline-flex size-5 items-center justify-center rounded-full text-[11px] font-bold",
-                                step === 1 ? "bg-primary text-primary-foreground" : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
-                            )}
-                        >
-                            1
-                        </span>
+                        <span className={cn("inline-flex size-5 items-center justify-center rounded-full text-[11px] font-bold", step === 1 ? "bg-primary text-primary-foreground" : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400")}>1</span>
                         <span>选择原著来源</span>
                     </div>
                     <span className="h-px flex-1 bg-border" />
                     <div className={cn("flex items-center gap-1.5 font-medium", step === 2 ? "text-primary" : "text-muted-foreground")}>
-                        <span
-                            className={cn(
-                                "inline-flex size-5 items-center justify-center rounded-full text-[11px] font-bold",
-                                step === 2 ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground",
-                            )}
-                        >
-                            2
-                        </span>
+                        <span className={cn("inline-flex size-5 items-center justify-center rounded-full text-[11px] font-bold", step === 2 ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground")}>2</span>
                         <span>解析体检与确认</span>
                     </div>
                 </div>
@@ -313,9 +299,7 @@ export function DramaBookImportModal({ open, presets, projectId, hasExistingVolu
                             <div className="flex flex-col gap-2">
                                 <span className="text-xs font-medium text-muted-foreground">Google 表格链接（支持整本多 Sheet 自动识别世界观、分卷、人物设定、名场面与正文章节）</span>
                                 <Input size="large" value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} placeholder="https://docs.google.com/spreadsheets/d/..." />
-                                <span className="text-[11px] leading-relaxed text-muted-foreground">
-                                    提示：请在 Google 表格右上角点「共享」设为「知道链接的任何人均可查看」；如果是私密表格，可在表格点「文件 → 下载 → .xlsx」后切到左侧上传。
-                                </span>
+                                <span className="text-[11px] leading-relaxed text-muted-foreground">提示：请在 Google 表格右上角点「共享」设为「知道链接的任何人均可查看」；如果是私密表格，可在表格点「文件 → 下载 → .xlsx」后切到左侧上传。</span>
                             </div>
                         )}
 
@@ -446,12 +430,7 @@ export function DramaBookImportModal({ open, presets, projectId, hasExistingVolu
                         {/* Collapsible Volumes Preview (first volume expanded by default) */}
                         <div className="flex flex-col gap-2">
                             <span className="text-xs font-medium text-muted-foreground">识别出的分卷目录（导入后逐卷点「AI 短剧分集」按节奏切分）</span>
-                            <Collapse
-                                key={plan.previewId}
-                                size="small"
-                                defaultActiveKey={plan.volumes[0] ? [String(plan.volumes[0].volumeNo)] : []}
-                                items={volumeCollapseItems}
-                            />
+                            <Collapse key={plan.previewId} size="small" defaultActiveKey={plan.volumes[0] ? [String(plan.volumes[0].volumeNo)] : []} items={volumeCollapseItems} />
                         </div>
                     </div>
                 )}

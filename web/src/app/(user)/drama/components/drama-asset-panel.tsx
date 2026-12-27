@@ -29,16 +29,7 @@ type DramaAssetPanelProps = {
     onDeleteAsset: (assetId: string) => Promise<void>;
 };
 
-export const DramaAssetPanel = memo(function DramaAssetPanel({
-    assets,
-    busyKey,
-    nowMs,
-    onGeneratePending,
-    onCreateAsset,
-    onEditAsset,
-    onQuickGenAsset,
-    onDeleteAsset,
-}: DramaAssetPanelProps) {
+export const DramaAssetPanel = memo(function DramaAssetPanel({ assets, busyKey, nowMs, onGeneratePending, onCreateAsset, onEditAsset, onQuickGenAsset, onDeleteAsset }: DramaAssetPanelProps) {
     const userId = useUserStore((s) => s.user?.id || "");
     const organizationId = useUserStore((s) => s.user?.organizationId || "");
     const [kindFilter, setKindFilter] = useState<AssetFilterKind>("all");
@@ -62,12 +53,7 @@ export const DramaAssetPanel = memo(function DramaAssetPanel({
                     ) : (
                         <span className="text-[11px] text-muted-foreground">共 {assets.length} 个设定</span>
                     )}
-                    <Button
-                        size="small"
-                        type="text"
-                        icon={<Plus className="size-3.5" />}
-                        onClick={() => onCreateAsset(kindFilter === "all" ? "character" : kindFilter)}
-                    >
+                    <Button size="small" type="text" icon={<Plus className="size-3.5" />} onClick={() => onCreateAsset(kindFilter === "all" ? "character" : kindFilter)}>
                         新建
                     </Button>
                 </div>
@@ -100,11 +86,7 @@ export const DramaAssetPanel = memo(function DramaAssetPanel({
                             const isStuck = asset.status === "generating" && elapsed >= 90;
                             const isFailed = asset.status === "failed";
                             return (
-                                <div
-                                    key={asset.id}
-                                    onClick={() => onEditAsset(asset)}
-                                    className="group flex cursor-pointer flex-col overflow-hidden rounded-xl border border-border bg-card transition hover:border-primary/45"
-                                >
+                                <div key={asset.id} onClick={() => onEditAsset(asset)} className="group flex cursor-pointer flex-col overflow-hidden rounded-xl border border-border bg-card transition hover:border-primary/45">
                                     <div className="relative aspect-[3/4] w-full overflow-hidden bg-muted">
                                         {asset.imageStorageKey ? (
                                             <img src={workspaceFileUrl(asset.imageStorageKey, userId, organizationId, "thumb")} alt={asset.name} className="h-full w-full object-cover" />
@@ -120,9 +102,7 @@ export const DramaAssetPanel = memo(function DramaAssetPanel({
                                                 )}
                                             </div>
                                         )}
-                                        <span className="absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[10px] leading-none text-white">
-                                            {KIND_LABELS[asset.kind]}
-                                        </span>
+                                        <span className="absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[10px] leading-none text-white">{KIND_LABELS[asset.kind]}</span>
                                     </div>
 
                                     <div className="flex flex-col gap-1 p-1.5">
@@ -151,28 +131,14 @@ export const DramaAssetPanel = memo(function DramaAssetPanel({
                                                 </Tooltip>
                                             ) : isStuck ? (
                                                 <Tooltip title="长时间未返回，强制换号重试">
-                                                    <Button
-                                                        size="small"
-                                                        type="link"
-                                                        icon={<RefreshCw className="size-3" />}
-                                                        loading={busyKey === `asset:${asset.id}`}
-                                                        onClick={() => void onQuickGenAsset(asset.id)}
-                                                        className="!h-5 !px-0 !text-[11px]"
-                                                    >
+                                                    <Button size="small" type="link" icon={<RefreshCw className="size-3" />} loading={busyKey === `asset:${asset.id}`} onClick={() => void onQuickGenAsset(asset.id)} className="!h-5 !px-0 !text-[11px]">
                                                         卡死重试
                                                     </Button>
                                                 </Tooltip>
                                             ) : isGenerating ? (
                                                 <span className="truncate text-[10px] text-primary">生成中 {formatElapsed(elapsed)}</span>
                                             ) : !asset.imageStorageKey ? (
-                                                <Button
-                                                    size="small"
-                                                    type="link"
-                                                    icon={<Sparkles className="size-3" />}
-                                                    loading={busyKey === `asset:${asset.id}`}
-                                                    onClick={() => void onQuickGenAsset(asset.id)}
-                                                    className="!h-5 !px-0 !text-[11px]"
-                                                >
+                                                <Button size="small" type="link" icon={<Sparkles className="size-3" />} loading={busyKey === `asset:${asset.id}`} onClick={() => void onQuickGenAsset(asset.id)} className="!h-5 !px-0 !text-[11px]">
                                                     待定妆
                                                 </Button>
                                             ) : (

@@ -491,10 +491,7 @@ export function DramaShotInspector({
               {
                   key: "trim",
                   label: <span className="text-xs font-semibold text-foreground">裁切与分时字幕</span>,
-                  extra:
-                      subtitles.length > 0 || trimStartSec !== null || trimEndSec !== null ? (
-                          <span className="text-[10px] text-muted-foreground">{subtitles.length} 条字幕</span>
-                      ) : null,
+                  extra: subtitles.length > 0 || trimStartSec !== null || trimEndSec !== null ? <span className="text-[10px] text-muted-foreground">{subtitles.length} 条字幕</span> : null,
                   children: (
                       <div className="flex flex-col gap-3">
                           <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-muted/20 p-2">
@@ -526,12 +523,7 @@ export function DramaShotInspector({
                           <div className="flex flex-col gap-1.5">
                               <div className="flex items-center justify-between">
                                   <span className="text-xs font-medium text-foreground">分时字幕 · 原片秒数</span>
-                                  <Button
-                                      size="small"
-                                      type="dashed"
-                                      icon={<Plus className="size-3" />}
-                                      onClick={() => setSubtitles((prev) => [...prev, { text: "", startSec: 0, endSec: Math.max(2, durationSec - 0.5) }])}
-                                  >
+                                  <Button size="small" type="dashed" icon={<Plus className="size-3" />} onClick={() => setSubtitles((prev) => [...prev, { text: "", startSec: 0, endSec: Math.max(2, durationSec - 0.5) }])}>
                                       添加字幕
                                   </Button>
                               </div>
@@ -577,14 +569,7 @@ export function DramaShotInspector({
                                                   className="!w-20"
                                               />
                                               <span className="text-[11px] text-muted-foreground">秒</span>
-                                              <Button
-                                                  size="small"
-                                                  type="text"
-                                                  danger
-                                                  className="ml-auto"
-                                                  icon={<Trash2 className="size-3" />}
-                                                  onClick={() => setSubtitles((prev) => prev.filter((_, i) => i !== idx))}
-                                              />
+                                              <Button size="small" type="text" danger className="ml-auto" icon={<Trash2 className="size-3" />} onClick={() => setSubtitles((prev) => prev.filter((_, i) => i !== idx))} />
                                           </div>
                                       </div>
                                   ))}
@@ -627,12 +612,7 @@ export function DramaShotInspector({
                         <div className="flex items-center gap-1.5">
                             <Input size="small" value={title} onChange={(e) => setTitle(e.target.value)} className="font-medium" placeholder="分镜标题" />
                             <Tooltip title={shot.locked ? "已锁定（全自动跳过）" : "锁定分镜"}>
-                                <Button
-                                    size="small"
-                                    type={shot.locked ? "primary" : "default"}
-                                    icon={shot.locked ? <Lock className="size-3.5" /> : <Unlock className="size-3.5" />}
-                                    onClick={() => void onUpdateShot(shot.id, { locked: !shot.locked })}
-                                />
+                                <Button size="small" type={shot.locked ? "primary" : "default"} icon={shot.locked ? <Lock className="size-3.5" /> : <Unlock className="size-3.5" />} onClick={() => void onUpdateShot(shot.id, { locked: !shot.locked })} />
                             </Tooltip>
                             <Popconfirm title="删除这个分镜？" onConfirm={() => void onDeleteShot(shot.id)}>
                                 <Button size="small" danger icon={<Trash2 className="size-3.5" />} />

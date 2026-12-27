@@ -434,10 +434,7 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                                             onSelectShot?.(item.shot.id);
                                         }}
                                         title={`#${item.shot.sortOrder} ${item.shot.title} (${item.duration.toFixed(1)}s)`}
-                                        className={cn(
-                                            "h-2 cursor-pointer rounded-full transition",
-                                            active ? "bg-primary" : idx < clampedActiveIdx ? "bg-primary/45" : "bg-muted-foreground/25 hover:bg-primary/60",
-                                        )}
+                                        className={cn("h-2 cursor-pointer rounded-full transition", active ? "bg-primary" : idx < clampedActiveIdx ? "bg-primary/45" : "bg-muted-foreground/25 hover:bg-primary/60")}
                                     />
                                 );
                             })}

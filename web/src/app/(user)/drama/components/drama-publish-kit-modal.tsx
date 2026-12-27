@@ -501,12 +501,7 @@ export function DramaPublishKitModal({ open, onClose, project, episode, shots }:
                                                 <Tag color={item.badgeColor} className="!mr-0 w-14 shrink-0 text-center">
                                                     {item.label}
                                                 </Tag>
-                                                <Input
-                                                    size="small"
-                                                    value={kit[item.key]}
-                                                    onChange={(e) => setKit((prev) => (prev ? { ...prev, [item.key]: e.target.value } : prev))}
-                                                    className="flex-1"
-                                                />
+                                                <Input size="small" value={kit[item.key]} onChange={(e) => setKit((prev) => (prev ? { ...prev, [item.key]: e.target.value } : prev))} className="flex-1" />
                                                 <Tooltip title={`复制${item.label}标题`}>
                                                     <Button size="small" type="text" icon={<Copy className="size-3.5" />} onClick={() => copyText(kit[item.key], `已复制${item.label}标题`)} />
                                                 </Tooltip>

@@ -206,11 +206,7 @@ export default function DramaStudioPage() {
     }, [loadProject, organizationId, projectId]);
 
     const hasProjectBgActivity = volumes.some((v) => v.status === "adapting") || episodes.some((e) => e.status === "running" || e.queueStatus === "queued");
-    const hasInFlight =
-        hasProjectBgActivity ||
-        episode?.status === "running" ||
-        assets.some((a) => a.status === "generating") ||
-        shots.some((s) => s.status === "keyframe_running" || s.status === "video_running" || s.status === "inspecting");
+    const hasInFlight = hasProjectBgActivity || episode?.status === "running" || assets.some((a) => a.status === "generating") || shots.some((s) => s.status === "keyframe_running" || s.status === "video_running" || s.status === "inspecting");
 
     useEffect(() => {
         if (!hasInFlight) return;
@@ -836,18 +832,9 @@ export default function DramaStudioPage() {
             <div className="flex min-h-0 flex-1 overflow-hidden">
                 {/* Left Sidebar: inline >= 1440px, overlay Drawer < 1440px */}
                 {viewportTier === "desktop" ? (
-                    <aside className={cn("hidden shrink-0 flex-col overflow-hidden border-r border-border", leftInlineOpen ? "min-[1440px]:flex min-[1440px]:w-[260px]" : "")}>
-                        {leftInlineOpen ? leftSidebarContent : null}
-                    </aside>
+                    <aside className={cn("hidden shrink-0 flex-col overflow-hidden border-r border-border", leftInlineOpen ? "min-[1440px]:flex min-[1440px]:w-[260px]" : "")}>{leftInlineOpen ? leftSidebarContent : null}</aside>
                 ) : (
-                    <Drawer
-                        open={leftDrawerOpen}
-                        onClose={() => setLeftDrawerOpen(false)}
-                        placement="left"
-                        size={300}
-                        title="分集目录与全剧设定"
-                        styles={{ body: DRAWER_BODY_STYLE }}
-                    >
+                    <Drawer open={leftDrawerOpen} onClose={() => setLeftDrawerOpen(false)} placement="left" size={300} title="分集目录与全剧设定" styles={{ body: DRAWER_BODY_STYLE }}>
                         {leftSidebarContent}
                     </Drawer>
                 )}
@@ -879,20 +866,12 @@ export default function DramaStudioPage() {
                                             <CheckCircle2 className="size-4 shrink-0 text-emerald-500" />
                                         )}
                                         <span className="break-words">
-                                            {episode.pipelineError ||
-                                                (needReview
-                                                    ? `质检通过 ${passedCount}/${shots.length} 镜 · ${pendingChecks.length} 镜待复核${missingVideos ? ` · ${missingVideos} 镜缺视频` : ""}`
-                                                    : episode.pipelineMessage)}
+                                            {episode.pipelineError || (needReview ? `质检通过 ${passedCount}/${shots.length} 镜 · ${pendingChecks.length} 镜待复核${missingVideos ? ` · ${missingVideos} 镜缺视频` : ""}` : episode.pipelineMessage)}
                                         </span>
                                     </div>
                                     {needReview && pendingChecks.length > 0 ? (
                                         <Tooltip title="仅核对未通过且未锁定的镜头，不生成图片、视频或配音。视觉模型按现有配置计费。">
-                                            <Button
-                                                size="small"
-                                                icon={<RefreshCw className="size-3.5" />}
-                                                disabled={Boolean(busyKey) || pendingChecks.every((s) => s.locked)}
-                                                onClick={() => void handleRunPipeline(false, true)}
-                                            >
+                                            <Button size="small" icon={<RefreshCw className="size-3.5" />} disabled={Boolean(busyKey) || pendingChecks.every((s) => s.locked)} onClick={() => void handleRunPipeline(false, true)}>
                                                 仅重试质检
                                             </Button>
                                         </Tooltip>
@@ -981,13 +960,7 @@ export default function DramaStudioPage() {
                                 </div>
                             ) : (
                                 <div className="@container pb-6">
-                                    <div
-                                        className={
-                                            shotViewMode === "grid"
-                                                ? "grid grid-cols-1 gap-3 @[440px]:grid-cols-2 @[720px]:grid-cols-3 @[1020px]:grid-cols-4"
-                                                : "flex flex-col gap-2.5"
-                                        }
-                                    >
+                                    <div className={shotViewMode === "grid" ? "grid grid-cols-1 gap-3 @[440px]:grid-cols-2 @[720px]:grid-cols-3 @[1020px]:grid-cols-4" : "flex flex-col gap-2.5"}>
                                         {filteredShots.map((shot) => {
                                             const realIdx = shotIndexById.get(shot.id) ?? 0;
                                             const shotBusy = shot.status === "keyframe_running" || shot.status === "video_running" || shot.status === "inspecting";
@@ -1045,13 +1018,7 @@ export default function DramaStudioPage() {
                                         loading={volumes[0].status === "adapting" || busyKey === `vol:${volumes[0].id}`}
                                         onClick={() => void handleAdaptVolume(volumes[0].id, volumes[0].paceMode === "standard" ? "standard" : "fast", volumes[0].resumeReplaceUnstarted ?? true)}
                                     >
-                                        {volumes[0].status === "adapting"
-                                            ? volumes[0].adaptMessage || "AI 编剧中..."
-                                            : volumes[0].status === "failed"
-                                              ? volumes[0].canResume
-                                                  ? "继续第 1 卷编剧"
-                                                  : "重试第 1 卷分集"
-                                              : "第 1 卷 · 启动 AI 短剧分集"}
+                                        {volumes[0].status === "adapting" ? volumes[0].adaptMessage || "AI 编剧中..." : volumes[0].status === "failed" ? (volumes[0].canResume ? "继续第 1 卷编剧" : "重试第 1 卷分集") : "第 1 卷 · 启动 AI 短剧分集"}
                                     </Button>
                                 ) : null}
                                 {assets.some((a) => !a.locked && !a.imageStorageKey && a.status !== "generating") ? (
@@ -1071,9 +1038,7 @@ export default function DramaStudioPage() {
                 {/* Right Sidebar: inline >= 1024px (360px laptop / 380px desktop), Drawer < 1024px */}
                 {episode ? (
                     viewportTier !== "compact" ? (
-                        <aside className={cn("hidden shrink-0 flex-col overflow-hidden border-l border-border bg-card", rightInlineOpen ? "lg:flex lg:w-[360px] min-[1440px]:w-[380px]" : "")}>
-                            {rightInlineOpen ? rightInspectorNode : null}
-                        </aside>
+                        <aside className={cn("hidden shrink-0 flex-col overflow-hidden border-l border-border bg-card", rightInlineOpen ? "lg:flex lg:w-[360px] min-[1440px]:w-[380px]" : "")}>{rightInlineOpen ? rightInspectorNode : null}</aside>
                     ) : (
                         <Drawer
                             open={rightDrawerOpen}

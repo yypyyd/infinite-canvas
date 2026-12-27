@@ -26,18 +26,10 @@ function PipelineStepsPopoverContent({ curStageIdx, isRunning }: PipelineStepsPo
                     return (
                         <div key={step.key} className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-xs">
                             <span className={cn("inline-flex items-center gap-1.5 font-medium", active ? "text-primary" : done ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground")}>
-                                {active ? (
-                                    <Loader2 className="size-3.5 animate-spin" />
-                                ) : done ? (
-                                    <CheckCircle2 className="size-3.5" />
-                                ) : (
-                                    <span className="inline-block size-1.5 rounded-full bg-current opacity-50" />
-                                )}
+                                {active ? <Loader2 className="size-3.5 animate-spin" /> : done ? <CheckCircle2 className="size-3.5" /> : <span className="inline-block size-1.5 rounded-full bg-current opacity-50" />}
                                 <span>{step.label}</span>
                             </span>
-                            <span className="text-[11px] text-muted-foreground">
-                                {active ? "执行中" : done ? "已完成" : waitingReview ? "待处理" : "未开始"}
-                            </span>
+                            <span className="text-[11px] text-muted-foreground">{active ? "执行中" : done ? "已完成" : waitingReview ? "待处理" : "未开始"}</span>
                         </div>
                     );
                 })}
@@ -105,18 +97,8 @@ export const DramaStudioHeader = memo(function DramaStudioHeader({
     const stageStepNumber = curStageIdx >= PIPELINE_STEPS.length ? PIPELINE_STEPS.length : Math.max(0, curStageIdx + (isRunning ? 1 : 0));
     const compactCounter = `${isRunning ? stageStepNumber : completedCount}/${PIPELINE_STEPS.length}`;
 
-    const ctaLabel =
-        episode?.status === "failed" || episode?.status === "cancelled"
-            ? "继续 / 重试"
-            : shotCount > 0
-              ? "一键补全"
-              : "一键生成";
-    const ctaFullTooltip =
-        episode?.status === "failed" || episode?.status === "cancelled"
-            ? "继续 / 重试未完成步骤"
-            : shotCount > 0
-              ? "一键补全当前分集未完成分镜"
-              : "一键全自动生成全集";
+    const ctaLabel = episode?.status === "failed" || episode?.status === "cancelled" ? "继续 / 重试" : shotCount > 0 ? "一键补全" : "一键生成";
+    const ctaFullTooltip = episode?.status === "failed" || episode?.status === "cancelled" ? "继续 / 重试未完成步骤" : shotCount > 0 ? "一键补全当前分集未完成分镜" : "一键全自动生成全集";
 
     const popoverContent = episode ? <PipelineStepsPopoverContent curStageIdx={curStageIdx} isRunning={isRunning} /> : null;
 
@@ -150,11 +132,7 @@ export const DramaStudioHeader = memo(function DramaStudioHeader({
                                     <span
                                         className={cn(
                                             "inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium transition",
-                                            active
-                                                ? "bg-primary text-primary-foreground"
-                                                : done
-                                                  ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                                                  : "bg-muted text-muted-foreground",
+                                            active ? "bg-primary text-primary-foreground" : done ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" : "bg-muted text-muted-foreground",
                                         )}
                                     >
                                         {active ? <Loader2 className="size-3 animate-spin" /> : done ? <CheckCircle2 className="size-3" /> : null}
@@ -232,14 +210,7 @@ export const DramaStudioHeader = memo(function DramaStudioHeader({
                         </Button>
                     ) : (
                         <Tooltip title={ctaFullTooltip}>
-                            <Button
-                                size="small"
-                                type="primary"
-                                icon={<Play className="size-3.5" />}
-                                loading={busyKey === "pipeline:run"}
-                                disabled={busyKey === "pipeline:parse"}
-                                onClick={onRunPipeline}
-                            >
+                            <Button size="small" type="primary" icon={<Play className="size-3.5" />} loading={busyKey === "pipeline:run"} disabled={busyKey === "pipeline:parse"} onClick={onRunPipeline}>
                                 {ctaLabel}
                             </Button>
                         </Tooltip>

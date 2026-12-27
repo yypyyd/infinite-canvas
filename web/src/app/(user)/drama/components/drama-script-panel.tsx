@@ -20,19 +20,7 @@ type DramaScriptPanelProps = {
     onRunPipeline: () => void;
 };
 
-export const DramaScriptPanel = memo(function DramaScriptPanel({
-    episode,
-    scriptDraft,
-    expanded,
-    shotCount,
-    isRunning,
-    busyKey,
-    onToggleExpanded,
-    onScriptChange,
-    onScriptBlur,
-    onParseScript,
-    onRunPipeline,
-}: DramaScriptPanelProps) {
+export const DramaScriptPanel = memo(function DramaScriptPanel({ episode, scriptDraft, expanded, shotCount, isRunning, busyKey, onToggleExpanded, onScriptChange, onScriptBlur, onParseScript, onRunPipeline }: DramaScriptPanelProps) {
     const charCount = scriptDraft.trim().length;
 
     return (
@@ -52,23 +40,10 @@ export const DramaScriptPanel = memo(function DramaScriptPanel({
                 </button>
 
                 <div className="flex shrink-0 items-center gap-1.5">
-                    <Button
-                        size="small"
-                        icon={<Sparkles className="size-3.5" />}
-                        loading={busyKey === "pipeline:parse"}
-                        disabled={isRunning || busyKey === "pipeline:run"}
-                        onClick={onParseScript}
-                    >
+                    <Button size="small" icon={<Sparkles className="size-3.5" />} loading={busyKey === "pipeline:parse"} disabled={isRunning || busyKey === "pipeline:run"} onClick={onParseScript}>
                         AI 拆镜
                     </Button>
-                    <Button
-                        size="small"
-                        type="primary"
-                        icon={<Play className="size-3.5" />}
-                        loading={busyKey === "pipeline:run"}
-                        disabled={isRunning || busyKey === "pipeline:parse"}
-                        onClick={onRunPipeline}
-                    >
+                    <Button size="small" type="primary" icon={<Play className="size-3.5" />} loading={busyKey === "pipeline:run"} disabled={isRunning || busyKey === "pipeline:parse"} onClick={onRunPipeline}>
                         {shotCount === 0 ? "一键出片" : "补全出片"}
                     </Button>
                 </div>

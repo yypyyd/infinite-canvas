@@ -197,10 +197,7 @@ export function DramaProjectModal({ open, presets, initial, submitting, onCancel
                                         key={preset.key}
                                         type="button"
                                         onClick={() => handleSelectPreset(preset)}
-                                        className={cn(
-                                            "flex cursor-pointer flex-col items-start gap-1 rounded-xl border p-2.5 text-left transition",
-                                            active ? "border-primary bg-primary/10" : "border-border bg-card hover:border-primary/40",
-                                        )}
+                                        className={cn("flex cursor-pointer flex-col items-start gap-1 rounded-xl border p-2.5 text-left transition", active ? "border-primary bg-primary/10" : "border-border bg-card hover:border-primary/40")}
                                     >
                                         <span className="text-xs font-semibold leading-snug text-foreground">{preset.name}</span>
                                         <span className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">{preset.description}</span>

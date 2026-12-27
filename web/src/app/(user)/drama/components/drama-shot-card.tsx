@@ -3,25 +3,7 @@
 import { memo, useMemo, useState } from "react";
 import { App, Button, Dropdown, Tag, Tooltip } from "antd";
 import type { MenuProps } from "antd";
-import {
-    ArrowDown,
-    ArrowUp,
-    ExternalLink,
-    ImagePlus,
-    Link2,
-    Loader2,
-    Lock,
-    MapPin,
-    Mic,
-    MoreHorizontal,
-    Play,
-    RefreshCw,
-    ShieldCheck,
-    Trash2,
-    Unlock,
-    User,
-    Video,
-} from "lucide-react";
+import { ArrowDown, ArrowUp, ExternalLink, ImagePlus, Link2, Loader2, Lock, MapPin, Mic, MoreHorizontal, Play, RefreshCw, ShieldCheck, Trash2, Unlock, User, Video } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import type { DramaAsset, DramaShot } from "@/services/api/drama";
@@ -78,21 +60,11 @@ export const DramaShotCard = memo(function DramaShotCard({
     const [mediaOverride, setMediaOverride] = useState<"video" | "keyframe" | null>(null);
 
     const sceneAsset = assetsById.get(shot.sceneAssetId);
-    const charAssets = useMemo(
-        () => (shot.characterAssetIds || []).map((id) => assetsById.get(id)).filter((a): a is DramaAsset => Boolean(a)),
-        [assetsById, shot.characterAssetIds],
-    );
+    const charAssets = useMemo(() => (shot.characterAssetIds || []).map((id) => assetsById.get(id)).filter((a): a is DramaAsset => Boolean(a)), [assetsById, shot.characterAssetIds]);
 
     const hasVideo = Boolean(shot.videoStorageKey);
     const hasKeyframe = Boolean(shot.keyframeStorageKey);
-    const activeMedia: "video" | "keyframe" =
-        mediaOverride === "keyframe" && hasKeyframe
-            ? "keyframe"
-            : mediaOverride === "video" && hasVideo
-              ? "video"
-              : hasVideo
-                ? "video"
-                : "keyframe";
+    const activeMedia: "video" | "keyframe" = mediaOverride === "keyframe" && hasKeyframe ? "keyframe" : mediaOverride === "video" && hasVideo ? "video" : hasVideo ? "video" : "keyframe";
 
     const takeCount = useMemo(() => (shot.takes || []).filter((t) => t.kind === "video" && t.status === "success").length, [shot.takes]);
     const shotBusy = shot.status === "keyframe_running" || shot.status === "video_running" || shot.status === "inspecting";
@@ -284,15 +256,7 @@ export const DramaShotCard = memo(function DramaShotCard({
             )}
         >
             {activeMedia === "video" && hasVideo ? (
-                <video
-                    key={shot.videoStorageKey}
-                    src={videoUrl}
-                    poster={keyframeUrl || undefined}
-                    muted
-                    playsInline
-                    preload="metadata"
-                    className="h-full w-full object-contain"
-                />
+                <video key={shot.videoStorageKey} src={videoUrl} poster={keyframeUrl || undefined} muted playsInline preload="metadata" className="h-full w-full object-contain" />
             ) : hasKeyframe ? (
                 <img src={keyframeUrl} alt={shot.title} className={cn("h-full w-full", viewMode === "grid" ? "object-contain" : "object-cover")} />
             ) : (
@@ -318,29 +282,16 @@ export const DramaShotCard = memo(function DramaShotCard({
 
             {/* Corner [视频 | 首帧] switcher when both exist */}
             {hasVideo && hasKeyframe ? (
-                <div
-                    className="absolute left-1.5 top-1.5 z-10 inline-flex items-center rounded-md bg-black/70 p-0.5 backdrop-blur-xs"
-                    onClick={(e) => e.stopPropagation()}
-                >
-                    <button
-                        type="button"
-                        onClick={() => setMediaOverride("video")}
-                        className={cn("cursor-pointer rounded px-1.5 py-0.5 transition", activeMedia === "video" ? "bg-primary text-primary-foreground" : "text-white/75 hover:text-white")}
-                    >
+                <div className="absolute left-1.5 top-1.5 z-10 inline-flex items-center rounded-md bg-black/70 p-0.5 backdrop-blur-xs" onClick={(e) => e.stopPropagation()}>
+                    <button type="button" onClick={() => setMediaOverride("video")} className={cn("cursor-pointer rounded px-1.5 py-0.5 transition", activeMedia === "video" ? "bg-primary text-primary-foreground" : "text-white/75 hover:text-white")}>
                         <span className="text-[10px] leading-none">视频</span>
                     </button>
-                    <button
-                        type="button"
-                        onClick={() => setMediaOverride("keyframe")}
-                        className={cn("cursor-pointer rounded px-1.5 py-0.5 transition", activeMedia === "keyframe" ? "bg-primary text-primary-foreground" : "text-white/75 hover:text-white")}
-                    >
+                    <button type="button" onClick={() => setMediaOverride("keyframe")} className={cn("cursor-pointer rounded px-1.5 py-0.5 transition", activeMedia === "keyframe" ? "bg-primary text-primary-foreground" : "text-white/75 hover:text-white")}>
                         <span className="text-[10px] leading-none">首帧</span>
                     </button>
                 </div>
             ) : (
-                <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/65 px-1.5 py-0.5 text-[10px] leading-none text-white">
-                    {hasVideo ? "视频" : "首帧"}
-                </span>
+                <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/65 px-1.5 py-0.5 text-[10px] leading-none text-white">{hasVideo ? "视频" : "首帧"}</span>
             )}
 
             {/* Duration / Take count badge */}
@@ -368,13 +319,7 @@ export const DramaShotCard = memo(function DramaShotCard({
 
     if (viewMode === "grid") {
         return (
-            <div
-                onClick={() => onSelect(shot.id)}
-                className={cn(
-                    "flex cursor-pointer flex-col gap-2 rounded-2xl border bg-card p-2.5 transition",
-                    isSelected ? "border-primary ring-1 ring-primary/25" : "border-border hover:border-primary/40",
-                )}
-            >
+            <div onClick={() => onSelect(shot.id)} className={cn("flex cursor-pointer flex-col gap-2 rounded-2xl border bg-card p-2.5 transition", isSelected ? "border-primary ring-1 ring-primary/25" : "border-border hover:border-primary/40")}>
                 {mediaBox}
 
                 <div className="flex items-center justify-between gap-1.5">
@@ -395,15 +340,7 @@ export const DramaShotCard = memo(function DramaShotCard({
                 </p>
 
                 <div className="mt-auto flex items-center justify-between gap-1.5 pt-0.5" onClick={(e) => e.stopPropagation()}>
-                    <Button
-                        size="small"
-                        type="primary"
-                        ghost={primaryAction.ghost}
-                        icon={primaryAction.icon}
-                        loading={primaryAction.loading}
-                        onClick={primaryAction.onClick}
-                        className="flex-1"
-                    >
+                    <Button size="small" type="primary" ghost={primaryAction.ghost} icon={primaryAction.icon} loading={primaryAction.loading} onClick={primaryAction.onClick} className="flex-1">
                         {primaryAction.label}
                     </Button>
                     <Dropdown menu={{ items: moreMenuItems }} trigger={["click"]} placement="bottomRight">
@@ -415,13 +352,7 @@ export const DramaShotCard = memo(function DramaShotCard({
     }
 
     return (
-        <div
-            onClick={() => onSelect(shot.id)}
-            className={cn(
-                "flex cursor-pointer flex-col gap-3 rounded-2xl border bg-card p-3 transition sm:flex-row",
-                isSelected ? "border-primary ring-1 ring-primary/25" : "border-border hover:border-primary/40",
-            )}
-        >
+        <div onClick={() => onSelect(shot.id)} className={cn("flex cursor-pointer flex-col gap-3 rounded-2xl border bg-card p-3 transition sm:flex-row", isSelected ? "border-primary ring-1 ring-primary/25" : "border-border hover:border-primary/40")}>
             {mediaBox}
 
             <div className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -440,12 +371,7 @@ export const DramaShotCard = memo(function DramaShotCard({
 
                     <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
                         <Tooltip title={shot.locked ? "已锁定（全自动跳过）" : "锁定该镜"}>
-                            <Button
-                                size="small"
-                                type={shot.locked ? "primary" : "text"}
-                                icon={shot.locked ? <Lock className="size-3.5" /> : <Unlock className="size-3.5" />}
-                                onClick={() => onToggleLock(shot.id, !shot.locked)}
-                            />
+                            <Button size="small" type={shot.locked ? "primary" : "text"} icon={shot.locked ? <Lock className="size-3.5" /> : <Unlock className="size-3.5" />} onClick={() => onToggleLock(shot.id, !shot.locked)} />
                         </Tooltip>
                         <Button size="small" type="text" disabled={index === 0} icon={<ArrowUp className="size-3.5" />} onClick={() => onMove(index, -1)} />
                         <Button size="small" type="text" disabled={index === totalCount - 1} icon={<ArrowDown className="size-3.5" />} onClick={() => onMove(index, 1)} />

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -222,20 +223,21 @@ var turnstileClient = &http.Client{
 	Transport: &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           turnstileDialContext,
-		ForceAttemptHTTP2:     true,
+		ForceAttemptHTTP2:     false,
+		TLSNextProto:          make(map[string]func(string, *tls.Conn) http.RoundTripper),
 		MaxIdleConns:          16,
 		MaxIdleConnsPerHost:   8,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   4 * time.Second,
-		ResponseHeaderTimeout: 5 * time.Second,
+		IdleConnTimeout:       15 * time.Second,
+		TLSHandshakeTimeout:   2500 * time.Millisecond,
+		ResponseHeaderTimeout: 2500 * time.Millisecond,
 		ExpectContinueTimeout: 1 * time.Second,
 	},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-// turnstileDialContext races short-timeout TCP dials across all resolved IPs (IPv4 first)
-// with up to 4 quick rounds so a single blackholed Anycast IP or broken ECMP source-port hash
-// cannot stall Turnstile verification until the outer request deadline.
+// turnstileDialContext races short-timeout TCP dials across all resolved IPv4 addresses
+// so packet loss, a blackholed Anycast IP, or a broken ECMP source-port hash cannot stall
+// Turnstile verification until the outer request deadline.
 func turnstileDialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
@@ -245,29 +247,36 @@ func turnstileDialContext(ctx context.Context, network, address string) (net.Con
 	if err != nil || len(resolved) == 0 {
 		return (&net.Dialer{Timeout: 2 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, address)
 	}
-	var targets []string
+	var unique []string
 	for _, item := range resolved {
 		if item.IP.To4() != nil {
-			targets = append(targets, net.JoinHostPort(item.IP.String(), port))
+			unique = append(unique, net.JoinHostPort(item.IP.String(), port))
 		}
 	}
-	if len(targets) == 0 {
+	if len(unique) == 0 {
 		for _, item := range resolved {
-			targets = append(targets, net.JoinHostPort(item.IP.String(), port))
+			unique = append(unique, net.JoinHostPort(item.IP.String(), port))
 		}
 	}
-	if len(targets) > 4 {
-		targets = targets[:4]
-	} else if len(targets) <= 2 {
-		targets = append(targets, targets...)
+	if len(unique) > 6 {
+		unique = unique[:6]
+	}
+	targets := make([]string, 0, 6)
+	for len(targets) < 6 {
+		for _, addr := range unique {
+			targets = append(targets, addr)
+			if len(targets) >= 6 {
+				break
+			}
+		}
 	}
 
 	var lastErr error
-	for round := 0; round < 3; round++ {
+	for round := 0; round < 2; round++ {
 		if ctx.Err() != nil {
 			break
 		}
-		conn, dialErr := raceTCPDials(ctx, targets, 1500*time.Millisecond)
+		conn, dialErr := raceTCPDials(ctx, targets, 1200*time.Millisecond)
 		if dialErr == nil {
 			return conn, nil
 		}
@@ -321,8 +330,8 @@ func verifyTurnstileChallenge(ctx context.Context, token, ip, action string) err
 	if token == "" || len(token) > 2048 {
 		return authError{401, "请先完成人机验证", 0}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
+	outerCtx, outerCancel := context.WithTimeout(ctx, 12*time.Second)
+	defer outerCancel()
 	form := url.Values{"secret": {config.Cfg.TurnstileSecretKey}, "response": {token}}
 	if parsed := net.ParseIP(ip); parsed != nil && !parsed.IsLoopback() && !parsed.IsPrivate() {
 		form.Set("remoteip", ip)
@@ -331,19 +340,23 @@ func verifyTurnstileChallenge(ctx context.Context, token, ip, action string) err
 
 	var response *http.Response
 	var lastErr error
-	for attempt := 0; attempt < 2; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://challenges.cloudflare.com/turnstile/v0/siteverify", strings.NewReader(payload))
+	for attempt := 0; attempt < 3; attempt++ {
+		if outerCtx.Err() != nil {
+			break
+		}
+		attemptCtx, attemptCancel := context.WithTimeout(outerCtx, 4*time.Second)
+		req, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, "https://challenges.cloudflare.com/turnstile/v0/siteverify", strings.NewReader(payload))
 		if err != nil {
+			attemptCancel()
 			return err
 		}
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		response, lastErr = turnstileClient.Do(req)
 		if lastErr == nil {
+			defer attemptCancel()
 			break
 		}
-		if ctx.Err() != nil {
-			break
-		}
+		attemptCancel()
 	}
 	if lastErr != nil {
 		slog.Warn("turnstile_verify_failed", "action", action, "error", lastErr.Error())

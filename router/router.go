@@ -17,6 +17,8 @@ func New() *gin.Engine {
 	api.GET("/health/ready", gin.WrapF(handler.Readiness))
 	api.POST("/auth/register", gin.WrapF(handler.Register))
 	api.POST("/auth/email-code", gin.WrapF(handler.SendRegistrationEmailCode))
+	api.POST("/auth/password-reset/email-code", gin.WrapF(handler.SendPasswordResetEmailCode))
+	api.POST("/auth/password-reset", gin.WrapF(handler.ResetPassword))
 	api.POST("/auth/login", gin.WrapF(handler.Login))
 	api.POST("/auth/renew-admin", gin.WrapF(handler.RenewAdminSession))
 	api.GET("/auth/login-challenge", gin.WrapF(handler.LoginChallenge))

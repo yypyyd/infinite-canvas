@@ -28,6 +28,17 @@ type sendEmailCodeRequest struct {
 	Email string `json:"email"`
 }
 
+type sendPasswordResetEmailCodeRequest struct {
+	Email          string `json:"email"`
+	TurnstileToken string `json:"turnstileToken"`
+}
+
+type resetPasswordRequest struct {
+	Email       string `json:"email"`
+	Code        string `json:"code"`
+	NewPassword string `json:"newPassword"`
+}
+
 type saveUserRequest struct {
 	ID                 string           `json:"id"`
 	Username           string           `json:"username"`
@@ -77,6 +88,39 @@ func SendRegistrationEmailCode(w http.ResponseWriter, r *http.Request) {
 		FailError(w, err)
 		return
 	}
+	OK(w, true)
+}
+
+func SendPasswordResetEmailCode(w http.ResponseWriter, r *http.Request) {
+	var request sendPasswordResetEmailCodeRequest
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&request) != nil {
+		FailStatus(w, http.StatusBadRequest, "请求参数无效")
+		return
+	}
+	if err := service.SendPasswordResetEmailCode(r.Context(), request.Email, request.TurnstileToken, requestRemoteIP(r), r.Header.Get("X-Request-ID")); err != nil {
+		FailError(w, err)
+		return
+	}
+	OK(w, true)
+}
+
+func ResetPassword(w http.ResponseWriter, r *http.Request) {
+	var request resetPasswordRequest
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&request) != nil {
+		FailStatus(w, http.StatusBadRequest, "请求参数无效")
+		return
+	}
+	if err := service.ResetPassword(service.ResetPasswordInput{
+		Email:       request.Email,
+		Code:        request.Code,
+		NewPassword: request.NewPassword,
+		IP:          requestRemoteIP(r),
+		RequestID:   r.Header.Get("X-Request-ID"),
+	}); err != nil {
+		FailError(w, err)
+		return
+	}
+	clearSessionCookies(w, r)
 	OK(w, true)
 }
 

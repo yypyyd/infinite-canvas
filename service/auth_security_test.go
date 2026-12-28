@@ -110,3 +110,38 @@ func TestSessionAlgorithmAndAdminLifetime(t *testing.T) {
 		t.Fatal("token without expiration was accepted")
 	}
 }
+
+func TestPasswordResetCodeIsolationAndLockoutReset(t *testing.T) {
+	previous := config.Cfg
+	t.Cleanup(func() { config.Cfg = previous })
+	config.Cfg.JWTSecret = strings.Repeat("s", 32)
+
+	email := "user@example.com"
+	code := "123456"
+	if emailVerificationID(email) == passwordResetVerificationID(email) {
+		t.Fatal("registration and password reset share verification ID")
+	}
+	if emailCodeHash(email, code) == passwordResetCodeHash(email, code) {
+		t.Fatal("registration and password reset share code hash")
+	}
+
+	userID := "reset-lockout-user"
+	key := loginLimitKey("account", userID)
+	t.Cleanup(func() { loginLimits.Lock(); delete(loginLimits.items, key); loginLimits.Unlock() })
+	for range 5 {
+		done, err := beginLoginAttempt(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done(false)
+	}
+	if _, err := beginLoginAttempt(key); err == nil {
+		t.Fatal("account was not locked before reset")
+	}
+	clearAccountLoginLimit(userID)
+	done, err := beginLoginAttempt(key)
+	if err != nil {
+		t.Fatalf("account remained locked after password reset: %v", err)
+	}
+	done(true)
+}

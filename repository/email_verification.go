@@ -57,6 +57,38 @@ func CreateVerifiedUserWithCreditLog(user model.User, organization model.Organiz
 	return user, err
 }
 
+func ResetUserPasswordWithEmailVerification(userID string, passwordHash string, verificationID string, codeHash string, verificationNow string, userUpdatedAt string, maxAttempts int) error {
+	db, err := DB()
+	if err != nil {
+		return err
+	}
+	return transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
+		verification := tx.Model(&model.EmailVerification{}).
+			Where("id = ? AND code_hash = ? AND used_at = ? AND expires_at > ? AND attempts < ?", verificationID, codeHash, "", verificationNow, maxAttempts).
+			Update("used_at", verificationNow)
+		if verification.Error != nil {
+			return verification.Error
+		}
+		if verification.RowsAffected != 1 {
+			return ErrEmailVerificationUnavailable
+		}
+		user := tx.Model(&model.User{}).
+			Where("id = ? AND status <> ? AND role <> ?", userID, model.UserStatusBan, model.UserRoleAdmin).
+			Updates(map[string]any{
+				"password":      passwordHash,
+				"token_version": gorm.Expr("token_version + 1"),
+				"updated_at":    userUpdatedAt,
+			})
+		if user.Error != nil {
+			return user.Error
+		}
+		if user.RowsAffected != 1 {
+			return ErrEmailVerificationUnavailable
+		}
+		return nil
+	})
+}
+
 func GetEmailVerification(id string) (model.EmailVerification, bool, error) {
 	db, err := DB()
 	if err != nil {

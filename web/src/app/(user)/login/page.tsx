@@ -7,7 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
 import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
-import { sendRegistrationEmailCode } from "@/services/api/auth";
+import { resetPassword, sendPasswordResetEmailCode, sendRegistrationEmailCode } from "@/services/api/auth";
 import { useConfigStore } from "@/stores/use-config-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
@@ -73,12 +73,15 @@ function LoginContent() {
     const allowRegister = useConfigStore((state) => state.publicSettings?.auth?.allowRegister !== false);
     const emailDomainRestriction = useConfigStore((state) => state.publicSettings?.auth?.emailDomainRestriction === true);
     const emailDomains = useConfigStore((state) => state.publicSettings?.auth?.emailDomains);
-    const [mode, setMode] = useState<"login" | "register">("login");
+    const [mode, setMode] = useState<"login" | "register" | "reset">("login");
     const [isSendingCode, setIsSendingCode] = useState(false);
+    const [isResettingPassword, setIsResettingPassword] = useState(false);
     const [codeCountdown, setCodeCountdown] = useState(0);
     const redirect = safeRedirect(searchParams.get("redirect"));
     const referralFromUrl = (searchParams.get("ref") || searchParams.get("referralCode") || "").trim().toUpperCase();
     const isRegister = mode === "register";
+    const isReset = mode === "reset";
+    const isCompact = isRegister || isReset;
     const [challenge, setChallenge] = useState<string | null>("");
     const [challengeAttempt, setChallengeAttempt] = useState(0);
 
@@ -96,32 +99,80 @@ function LoginContent() {
         return () => window.clearTimeout(timer);
     }, [codeCountdown]);
 
-    const inputHeightClass = isRegister ? "!h-10 !rounded-xl" : inputClass;
+    const inputHeightClass = isCompact ? "!h-10 !rounded-xl" : inputClass;
 
-    const switchMode = (next: "login" | "register") => {
+    const switchMode = (next: "login" | "register" | "reset") => {
         if (next === mode) return;
+        const currentUsername = (form.getFieldValue("username") || "").trim();
         setMode(next);
+        setCodeCountdown(0);
+        if (next === "login" || next === "reset") {
+            setChallenge((current) => (current === null ? null : ""));
+            setChallengeAttempt((value) => value + 1);
+        }
         form.resetFields();
         if (next === "register" && referralFromUrl) {
             form.setFieldValue("referralCode", referralFromUrl);
         }
+        if (next === "reset" && currentUsername.includes("@")) {
+            form.setFieldValue("email", currentUsername);
+        }
     };
 
     const sendCode = async () => {
+        let attemptedResetSend = false;
         try {
             const { email } = await form.validateFields(["email"]);
+            if (isReset && challenge === "") {
+                message.error("请先完成人机验证");
+                return;
+            }
             setIsSendingCode(true);
-            await sendRegistrationEmailCode(email || "");
-            setCodeCountdown(60);
-            message.success("验证码已发送，请检查邮箱");
+            if (isReset) {
+                attemptedResetSend = true;
+                await sendPasswordResetEmailCode(email || "", challenge ?? undefined);
+                setCodeCountdown(60);
+                message.success("如果该邮箱已注册且可自助找回，验证码已发送，请检查邮箱");
+            } else {
+                await sendRegistrationEmailCode(email || "");
+                setCodeCountdown(60);
+                message.success("验证码已发送，请检查邮箱");
+            }
         } catch (error) {
             if (error instanceof Error) message.error(error.message);
         } finally {
             setIsSendingCode(false);
+            if (attemptedResetSend && challenge !== null) {
+                setChallenge("");
+                setChallengeAttempt((value) => value + 1);
+            }
         }
     };
 
     const submit = async (values: LoginFormValues) => {
+        if (isReset) {
+            if (values.password !== values.confirmPassword) {
+                message.error("两次输入的密码不一致");
+                return;
+            }
+            setIsResettingPassword(true);
+            try {
+                await resetPassword({ email: values.email || "", code: values.code || "", newPassword: values.password });
+                message.success("密码已重置，请使用新密码登录");
+                const resetEmail = (values.email || "").trim();
+                setMode("login");
+                setCodeCountdown(0);
+                setChallenge((current) => (current === null ? null : ""));
+                setChallengeAttempt((value) => value + 1);
+                form.resetFields();
+                if (resetEmail) form.setFieldValue("username", resetEmail);
+            } catch (error) {
+                message.error(error instanceof Error ? error.message : "重置密码失败");
+            } finally {
+                setIsResettingPassword(false);
+            }
+            return;
+        }
         try {
             if (isRegister && !allowRegister) {
                 message.error("当前未开放注册");
@@ -219,14 +270,19 @@ function LoginContent() {
                     </div>
                 </aside>
 
-                <div className={`flex flex-col justify-center bg-card/65 px-6 sm:px-10 ${isRegister ? "py-7 lg:py-8" : "py-9 lg:py-11"}`}>
+                <div className={`flex flex-col justify-center bg-card/65 px-6 sm:px-10 ${isCompact ? "py-7 lg:py-8" : "py-9 lg:py-11"}`}>
                     <Link href="/" prefetch={false} className="mb-5 inline-flex items-center gap-2.5 self-start lg:hidden">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src="/brand-mark.png" alt="" className="size-8 rounded-xl object-cover ring-1 ring-border" />
                         <span className="text-base font-bold tracking-[-0.02em]">幻图</span>
                     </Link>
 
-                    {allowRegister ? (
+                    {isReset ? (
+                        <button type="button" onClick={() => switchMode("login")} className="mb-4 inline-flex cursor-pointer items-center gap-1.5 self-start text-muted-foreground transition hover:text-foreground">
+                            <ArrowLeft className="size-3.5" />
+                            <span className="text-xs font-medium">返回登录</span>
+                        </button>
+                    ) : allowRegister ? (
                         <div className={`grid grid-cols-2 rounded-full border border-border bg-surface-2/80 p-1 ${isRegister ? "mb-4" : "mb-6"}`}>
                             <button
                                 type="button"
@@ -245,9 +301,9 @@ function LoginContent() {
                         </div>
                     ) : null}
 
-                    <div className={isRegister ? "mb-4" : "mb-6"}>
-                        <h2 className="text-2xl font-bold tracking-[-0.03em] text-foreground">{isRegister ? "创建你的创作账号" : "欢迎回到幻图"}</h2>
-                        <p className="mt-1.5 text-sm text-muted-foreground">{isRegister ? "几秒钟完成注册，即刻进入 AI 生图、视频与无限画布。" : "登录后继续你的视觉创作与云端画布项目。"}</p>
+                    <div className={isCompact ? "mb-4" : "mb-6"}>
+                        <h2 className="text-2xl font-bold tracking-[-0.03em] text-foreground">{isReset ? "重置登录密码" : isRegister ? "创建你的创作账号" : "欢迎回到幻图"}</h2>
+                        <p className="mt-1.5 text-sm text-muted-foreground">{isReset ? "通过注册邮箱接收验证码，重置后其他设备需重新登录。" : isRegister ? "几秒钟完成注册，即刻进入 AI 生图、视频与无限画布。" : "登录后继续你的视觉创作与云端画布项目。"}</p>
                     </div>
 
                     <Form<LoginFormValues>
@@ -256,7 +312,7 @@ function LoginContent() {
                         layout="vertical"
                         requiredMark={false}
                         onFinish={submit}
-                        className={`${isRegister ? "[&_.ant-form-item]:!mb-3" : "[&_.ant-form-item]:!mb-4"} [&_.ant-form-item-extra]:!mt-1 [&_.ant-form-item-extra]:!text-xs [&_.ant-form-item-label]:!pb-1 [&_.ant-form-item-label>label]:!h-auto [&_.ant-form-item-label>label]:!text-[13px] [&_.ant-form-item-label>label]:!text-muted-foreground`}
+                        className={`${isCompact ? "[&_.ant-form-item]:!mb-3" : "[&_.ant-form-item]:!mb-4"} [&_.ant-form-item-extra]:!mt-1 [&_.ant-form-item-extra]:!text-xs [&_.ant-form-item-label]:!pb-1 [&_.ant-form-item-label>label]:!h-auto [&_.ant-form-item-label>label]:!text-[13px] [&_.ant-form-item-label>label]:!text-muted-foreground`}
                     >
                         {isRegister ? (
                             <>
@@ -297,30 +353,69 @@ function LoginContent() {
                                     </div>
                                 </Form.Item>
                             </>
+                        ) : isReset ? (
+                            <>
+                                <Form.Item
+                                    name="email"
+                                    label="电子邮箱"
+                                    extra="仅支持已绑定邮箱的普通账号自助找回"
+                                    rules={[
+                                        { required: true, message: "请输入电子邮箱" },
+                                        { type: "email", message: "请输入有效的电子邮箱" },
+                                    ]}
+                                >
+                                    <Input className={inputHeightClass} autoComplete="email" placeholder="name@example.com" />
+                                </Form.Item>
+                                <LoginChallenge key={`reset-${challengeAttempt}`} action="password_reset" onChange={setChallenge} />
+                                <Form.Item label="邮箱验证码">
+                                    <div className="flex gap-2">
+                                        <Form.Item
+                                            name="code"
+                                            noStyle
+                                            rules={[
+                                                { required: true, message: "请输入邮箱验证码" },
+                                                { pattern: /^\d{6}$/, message: "请输入 6 位数字验证码" },
+                                            ]}
+                                        >
+                                            <Input className={`flex-1 ${inputHeightClass}`} inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="6 位验证码" />
+                                        </Form.Item>
+                                        <Button htmlType="button" className="!h-10 shrink-0 !rounded-xl" loading={isSendingCode} disabled={codeCountdown > 0 || challenge === ""} onClick={() => void sendCode()}>
+                                            {codeCountdown > 0 ? `${codeCountdown} 秒后重发` : "发送验证码"}
+                                        </Button>
+                                    </div>
+                                </Form.Item>
+                            </>
                         ) : (
                             <Form.Item name="username" label="账号" rules={[{ required: true, message: "请输入用户名或邮箱" }]}>
                                 <Input className={inputHeightClass} autoComplete="username" placeholder="用户名或邮箱" />
                             </Form.Item>
                         )}
-                        <Form.Item name="password" label="密码" rules={[{ required: true, message: "请输入密码" }]}>
-                            <Input.Password className={inputHeightClass} autoComplete={isRegister ? "new-password" : "current-password"} placeholder={isRegister ? "至少 12 个字符，避免常见弱密码" : "输入密码"} />
+                        <Form.Item name="password" label={isReset ? "新密码" : "密码"} rules={[{ required: true, message: isReset ? "请输入新密码" : "请输入密码" }, ...(isRegister || isReset ? [{ min: 12, message: "密码至少 12 个字符" }] : [])]}>
+                            <Input.Password className={inputHeightClass} autoComplete={isRegister || isReset ? "new-password" : "current-password"} placeholder={isRegister || isReset ? "至少 12 个字符，避免常见弱密码" : "输入密码"} />
                         </Form.Item>
-                        {isRegister ? (
-                            <Form.Item name="confirmPassword" label="确认密码" rules={[{ required: true, message: "请再次输入密码" }]}>
-                                <Input.Password className={inputHeightClass} autoComplete="new-password" placeholder="再次输入密码" />
+                        {!isRegister && !isReset ? (
+                            <div className="-mt-2 mb-3 flex justify-end">
+                                <button type="button" onClick={() => switchMode("reset")} className="cursor-pointer text-muted-foreground transition hover:text-primary">
+                                    <span className="text-xs font-medium">忘记密码？</span>
+                                </button>
+                            </div>
+                        ) : null}
+                        {isRegister || isReset ? (
+                            <Form.Item name="confirmPassword" label={isReset ? "确认新密码" : "确认密码"} rules={[{ required: true, message: isReset ? "请再次输入新密码" : "请再次输入密码" }]}>
+                                <Input.Password className={inputHeightClass} autoComplete="new-password" placeholder={isReset ? "再次输入新密码" : "再次输入密码"} />
                             </Form.Item>
                         ) : null}
-                        {!isRegister ? <LoginChallenge key={challengeAttempt} onChange={setChallenge} /> : null}
+                        {!isRegister && !isReset ? <LoginChallenge key={`login-${challengeAttempt}`} action="login" onChange={setChallenge} /> : null}
                         <button
                             type="submit"
-                            disabled={isLoading || (!isRegister && challenge === "")}
+                            disabled={isLoading || isResettingPassword || (!isRegister && !isReset && challenge === "")}
                             className="studio-gradient-btn mt-1.5 flex h-11 w-full cursor-pointer items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-45"
                         >
-                            <span className="text-sm font-semibold">{isLoading ? "处理中..." : isRegister ? "创建账号" : "登录进入"}</span>
+                            <span className="text-sm font-semibold">{isLoading || isResettingPassword ? "处理中..." : isReset ? "重置密码" : isRegister ? "创建账号" : "登录进入"}</span>
                         </button>
                     </Form>
 
-                    {!allowRegister ? <p className="mt-7 border-t border-border pt-5 text-center text-xs text-muted-foreground">当前未开放自助注册，请联系管理员开通账号</p> : null}
+                    {!isReset && !allowRegister ? <p className="mt-7 border-t border-border pt-5 text-center text-xs text-muted-foreground">当前未开放自助注册，请联系管理员开通账号</p> : null}
                 </div>
             </section>
         </main>

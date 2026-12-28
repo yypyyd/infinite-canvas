@@ -11,7 +11,7 @@ type Turnstile = {
 };
 
 // onChange(null) 表示服务端未配置 Turnstile，本次登录不需要验证令牌。
-export function LoginChallenge({ onChange }: { onChange: (token: string | null) => void }) {
+export function LoginChallenge({ onChange, action = "login" }: { onChange: (token: string | null) => void; action?: "login" | "password_reset" }) {
     const container = useRef<HTMLDivElement>(null);
     const [ready, setReady] = useState(false);
     const [siteKey, setSiteKey] = useState<string | null>(null);
@@ -38,7 +38,7 @@ export function LoginChallenge({ onChange }: { onChange: (token: string | null) 
         if (!ready || !siteKey || !container.current || !turnstile) return;
         const id = turnstile.render(container.current, {
             sitekey: siteKey,
-            action: "login",
+            action,
             theme: "auto",
             callback: (token) => {
                 setError("");
@@ -54,12 +54,12 @@ export function LoginChallenge({ onChange }: { onChange: (token: string | null) 
             turnstile.remove(id);
             onChange("");
         };
-    }, [ready, siteKey, onChange]);
+    }, [ready, siteKey, onChange, action]);
 
     if (siteKey === "") return null;
 
     return (
-        <div className="mb-4" aria-label="登录人机验证">
+        <div className="mb-4" aria-label={action === "password_reset" ? "重置密码人机验证" : "登录人机验证"}>
             <Script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" onReady={() => setReady(true)} onError={() => setError("验证加载失败，请刷新重试")} />
             <div ref={container} />
             {error ? (

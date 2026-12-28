@@ -14,6 +14,7 @@ import (
 	"log"
 	"math/big"
 	"net"
+	"net/http"
 	netmail "net/mail"
 	"net/smtp"
 	"strconv"
@@ -28,14 +29,19 @@ import (
 )
 
 const (
-	emailCodeValidity       = 10 * time.Minute
-	emailCodeResendInterval = 60 * time.Second
-	emailIPWindow           = time.Minute
-	emailIPLimit            = 5
-	emailMaxAttempts        = 5
+	emailCodeValidity         = 10 * time.Minute
+	emailCodeResendInterval   = 60 * time.Second
+	emailIPWindow             = time.Minute
+	emailIPLimit              = 5
+	emailMaxAttempts          = 5
+	passwordResetEmailPurpose = "password_reset"
 )
 
-var emailSendMu sync.Mutex
+var (
+	emailSendMu              sync.Mutex
+	passwordResetEmailSentAt = map[string]time.Time{}
+	passwordResetIPHistory   = map[string][]time.Time{}
+)
 
 func SendRegistrationEmailCode(rawEmail string, requestIP string) error {
 	emailSendMu.Lock()
@@ -118,6 +124,131 @@ func SendRegistrationEmailCode(rawEmail string, requestIP string) error {
 	return nil
 }
 
+func SendPasswordResetEmailCode(ctx context.Context, rawEmail string, challenge string, requestIP string, requestID string) (err error) {
+	defer func() {
+		recordPasswordReset(rawEmail, requestIP, requestID, "send_code", err)
+	}()
+	if LoginChallengeSiteKey() != "" {
+		if err := verifyTurnstileChallenge(ctx, challenge, requestIP, passwordResetEmailPurpose); err != nil {
+			return err
+		}
+	}
+	email, err := normalizeEmailAddress(rawEmail)
+	if err != nil {
+		return authError{http.StatusBadRequest, "请输入有效的电子邮箱", 0}
+	}
+
+	emailSendMu.Lock()
+	defer emailSendMu.Unlock()
+
+	settings, err := repository.GetSettings()
+	if err != nil {
+		return err
+	}
+	settings = normalizeSettings(settings)
+	emailSetting := normalizeEmailSetting(settings.Private.Email)
+	if emailSetting.SMTPHost == "" || emailSetting.SMTPPort <= 0 || emailSetting.SMTPFromEmail == "" {
+		return safeMessageError{message: "暂未配置邮件服务，请联系管理员"}
+	}
+
+	verificationID := passwordResetVerificationID(email)
+	currentTime := time.Now().UTC()
+	_ = repository.DeleteExpiredEmailVerifications(currentTime.Format(time.RFC3339))
+
+	for id, sentAt := range passwordResetEmailSentAt {
+		if currentTime.Sub(sentAt) >= emailCodeResendInterval {
+			delete(passwordResetEmailSentAt, id)
+		}
+	}
+	if sentAt, ok := passwordResetEmailSentAt[verificationID]; ok && currentTime.Sub(sentAt) < emailCodeResendInterval {
+		return authError{http.StatusTooManyRequests, "验证码发送过于频繁，请稍后再试", int(emailCodeResendInterval.Seconds()-currentTime.Sub(sentAt).Seconds()) + 1}
+	}
+	current, exists, err := repository.GetEmailVerification(verificationID)
+	if err != nil {
+		return err
+	}
+	if exists {
+		if sentAt, parseErr := time.Parse(time.RFC3339, current.SentAt); parseErr == nil && currentTime.Sub(sentAt) < emailCodeResendInterval {
+			return authError{http.StatusTooManyRequests, "验证码发送过于频繁，请稍后再试", int(emailCodeResendInterval.Seconds()-currentTime.Sub(sentAt).Seconds()) + 1}
+		}
+	}
+	requestIP = strings.TrimSpace(requestIP)
+	if requestIP != "" {
+		windowStart := currentTime.Add(-emailIPWindow)
+		for ip, timestamps := range passwordResetIPHistory {
+			kept := timestamps[:0]
+			for _, ts := range timestamps {
+				if ts.After(windowStart) {
+					kept = append(kept, ts)
+				}
+			}
+			if len(kept) == 0 {
+				delete(passwordResetIPHistory, ip)
+			} else {
+				passwordResetIPHistory[ip] = kept
+			}
+		}
+		if len(passwordResetIPHistory[requestIP]) >= emailIPLimit {
+			return authError{http.StatusTooManyRequests, "验证码请求过于频繁，请稍后再试", 60}
+		}
+		total, countErr := repository.CountRecentEmailVerificationsByIP(requestIP, windowStart.Format(time.RFC3339))
+		if countErr != nil {
+			return countErr
+		}
+		if total >= emailIPLimit {
+			return authError{http.StatusTooManyRequests, "验证码请求过于频繁，请稍后再试", 60}
+		}
+	}
+
+	if len(passwordResetEmailSentAt) < 10000 {
+		passwordResetEmailSentAt[verificationID] = currentTime
+	}
+	if requestIP != "" && len(passwordResetIPHistory) < 10000 {
+		passwordResetIPHistory[requestIP] = append(passwordResetIPHistory[requestIP], currentTime)
+	}
+
+	user, userExists, err := repository.GetUserByEmail(email)
+	if err != nil {
+		return err
+	}
+	if !userExists || user.Status == model.UserStatusBan || user.Role == model.UserRoleAdmin {
+		return nil
+	}
+
+	code, err := generateEmailCode()
+	if err != nil {
+		return err
+	}
+	codeHash := passwordResetCodeHash(email, code)
+	timestamp := currentTime.Format(time.RFC3339)
+	createdAt := timestamp
+	if exists && current.CreatedAt != "" {
+		createdAt = current.CreatedAt
+	}
+	verification := model.EmailVerification{
+		ID:        verificationID,
+		Email:     email,
+		CodeHash:  codeHash,
+		RequestIP: requestIP,
+		ExpiresAt: currentTime.Add(emailCodeValidity).Format(time.RFC3339),
+		SentAt:    timestamp,
+		Attempts:  0,
+		UsedAt:    "",
+		CreatedAt: createdAt,
+		UpdatedAt: timestamp,
+	}
+	if err := repository.SaveEmailVerification(verification); err != nil {
+		return err
+	}
+	if err := sendPasswordResetCodeEmail(emailSetting, email, code); err != nil {
+		_ = repository.DeleteEmailVerification(verificationID, codeHash)
+		delete(passwordResetEmailSentAt, verificationID)
+		log.Printf("send password reset verification email failed: %v", err)
+		return safeMessageError{message: "验证码发送失败，请联系管理员检查邮件配置"}
+	}
+	return nil
+}
+
 func normalizeEmailAddress(value string) (string, error) {
 	value = strings.ToLower(strings.TrimSpace(value))
 	if value == "" || len(value) > 254 || strings.ContainsAny(value, "\r\n") {
@@ -160,8 +291,23 @@ func emailVerificationID(email string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func passwordResetVerificationID(email string) string {
+	sum := sha256.Sum256([]byte(passwordResetEmailPurpose + ":" + email))
+	return hex.EncodeToString(sum[:])
+}
+
 func emailCodeHash(email string, code string) string {
 	mac := hmac.New(sha256.New, []byte(config.Cfg.JWTSecret))
+	_, _ = mac.Write([]byte(email))
+	_, _ = mac.Write([]byte{0})
+	_, _ = mac.Write([]byte(code))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func passwordResetCodeHash(email string, code string) string {
+	mac := hmac.New(sha256.New, []byte(config.Cfg.JWTSecret))
+	_, _ = mac.Write([]byte(passwordResetEmailPurpose))
+	_, _ = mac.Write([]byte{0})
 	_, _ = mac.Write([]byte(email))
 	_, _ = mac.Write([]byte{0})
 	_, _ = mac.Write([]byte(code))
@@ -175,6 +321,12 @@ func verifyEmailCodeHash(expected string, actual string) bool {
 func sendRegistrationCodeEmail(setting model.EmailSetting, receiver string, code string) error {
 	subject := "幻图注册验证码"
 	body := fmt.Sprintf("<div style=\"font-family:Arial,sans-serif;line-height:1.7;color:#1f2937\"><h2 style=\"margin:0 0 16px\">注册验证码</h2><p>你的验证码是：</p><p style=\"font-size:30px;font-weight:700;letter-spacing:8px;margin:18px 0\">%s</p><p>验证码 10 分钟内有效，请勿转发给他人。</p></div>", code)
+	return sendHTMLEmail(setting, receiver, subject, body)
+}
+
+func sendPasswordResetCodeEmail(setting model.EmailSetting, receiver string, code string) error {
+	subject := "幻图重置密码验证码"
+	body := fmt.Sprintf("<div style=\"font-family:Arial,sans-serif;line-height:1.7;color:#1f2937\"><h2 style=\"margin:0 0 16px\">重置密码验证码</h2><p>你正在重置幻图账号登录密码，本次验证码为：</p><p style=\"font-size:30px;font-weight:700;letter-spacing:8px;margin:18px 0\">%s</p><p>验证码 10 分钟内有效，请勿转发给他人。如果这不是你本人操作，请忽略此邮件。</p></div>", code)
 	return sendHTMLEmail(setting, receiver, subject, body)
 }
 

@@ -542,6 +542,78 @@ func ChangePassword(userID string, currentPassword string, newPassword string) e
 	return nil
 }
 
+type ResetPasswordInput struct {
+	Email, Code, NewPassword, IP, RequestID string
+}
+
+func ResetPassword(input ResetPasswordInput) (err error) {
+	defer func() {
+		recordPasswordReset(input.Email, input.IP, input.RequestID, "confirm", err)
+	}()
+	email, err := normalizeEmailAddress(input.Email)
+	if err != nil {
+		return safeMessageError{message: "请输入有效的电子邮箱"}
+	}
+	code := strings.TrimSpace(input.Code)
+	if len(code) != 6 {
+		return safeMessageError{message: "请输入 6 位邮箱验证码"}
+	}
+	if err := validatePasswordStrength(input.NewPassword); err != nil {
+		return err
+	}
+
+	finishIP, err := beginLoginAttempt(loginLimitKey("reset_ip", input.IP))
+	if err != nil {
+		return err
+	}
+	success := false
+	defer func() { finishIP(success) }()
+
+	finishAccount, err := beginLoginAttempt(loginLimitKey("reset_account", email))
+	if err != nil {
+		return err
+	}
+	defer func() { finishAccount(success) }()
+
+	verificationID := passwordResetVerificationID(email)
+	verification, ok, err := repository.GetEmailVerification(verificationID)
+	if err != nil {
+		return err
+	}
+	codeHash := passwordResetCodeHash(email, code)
+	if !ok || verification.UsedAt != "" || verification.Attempts >= emailMaxAttempts {
+		return authError{http.StatusBadRequest, "邮箱验证码无效或已过期", 0}
+	}
+	expiresAt, parseErr := time.Parse(time.RFC3339, verification.ExpiresAt)
+	if parseErr != nil || !expiresAt.After(time.Now()) || !verifyEmailCodeHash(verification.CodeHash, codeHash) {
+		_ = repository.IncrementEmailVerificationAttempts(verificationID, verification.CodeHash)
+		return authError{http.StatusBadRequest, "邮箱验证码无效或已过期", 0}
+	}
+
+	user, userOK, err := repository.GetUserByEmail(email)
+	if err != nil {
+		return err
+	}
+	if !userOK || user.Status == model.UserStatusBan || user.Role == model.UserRoleAdmin {
+		return authError{http.StatusBadRequest, "邮箱验证码无效或已过期", 0}
+	}
+
+	hash, err := hashPassword(input.NewPassword)
+	if err != nil {
+		return err
+	}
+	verificationNow := time.Now().UTC().Format(time.RFC3339)
+	if err := repository.ResetUserPasswordWithEmailVerification(user.ID, hash, verificationID, codeHash, verificationNow, now(), emailMaxAttempts); err != nil {
+		if errors.Is(err, repository.ErrEmailVerificationUnavailable) {
+			return authError{http.StatusBadRequest, "邮箱验证码无效或已过期", 0}
+		}
+		return err
+	}
+	clearAccountLoginLimit(user.ID)
+	success = true
+	return nil
+}
+
 func ListCreditLogs(q model.Query) (model.CreditLogList, error) {
 	logs, total, err := repository.ListCreditLogs(q)
 	if err != nil {
@@ -614,18 +686,25 @@ func newToken(user model.User) (string, error) {
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(config.Cfg.JWTSecret))
 }
 
-func hashPassword(password string) (string, error) {
+func validatePasswordStrength(password string) error {
 	if utf8.RuneCountInString(password) < 12 || len(password) > 72 {
-		return "", safeMessageError{message: "密码至少 12 个字符，且不能超过 72 字节"}
+		return safeMessageError{message: "密码至少 12 个字符，且不能超过 72 字节"}
 	}
 	normalized := strings.ToLower(strings.TrimSpace(password))
 	for _, weak := range []string{"123456789012", "1234567890123456", "password1234", "password123456", "qwerty123456", "qwertyuiop123", "administrator", "infinite-canvas"} {
 		if normalized == weak {
-			return "", safeMessageError{message: "请勿使用常见弱密码"}
+			return safeMessageError{message: "请勿使用常见弱密码"}
 		}
 	}
 	if normalized == "" || strings.Trim(normalized, string([]rune(normalized)[0])) == "" {
-		return "", safeMessageError{message: "请勿使用重复字符密码"}
+		return safeMessageError{message: "请勿使用重复字符密码"}
+	}
+	return nil
+}
+
+func hashPassword(password string) (string, error) {
+	if err := validatePasswordStrength(password); err != nil {
+		return "", err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	return string(hash), err

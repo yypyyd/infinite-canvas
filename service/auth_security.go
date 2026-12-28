@@ -128,7 +128,7 @@ func beginLoginAttempt(key string) (func(bool), error) {
 		defer loginLimits.Unlock()
 		record.inFlight--
 		if success {
-			if strings.HasPrefix(key, "account:") {
+			if strings.HasPrefix(key, "account:") || strings.HasPrefix(key, "reset_account:") {
 				record.failures = 0
 				record.level = 0
 				record.blockedUntil = time.Time{}
@@ -145,6 +145,16 @@ func beginLoginAttempt(key string) (func(bool), error) {
 	}, nil
 }
 
+func clearAccountLoginLimit(userID string) {
+	if strings.TrimSpace(userID) == "" {
+		return
+	}
+	key := loginLimitKey("account", userID)
+	loginLimits.Lock()
+	delete(loginLimits.items, key)
+	loginLimits.Unlock()
+}
+
 func recordLogin(identifier, ip, requestID string, admin bool, err error) {
 	result := "success"
 	if err != nil {
@@ -159,6 +169,20 @@ func recordLogin(identifier, ip, requestID string, admin bool, err error) {
 	slog.Info("auth_login", "account_hash", loginLimitKey("account", strings.ToLower(identifier)), "client_ip", ip, "request_id", requestID, "admin", admin, "result", result, "status", status)
 }
 
+func recordPasswordReset(email, ip, requestID, stage string, err error) {
+	result := "success"
+	if err != nil {
+		result = "failed"
+	}
+	status := 200
+	if failure, ok := err.(authError); ok {
+		status = failure.status
+	} else if err != nil {
+		status = 500
+	}
+	slog.Info("auth_password_reset", "stage", stage, "account_hash", loginLimitKey("account", strings.ToLower(strings.TrimSpace(email))), "client_ip", ip, "request_id", requestID, "result", result, "status", status)
+}
+
 func LoginChallengeSiteKey() string {
 	if config.Cfg.TurnstileSiteKey == "" || config.Cfg.TurnstileSecretKey == "" || config.Cfg.TurnstileHostnames == "" {
 		return ""
@@ -167,6 +191,10 @@ func LoginChallengeSiteKey() string {
 }
 
 func verifyLoginChallenge(ctx context.Context, token, ip string) error {
+	return verifyTurnstileChallenge(ctx, token, ip, "login")
+}
+
+func verifyTurnstileChallenge(ctx context.Context, token, ip, action string) error {
 	if token == "" || len(token) > 2048 {
 		return authError{401, "请先完成人机验证", 0}
 	}
@@ -196,7 +224,7 @@ func verifyLoginChallenge(ctx context.Context, token, ip string) error {
 		return authError{503, "登录验证暂不可用，请稍后重试", 0}
 	}
 	for _, hostname := range strings.Split(config.Cfg.TurnstileHostnames, ",") {
-		if result.Success && result.Action == "login" && strings.EqualFold(result.Hostname, strings.TrimSpace(hostname)) {
+		if result.Success && result.Action == action && strings.EqualFold(result.Hostname, strings.TrimSpace(hostname)) {
 			return nil
 		}
 	}

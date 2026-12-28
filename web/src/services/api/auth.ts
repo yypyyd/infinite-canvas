@@ -37,6 +37,12 @@ export type RegisterPayload = LoginPayload & {
     referralCode?: string;
 };
 
+export type ResetPasswordPayload = {
+    email: string;
+    code: string;
+    newPassword: string;
+};
+
 export type CheckInStatus = {
     enabled: boolean;
     reward: boolean;
@@ -133,6 +139,14 @@ export async function logout() {
 
 export async function sendRegistrationEmailCode(email: string) {
     return apiPost<boolean>("/api/auth/email-code", { email });
+}
+
+export async function sendPasswordResetEmailCode(email: string, turnstileToken?: string) {
+    return apiPost<boolean>("/api/auth/password-reset/email-code", { email, turnstileToken });
+}
+
+export async function resetPassword(payload: ResetPasswordPayload) {
+    return apiPost<boolean>("/api/auth/password-reset", payload);
 }
 
 export async function fetchCurrentUser(token?: string) {

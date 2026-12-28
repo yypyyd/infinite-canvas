@@ -36,7 +36,19 @@ if [[ -n "${GHCR_READ_TOKEN:-}" ]]; then
 fi
 
 echo "pull $IMAGE"
-docker pull "$IMAGE"
+for attempt in 1 2 3; do
+  if timeout 90 docker pull "$IMAGE"; then
+    break
+  else
+    code=$?
+    if [[ "$attempt" -eq 3 ]]; then
+      echo "docker pull failed after 3 attempts (exit=$code): $IMAGE" >&2
+      exit "$code"
+    fi
+    echo "docker pull attempt $attempt failed (exit=$code), retrying..." >&2
+    sleep 2
+  fi
+done
 
 # Validate the image's required security settings before stopping the live service.
 docker run --rm --env-file "$ENV_FILE" --entrypoint node "$IMAGE" -e '

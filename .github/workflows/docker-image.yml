@@ -126,10 +126,11 @@ jobs:
           for attempt in 1 2 3 4 5; do
             if ssh -o ConnectTimeout=8 -o ServerAliveInterval=30 -o ServerAliveCountMax=10 "$USER@$HOST" 'install -d -m 755 /opt/infinite-canvas && install -m 755 /tmp/deploy-production.sh /opt/infinite-canvas/deploy-production.sh && set -a && . /tmp/infinite-canvas-deploy.env && rm -f /tmp/infinite-canvas-deploy.env && /opt/infinite-canvas/deploy-production.sh'; then
               break
+            else
+              code=$?
+              if [ "$code" -ne 255 ] || [ "$attempt" -eq 5 ]; then
+                exit "$code"
+              fi
+              sleep 1
             fi
-            code=$?
-            if [ "$code" -ne 255 ] || [ "$attempt" -eq 5 ]; then
-              exit "$code"
-            fi
-            sleep 1
           done

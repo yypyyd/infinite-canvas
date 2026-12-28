@@ -144,4 +144,18 @@ func TestPasswordResetCodeIsolationAndLockoutReset(t *testing.T) {
 		t.Fatalf("account remained locked after password reset: %v", err)
 	}
 	done(true)
+
+	// Server-side 5xx errors (e.g. Turnstile upstream timeout) must not lock out the account.
+	for range 6 {
+		tracked, err := beginLoginAttemptTracked(key)
+		if err != nil {
+			t.Fatalf("server error locked out account: %v", err)
+		}
+		tracked(false, !isServerAuthError(authError{503, "登录验证暂不可用，请稍后重试", 0}))
+	}
+	finalDone, err := beginLoginAttempt(key)
+	if err != nil {
+		t.Fatalf("account locked after 503 responses: %v", err)
+	}
+	finalDone(true)
 }

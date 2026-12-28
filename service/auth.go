@@ -189,12 +189,12 @@ func Login(ctx context.Context, input LoginInput) (session model.AuthSession, er
 	defer func() {
 		recordLogin(identifier, input.IP, input.RequestID, session.User.Role == model.UserRoleAdmin, err)
 	}()
-	finishIP, err := beginLoginAttempt(loginLimitKey("ip", input.IP))
+	finishIP, err := beginLoginAttemptTracked(loginLimitKey("ip", input.IP))
 	if err != nil {
 		return session, err
 	}
 	success := false
-	defer func() { finishIP(success) }()
+	defer func() { finishIP(success, !success && !isServerAuthError(err)) }()
 	if len(identifier) > 254 || len(input.Password) > 72 {
 		return session, authError{401, "账号或密码错误", 0}
 	}
@@ -211,11 +211,11 @@ func Login(ctx context.Context, input LoginInput) (session model.AuthSession, er
 	if ok {
 		account = user.ID
 	}
-	finishAccount, err := beginLoginAttempt(loginLimitKey("account", account))
+	finishAccount, err := beginLoginAttemptTracked(loginLimitKey("account", account))
 	if err != nil {
 		return session, err
 	}
-	defer func() { finishAccount(success) }()
+	defer func() { finishAccount(success, !success && !isServerAuthError(err)) }()
 	challengeConfigured := LoginChallengeSiteKey() != ""
 	if challengeConfigured {
 		if err := verifyLoginChallenge(ctx, input.Challenge, input.IP); err != nil {
@@ -562,18 +562,18 @@ func ResetPassword(input ResetPasswordInput) (err error) {
 		return err
 	}
 
-	finishIP, err := beginLoginAttempt(loginLimitKey("reset_ip", input.IP))
+	finishIP, err := beginLoginAttemptTracked(loginLimitKey("reset_ip", input.IP))
 	if err != nil {
 		return err
 	}
 	success := false
-	defer func() { finishIP(success) }()
+	defer func() { finishIP(success, !success && !isServerAuthError(err)) }()
 
-	finishAccount, err := beginLoginAttempt(loginLimitKey("reset_account", email))
+	finishAccount, err := beginLoginAttemptTracked(loginLimitKey("reset_account", email))
 	if err != nil {
 		return err
 	}
-	defer func() { finishAccount(success) }()
+	defer func() { finishAccount(success, !success && !isServerAuthError(err)) }()
 
 	verificationID := passwordResetVerificationID(email)
 	verification, ok, err := repository.GetEmailVerification(verificationID)

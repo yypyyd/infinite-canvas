@@ -4,6 +4,8 @@
 
 ## Unreleased
 
++ [修复] 修复生产机房偶发单条 ECMP 链路或单个 Cloudflare Anycast IP 丢包导致 Turnstile 登录校验卡满 10 秒报 `503` 并连带触发 15 分钟 `429` 锁定的问题：为 Turnstile 校验接入独立 HTTP/2 长连接客户端与多 IPv4 并行短超时竞速建连及失败日志记录，服务端 `5xx` 不再计入登录失败限流，同时为生产部署脚本的 SSH 建连增加短超时重试。
+
 + [新增] 登录页新增「忘记密码」邮箱验证码找回密码流程：复用 `email_verifications` 并按用途域隔离验证码与摘要，发送验证码接入 Cloudflare Turnstile 人机验证、统一防邮箱枚举提示及邮箱/IP 频控，仅支持已绑定邮箱的正常普通账号自助重置，重置后自动递增 `token_version` 失效旧会话并解除该账号登录锁定。
 
 + [优化] ChatGPT `OpenAsset` 成图下载放开同域 `chatgpt.com/backend-api/estuary/content` 直连优先（带响应头超时、图片流校验及连续失败 15 分钟熔断自动回退住宅代理），用于验证并节省成图下载代理流量。

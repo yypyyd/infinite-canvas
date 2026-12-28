@@ -86,7 +86,17 @@ jobs:
           mkdir -p ~/.ssh
           install -m 600 /dev/null ~/.ssh/id_ed25519
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
-          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+          # 生产机偶发单条 ECMP TCP 握手超时，短超时重试可立即换源端口命中正常链路。
+          for attempt in 1 2 3 4 5; do
+            if ssh-keyscan -T 5 -H "$HOST" >> ~/.ssh/known_hosts && [ -s ~/.ssh/known_hosts ]; then
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              echo "ssh-keyscan failed after 5 attempts" >&2
+              exit 1
+            fi
+            sleep 1
+          done
           python3 - <<'PY'
           import os
           from pathlib import Path
@@ -103,5 +113,23 @@ jobs:
           )
           PY
           # 服务器拉镜像时可能长时间没有输出，保活防止连接被当成空闲断开后任务一直挂着。
-          scp -o ServerAliveInterval=30 -o ServerAliveCountMax=10 scripts/deploy-production.sh /tmp/infinite-canvas-deploy.env "$USER@$HOST:/tmp/"
-          ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=10 "$USER@$HOST" 'install -d -m 755 /opt/infinite-canvas && install -m 755 /tmp/deploy-production.sh /opt/infinite-canvas/deploy-production.sh && set -a && . /tmp/infinite-canvas-deploy.env && rm -f /tmp/infinite-canvas-deploy.env && /opt/infinite-canvas/deploy-production.sh'
+          for attempt in 1 2 3 4 5; do
+            if scp -o ConnectTimeout=8 -o ServerAliveInterval=30 -o ServerAliveCountMax=10 scripts/deploy-production.sh /tmp/infinite-canvas-deploy.env "$USER@$HOST:/tmp/"; then
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              echo "scp failed after 5 attempts" >&2
+              exit 1
+            fi
+            sleep 1
+          done
+          for attempt in 1 2 3 4 5; do
+            if ssh -o ConnectTimeout=8 -o ServerAliveInterval=30 -o ServerAliveCountMax=10 "$USER@$HOST" 'install -d -m 755 /opt/infinite-canvas && install -m 755 /tmp/deploy-production.sh /opt/infinite-canvas/deploy-production.sh && set -a && . /tmp/infinite-canvas-deploy.env && rm -f /tmp/infinite-canvas-deploy.env && /opt/infinite-canvas/deploy-production.sh'; then
+              break
+            fi
+            code=$?
+            if [ "$code" -ne 255 ] || [ "$attempt" -eq 5 ]; then
+              exit "$code"
+            fi
+            sleep 1
+          done

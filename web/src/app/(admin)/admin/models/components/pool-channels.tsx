@@ -17,6 +17,8 @@ export type PoolChannelRow = {
     poolWeight: number;
     /** Per-provider outbound proxy (empty = use default). */
     proxy: string;
+    /** Per-provider dedicated asset-download proxy (empty = use default behavior). */
+    assetProxy: string;
     /** Per-provider proxy extract API (empty = use default). */
     extractApi: string;
     accounts: number;
@@ -46,6 +48,7 @@ export function usePoolChannels() {
                 poolPriority: data?.providers_priority?.[provider] ?? 0,
                 poolWeight: data?.providers_weight?.[provider] ?? 1,
                 proxy: data?.provider_proxies?.[provider] || "",
+                assetProxy: data?.provider_asset_proxies?.[provider] || "",
                 extractApi: data?.provider_extract_apis?.[provider] || "",
                 // Only status buckets. provider_health also carries quota_* snapshots of the
                 // same active rows; summing Object.values double-counts (e.g. 20/40).
@@ -94,6 +97,7 @@ type PoolForm = {
     sitePriority: number;
     siteWeight: number;
     proxy: string;
+    assetProxy: string;
     extractApi: string;
     mapping: string;
 };
@@ -133,6 +137,7 @@ export function PoolChannelDrawer({ token, row, pool: _pool, builtinProvider, le
             sitePriority,
             siteWeight,
             proxy: row.proxy,
+            assetProxy: row.assetProxy,
             extractApi: row.extractApi,
             mapping: aliasesToMapping(providerMappings.length ? providerMappings : usingLegacyFallback ? legacyAliases : []),
         });
@@ -158,6 +163,7 @@ export function PoolChannelDrawer({ token, row, pool: _pool, builtinProvider, le
         try {
             const current = settings.data?.data;
             const nextProxy = String(values.proxy || "").trim();
+            const nextAssetProxy = String(values.assetProxy || "").trim();
             const nextExtract = String(values.extractApi || "").trim();
             if (
                 current &&
@@ -165,6 +171,7 @@ export function PoolChannelDrawer({ token, row, pool: _pool, builtinProvider, le
                     current.providers_priority?.[row.provider] !== values.poolPriority ||
                     current.providers_weight?.[row.provider] !== values.poolWeight ||
                     (current.provider_proxies?.[row.provider] || "") !== nextProxy ||
+                    (current.provider_asset_proxies?.[row.provider] || "") !== nextAssetProxy ||
                     (current.provider_extract_apis?.[row.provider] || "") !== nextExtract)
             ) {
                 const ok = await run((t) =>
@@ -173,6 +180,7 @@ export function PoolChannelDrawer({ token, row, pool: _pool, builtinProvider, le
                         providers_priority: { ...current.providers_priority, [row.provider]: values.poolPriority },
                         providers_weight: { ...current.providers_weight, [row.provider]: values.poolWeight },
                         provider_proxies: { ...current.provider_proxies, [row.provider]: nextProxy },
+                        provider_asset_proxies: { ...current.provider_asset_proxies, [row.provider]: nextAssetProxy },
                         provider_extract_apis: { ...current.provider_extract_apis, [row.provider]: nextExtract },
                     }),
                 );
@@ -291,6 +299,17 @@ export function PoolChannelDrawer({ token, row, pool: _pool, builtinProvider, le
                                         <Input placeholder="https://proxy-provider.example.com/extract" />
                                     </Form.Item>
                                 </Col>
+                                {row.provider === "chatgpt" ? (
+                                    <Col xs={24}>
+                                        <Form.Item
+                                            name="assetProxy"
+                                            label="成图下载专用代理（可选）"
+                                            extra="仅用于下载 ChatGPT 成图原图（约占 85%–90% 带宽），支持 http(s)://、socks5:// 或 socks://<base64>@host:port#备注；留空沿用默认策略，异常自动回退主代理。"
+                                        >
+                                            <Input placeholder="socks5://user:pass@host:port 或 socks://...@host:port#备注" />
+                                        </Form.Item>
+                                    </Col>
+                                ) : null}
                             </Row>
                             <Collapse
                                 ghost

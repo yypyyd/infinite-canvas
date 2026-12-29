@@ -100,3 +100,60 @@ func checkImageFailureReplay(t rapid.TB, detail *errtext.Failure) {
 		t.Fatal(result)
 	}
 }
+
+func TestNormalizeProxyURLAndSocksShareLink(t *testing.T) {
+	cases := []struct {
+		name    string
+		raw     string
+		want    string
+		wantErr bool
+	}{
+		{
+			name: "socks share link with unpadded base64 credentials and fragment",
+			raw:  "socks://ZGVtby11c2VyOmRlbW8tcGFzcw@198.51.100.10:1080#my-vps-SOCKS5",
+			want: "socks5://demo-user:demo-pass@198.51.100.10:1080",
+		},
+		{
+			name: "socks share link with padded base64 credentials",
+			raw:  "socks://ZGVtby11c2VyOmRlbW8tcGFzcw==@198.51.100.10:1080#node",
+			want: "socks5://demo-user:demo-pass@198.51.100.10:1080",
+		},
+		{
+			name: "plain socks user:pass with fragment",
+			raw:  "socks://alice:secret@198.51.100.10:1080#tag",
+			want: "socks5://alice:secret@198.51.100.10:1080",
+		},
+		{
+			name: "standard socks5 stays normalized",
+			raw:  "SOCKS5://alice:secret@198.51.100.10:1080",
+			want: "socks5://alice:secret@198.51.100.10:1080",
+		},
+		{
+			name:    "socks share link still rejects query",
+			raw:     "socks://ZGVtby11c2VyOmRlbW8tcGFzcw@198.51.100.10:1080?x=1#tag",
+			wantErr: true,
+		},
+		{
+			name:    "http proxy still rejects fragment",
+			raw:     "http://198.51.100.10:8080#tag",
+			wantErr: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := normalizeProxyURL(tc.raw, "provider_asset_proxies.chatgpt")
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error for %q, got %q", tc.raw, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error for %q: %v", tc.raw, err)
+			}
+			if got != tc.want {
+				t.Fatalf("normalizeProxyURL(%q) = %q, want %q", tc.raw, got, tc.want)
+			}
+		})
+	}
+}

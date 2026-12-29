@@ -367,8 +367,8 @@ func TestOpenValidatedAssetDirectSameHostAndFallback(t *testing.T) {
 
 	// 1. Same-host chatgpt.com estuary succeeds directly without spending proxy traffic.
 	directStub.do = func(req *http.Request) (*http.Response, error) {
-		if req.Header.Get("authorization") != "Bearer tok" {
-			t.Fatalf("expected bearer header on same-host direct fetch, got %q", req.Header.Get("authorization"))
+		if auth := req.Header["authorization"]; len(auth) == 0 || auth[0] != "Bearer tok" {
+			t.Fatalf("expected bearer header on same-host direct fetch, got %v", auth)
 		}
 		return makePNGResp(), nil
 	}
@@ -434,5 +434,81 @@ func TestOpenValidatedAssetDirectSameHostAndFallback(t *testing.T) {
 	_ = rc.Close()
 	if directStub.calls != directCallsBefore+1 || proxyStub.calls != proxyCallsBefore {
 		t.Fatalf("expected external CDN direct during chatgpt.com cooldown: direct=%d->%d proxy=%d->%d", directCallsBefore, directStub.calls, proxyCallsBefore, proxyStub.calls)
+	}
+}
+
+func TestOpenValidatedAssetDedicatedAssetProxyAndFallback(t *testing.T) {
+	pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0, 1}
+	estuaryURL, _ := url.Parse("https://chatgpt.com/backend-api/estuary/content?id=file_2&sig=ok")
+	allowedHosts := []string{"chatgpt.com", "openai.com", "oaiusercontent.com"}
+
+	makePNGResp := func() *http.Response {
+		return &http.Response{
+			StatusCode:    200,
+			ContentLength: int64(len(pngBytes)),
+			Header:        http.Header{"Content-Type": {"image/png"}},
+			Body:          io.NopCloser(bytes.NewReader(pngBytes)),
+		}
+	}
+
+	c := NewClient("http://127.0.0.1:8080")
+	const dedicatedURL = "socks5://asset-user:asset-pass@127.0.0.1:1080"
+	c.SetAssetProxy(dedicatedURL)
+	key := proxyCacheKey("tok", 0, c.resolveProxy("tok", 0))
+	directStub := &stubAssetHTTPClient{do: func(*http.Request) (*http.Response, error) {
+		t.Fatal("direct session should not be probed on chatgpt.com when dedicated asset proxy is active")
+		return nil, nil
+	}}
+	dedicatedStub := &stubAssetHTTPClient{}
+	proxyStub := &stubAssetHTTPClient{do: func(*http.Request) (*http.Response, error) { return makePNGResp(), nil }}
+	c.cachedBaseProxy = c.proxy
+	c.cachedAssetSessions = map[string]tlsclient.HttpClient{key: proxyStub}
+	c.cachedDirectAssetClient = directStub
+	c.cachedDedicatedAssetProxy = dedicatedURL
+	c.cachedDedicatedAssetClient = dedicatedStub
+
+	// 1. Same-host estuary uses dedicated asset proxy directly without touching direct or main proxy.
+	dedicatedStub.do = func(req *http.Request) (*http.Response, error) {
+		if auth := req.Header["authorization"]; len(auth) == 0 || auth[0] != "Bearer tok" {
+			t.Fatalf("expected bearer header on dedicated asset fetch, got %v", auth)
+		}
+		return makePNGResp(), nil
+	}
+	rc, ct, err := c.openValidatedAsset(t.Context(), "tok", estuaryURL, allowedHosts, 5)
+	if err != nil {
+		t.Fatalf("dedicated asset proxy fetch failed: %v", err)
+	}
+	got, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if ct != "image/png" || !bytes.Equal(got, pngBytes) {
+		t.Fatalf("unexpected image result ct=%q len=%d", ct, len(got))
+	}
+	if directStub.calls != 0 || dedicatedStub.calls != 1 || proxyStub.calls != 0 {
+		t.Fatalf("expected 0 direct / 1 dedicated / 0 main proxy calls, got direct=%d dedicated=%d proxy=%d", directStub.calls, dedicatedStub.calls, proxyStub.calls)
+	}
+
+	// 2. Two consecutive dedicated proxy failures fall back to main proxy and arm dedicated cooldown.
+	dedicatedStub.do = func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 502, Header: http.Header{"Content-Type": {"text/plain"}}, Body: io.NopCloser(strings.NewReader("bad gateway"))}, nil
+	}
+	for i := 0; i < 2; i++ {
+		rc, _, err = c.openValidatedAsset(t.Context(), "tok", estuaryURL, allowedHosts, 5)
+		if err != nil {
+			t.Fatalf("fallback %d failed: %v", i, err)
+		}
+		_, _ = io.ReadAll(rc)
+		_ = rc.Close()
+	}
+	if c.allowDedicatedAssetProxy(time.Now()) {
+		t.Fatal("expected dedicated asset proxy cooldown after 2 consecutive failures")
+	}
+	if proxyStub.calls != 2 {
+		t.Fatalf("expected 2 main proxy fallback calls, got %d", proxyStub.calls)
+	}
+
+	// 3. Updating asset proxy URL clears cooldown and drops cached client.
+	c.SetAssetProxy("socks5://asset-user:asset-pass@127.0.0.1:1081")
+	if !c.allowDedicatedAssetProxy(time.Now()) {
+		t.Fatal("expected SetAssetProxy change to reset cooldown")
 	}
 }

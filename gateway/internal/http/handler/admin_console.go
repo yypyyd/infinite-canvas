@@ -329,6 +329,7 @@ func safeAdminValidationMessage(err error) (string, bool) {
 		"outbound_proxy must be an absolute http(s) or socks5 URL",
 		"outbound_proxy must not contain a query or fragment",
 		"provider_proxies must be an object of pool => URL",
+		"provider_asset_proxies must be an object of pool => URL",
 		"provider_extract_apis must be an object of pool => URL",
 		"outbound_extract_api must be an absolute http(s) URL",
 		"deai_enabled must be a boolean",
@@ -358,6 +359,8 @@ func safeAdminValidationMessage(err error) (string, bool) {
 	}
 	if strings.HasPrefix(message, "provider_proxies.") ||
 		strings.HasPrefix(message, "provider_proxies contains unknown provider") ||
+		strings.HasPrefix(message, "provider_asset_proxies.") ||
+		strings.HasPrefix(message, "provider_asset_proxies contains unknown provider") ||
 		strings.HasPrefix(message, "provider_extract_apis.") ||
 		strings.HasPrefix(message, "provider_extract_apis contains unknown provider") ||
 		strings.HasPrefix(message, "outbound_extract_api ") {

@@ -39,6 +39,7 @@ export default function PoolSettingsPanel() {
                     providers_priority: intMap(values.providers_priority),
                     providers_weight: intMap(values.providers_weight),
                     provider_proxies: trimMap(values.provider_proxies),
+                    provider_asset_proxies: trimMap(values.provider_asset_proxies),
                     provider_extract_apis: trimMap(values.provider_extract_apis),
                 }),
             "账号池设置已保存",
@@ -98,6 +99,13 @@ export default function PoolSettingsPanel() {
                                         <Input placeholder="留空使用默认提取 API" />
                                     </Form.Item>
                                 </Col>
+                                {pool === "chatgpt" ? (
+                                    <Col xs={24} md={{ span: 14, offset: 10 }}>
+                                        <Form.Item name={["provider_asset_proxies", pool]} label="成图下载专用代理（可选）" extra="仅用于下载 ChatGPT 成图原图，支持 socks5:// 或 socks://<base64>@host:port#备注，异常自动回退主代理。">
+                                            <Input placeholder="留空沿用默认策略" />
+                                        </Form.Item>
+                                    </Col>
+                                ) : null}
                             </Row>
                         ))}
                     </Card>

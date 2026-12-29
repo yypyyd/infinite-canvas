@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1085,6 +1086,7 @@ func (s *AdminConsoleService) GetSettings(ctx context.Context) (map[string]any, 
 	values["providers_priority"] = priorities
 	values["providers_weight"] = weights
 	proxies := map[string]string{}
+	assetProxies := map[string]string{}
 	extracts := map[string]string{}
 	for _, pool := range SchedulableProviders() {
 		value, err := s.settings.GetValue(ctx, providerProxySettingKey(pool))
@@ -1092,6 +1094,11 @@ func (s *AdminConsoleService) GetSettings(ctx context.Context) (map[string]any, 
 			return nil, err
 		}
 		proxies[pool] = strings.TrimSpace(value)
+		assetProxy, err := s.settings.GetValue(ctx, providerAssetProxySettingKey(pool))
+		if err != nil {
+			return nil, err
+		}
+		assetProxies[pool] = strings.TrimSpace(assetProxy)
 		extract, err := s.settings.GetValue(ctx, providerExtractSettingKey(pool))
 		if err != nil {
 			return nil, err
@@ -1099,6 +1106,7 @@ func (s *AdminConsoleService) GetSettings(ctx context.Context) (map[string]any, 
 		extracts[pool] = strings.TrimSpace(extract)
 	}
 	values["provider_proxies"] = proxies
+	values["provider_asset_proxies"] = assetProxies
 	values["provider_extract_apis"] = extracts
 	extractAPI, err := s.settings.GetValue(ctx, settingExtractAPI)
 	if err != nil {
@@ -1182,6 +1190,27 @@ func (s *AdminConsoleService) UpdateSettings(ctx context.Context, input map[stri
 			updates[providerProxySettingKey(normalized)] = proxy
 		}
 	}
+	if raw, ok := input["provider_asset_proxies"]; ok {
+		obj, ok := raw.(map[string]any)
+		if !ok {
+			return nil, errors.New("provider_asset_proxies must be an object of pool => URL")
+		}
+		allowed := map[string]bool{}
+		for _, pool := range SchedulableProviders() {
+			allowed[pool] = true
+		}
+		for pool, value := range obj {
+			normalized := strings.ToLower(strings.TrimSpace(pool))
+			if !allowed[normalized] {
+				return nil, fmt.Errorf("provider_asset_proxies contains unknown provider %q", pool)
+			}
+			proxy, err := normalizeProxyURL(fmt.Sprint(value), "provider_asset_proxies."+normalized)
+			if err != nil {
+				return nil, err
+			}
+			updates[providerAssetProxySettingKey(normalized)] = proxy
+		}
+	}
 	if value, ok := input["deai_enabled"]; ok {
 		enabled, valid := value.(bool)
 		if !valid {
@@ -1256,7 +1285,25 @@ func normalizeProxyURL(raw, field string) (string, error) {
 	if err != nil || parsed.Host == "" {
 		return "", fmt.Errorf("%s must be an absolute http(s) or socks5 URL", field)
 	}
-	switch strings.ToLower(parsed.Scheme) {
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme == "socks" {
+		if parsed.RawQuery != "" {
+			return "", fmt.Errorf("%s must not contain a query or fragment", field)
+		}
+		out := &url.URL{Scheme: "socks5", Host: parsed.Host}
+		if parsed.User != nil {
+			user := parsed.User.Username()
+			if pass, hasPass := parsed.User.Password(); hasPass {
+				out.User = url.UserPassword(user, pass)
+			} else if u, p, ok := decodeBase64UserPass(user); ok {
+				out.User = url.UserPassword(u, p)
+			} else if user != "" {
+				out.User = url.User(user)
+			}
+		}
+		return out.String(), nil
+	}
+	switch scheme {
 	case "http", "https", "socks5", "socks5h":
 	default:
 		return "", fmt.Errorf("%s must be an absolute http(s) or socks5 URL", field)
@@ -1264,8 +1311,37 @@ func normalizeProxyURL(raw, field string) (string, error) {
 	if parsed.RawQuery != "" || parsed.Fragment != "" {
 		return "", fmt.Errorf("%s must not contain a query or fragment", field)
 	}
-	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	parsed.Scheme = scheme
 	return parsed.String(), nil
+}
+
+// decodeBase64UserPass decodes Shadowrocket / v2rayN socks://<base64(user:pass)>@host:port
+// userinfo tokens into plain username and password.
+func decodeBase64UserPass(token string) (string, string, bool) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return "", "", false
+	}
+	for _, enc := range []*base64.Encoding{
+		base64.RawStdEncoding,
+		base64.StdEncoding,
+		base64.RawURLEncoding,
+		base64.URLEncoding,
+	} {
+		raw, err := enc.DecodeString(token)
+		if err != nil {
+			continue
+		}
+		decoded := string(raw)
+		if strings.ContainsAny(decoded, "\r\n\x00") {
+			continue
+		}
+		user, pass, ok := strings.Cut(decoded, ":")
+		if ok && user != "" {
+			return user, pass, true
+		}
+	}
+	return "", "", false
 }
 
 func normalizeExtractAPI(raw, field string) (string, error) {

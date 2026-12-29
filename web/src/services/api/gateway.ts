@@ -128,6 +128,7 @@ export type GatewaySettings = {
     /** Weighted share among equal-priority providers (1..1000). */
     providers_weight: Record<string, number>;
     provider_proxies: Record<string, string>;
+    provider_asset_proxies?: Record<string, string>;
     provider_extract_apis: Record<string, string>;
 };
 

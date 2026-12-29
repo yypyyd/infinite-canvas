@@ -39,8 +39,10 @@ import (
 const (
 	bootstrapCacheTTL           = 15 * time.Minute
 	directAssetHeaderTimeout    = 10 * time.Second
+	dedicatedAssetHeaderTimeout = 15 * time.Second
 	directSameHostFailThreshold = 2
 	directSameHostCooldown      = 15 * time.Minute
+	dedicatedAssetCooldown      = 5 * time.Minute
 )
 
 var (
@@ -59,6 +61,7 @@ type Client struct {
 	imagePollHistory   sync.Map // conversationReadKey -> *uint8, only between unfinished poll rounds
 	proxyMu            sync.RWMutex
 	proxy              string
+	assetProxy         string
 	assigner           proxypool.Assigner
 	deviceID           string
 	sessionID          string
@@ -68,13 +71,15 @@ type Client struct {
 	// the access token keeps one ChatGPT account on one exit. sessionMu guards
 	// the maps and the proxy they were built for; the clients are safe for
 	// concurrent use, so requests do not hold the lock.
-	sessionMu               sync.Mutex
-	cachedBaseProxy         string
-	cachedProxySessions     map[string]tlsclient.HttpClient
-	cachedAssetSessions     map[string]tlsclient.HttpClient
-	cachedDirectSessions    map[string]tlsclient.HttpClient
-	cachedDirectAssetClient tlsclient.HttpClient
-	sessionEpochs           map[string]int
+	sessionMu                  sync.Mutex
+	cachedBaseProxy            string
+	cachedProxySessions        map[string]tlsclient.HttpClient
+	cachedAssetSessions        map[string]tlsclient.HttpClient
+	cachedDirectSessions       map[string]tlsclient.HttpClient
+	cachedDirectAssetClient    tlsclient.HttpClient
+	cachedDedicatedAssetProxy  string
+	cachedDedicatedAssetClient tlsclient.HttpClient
+	sessionEpochs              map[string]int
 
 	bootstrapMu        sync.RWMutex
 	bootstrapSources   []string
@@ -87,6 +92,9 @@ type Client struct {
 	directSameHostFails      int
 	directSameHostRetryAfter time.Time
 	directSameHostLoggedOK   bool
+	dedicatedAssetFails      int
+	dedicatedAssetRetryAfter time.Time
+	dedicatedAssetLoggedOK   bool
 }
 
 type fileEntry struct {
@@ -124,6 +132,25 @@ func (c *Client) SetProxy(proxy string) {
 	}
 }
 
+func (c *Client) SetAssetProxy(proxy string) {
+	proxy = strings.TrimSpace(proxy)
+	c.proxyMu.Lock()
+	changed := c.assetProxy != proxy
+	c.assetProxy = proxy
+	c.proxyMu.Unlock()
+	if changed {
+		c.sessionMu.Lock()
+		c.cachedDedicatedAssetProxy = ""
+		c.cachedDedicatedAssetClient = nil
+		c.sessionMu.Unlock()
+		c.directAssetMu.Lock()
+		c.dedicatedAssetFails = 0
+		c.dedicatedAssetRetryAfter = time.Time{}
+		c.dedicatedAssetLoggedOK = false
+		c.directAssetMu.Unlock()
+	}
+}
+
 func (c *Client) SetAssigner(assigner proxypool.Assigner) {
 	c.proxyMu.Lock()
 	c.assigner = assigner
@@ -137,6 +164,8 @@ func (c *Client) dropSessions() {
 	c.cachedAssetSessions = nil
 	c.cachedDirectSessions = nil
 	c.cachedDirectAssetClient = nil
+	c.cachedDedicatedAssetProxy = ""
+	c.cachedDedicatedAssetClient = nil
 	c.sessionMu.Unlock()
 }
 
@@ -183,6 +212,12 @@ func (c *Client) proxyValue() string {
 	c.proxyMu.RLock()
 	defer c.proxyMu.RUnlock()
 	return c.proxy
+}
+
+func (c *Client) assetProxyValue() string {
+	c.proxyMu.RLock()
+	defer c.proxyMu.RUnlock()
+	return c.assetProxy
 }
 
 func (c *Client) assignerValue() proxypool.Assigner {
@@ -652,6 +687,32 @@ func (c *Client) recordSameHostDirectAssetResult(host string, ok bool, statusCod
 	}
 }
 
+func (c *Client) allowDedicatedAssetProxy(now time.Time) bool {
+	c.directAssetMu.Lock()
+	defer c.directAssetMu.Unlock()
+	return c.dedicatedAssetRetryAfter.IsZero() || !now.Before(c.dedicatedAssetRetryAfter)
+}
+
+func (c *Client) recordDedicatedAssetResult(ok bool, statusCode int, cause error) {
+	c.directAssetMu.Lock()
+	defer c.directAssetMu.Unlock()
+	if ok {
+		c.dedicatedAssetFails = 0
+		c.dedicatedAssetRetryAfter = time.Time{}
+		if !c.dedicatedAssetLoggedOK {
+			c.dedicatedAssetLoggedOK = true
+			log.Printf("chatgpt: dedicated asset proxy download succeeded")
+		}
+		return
+	}
+	c.dedicatedAssetLoggedOK = false
+	c.dedicatedAssetFails++
+	if c.dedicatedAssetFails >= directSameHostFailThreshold {
+		c.dedicatedAssetRetryAfter = time.Now().Add(dedicatedAssetCooldown)
+		log.Printf("chatgpt: dedicated asset proxy failed (status=%d err=%v), falling back to main proxy for %s", statusCode, cause, dedicatedAssetCooldown)
+	}
+}
+
 func (c *Client) openValidatedAsset(ctx context.Context, accessToken string, current *url.URL, allowedHosts []string, maxAssetRedirects int) (io.ReadCloser, string, error) {
 	originalHost := strings.ToLower(current.Hostname())
 	var proxySession tlsclient.HttpClient
@@ -682,66 +743,91 @@ func (c *Client) openValidatedAsset(ctx context.Context, accessToken string, cur
 	for redirects := 0; redirects <= maxAssetRedirects; redirects++ {
 		sameHost := strings.EqualFold(current.Hostname(), originalHost)
 		sameHostChatGPT := !isChatGPTDirectAssetHost(current.Hostname()) && sameHost
-		tryDirect := c.usesProxy() && (isChatGPTDirectAssetHost(current.Hostname()) || !sameHost || c.allowSameHostDirectAsset(time.Now()))
+		dedicatedProxy := c.assetProxyValue()
+		useDedicated := dedicatedProxy != "" && c.allowDedicatedAssetProxy(time.Now())
+		// When a dedicated asset proxy is configured, use it for same-host chatgpt.com
+		// streams instead of spending a failing direct probe; external CDNs still try
+		// direct first before falling back to dedicated -> main proxy.
+		tryDirect := c.usesProxy() && (isChatGPTDirectAssetHost(current.Hostname()) || !sameHost || (!useDedicated && c.allowSameHostDirectAsset(time.Now())))
 		var resp *http.Response
 		var guardedBody io.ReadCloser
 		var guardedType string
-		usedDirect := false
+		savedMeteredProxy := false
+
+		tryAssetSession := func(sess tlsclient.HttpClient, headerTimeout time.Duration, onResult func(ok bool, statusCode int, cause error)) {
+			probeCtx, cancelProbe := context.WithCancel(ctx)
+			probeTimer := time.AfterFunc(headerTimeout, cancelProbe)
+			req, reqErr := buildReq(probeCtx, current)
+			if reqErr != nil {
+				probeTimer.Stop()
+				cancelProbe()
+				return
+			}
+			dResp, doErr := sess.Do(req)
+			probeTimer.Stop()
+			if doErr != nil || probeCtx.Err() != nil {
+				if dResp != nil && dResp.Body != nil {
+					dResp.Body.Close()
+				}
+				if doErr == nil {
+					doErr = probeCtx.Err()
+				}
+				cancelProbe()
+				if onResult != nil && ctx.Err() == nil {
+					onResult(false, 0, doErr)
+				}
+				return
+			}
+			if dResp.StatusCode >= 300 && dResp.StatusCode < 400 {
+				cancelProbe()
+				if onResult != nil {
+					onResult(true, dResp.StatusCode, nil)
+				}
+				resp = dResp
+				savedMeteredProxy = true
+				return
+			}
+			if dResp.StatusCode == 200 {
+				body, contentType, guardErr := netguard.GuardStream(dResp.Body, dResp.Header.Get("Content-Type"), dResp.ContentLength, netguard.MediaImage, netguard.MaxImageBytes)
+				if guardErr == nil {
+					if onResult != nil {
+						onResult(true, dResp.StatusCode, nil)
+					}
+					resp = dResp
+					guardedBody = &cancelOnCloseReadCloser{ReadCloser: body, cancel: cancelProbe}
+					guardedType = contentType
+					savedMeteredProxy = true
+					return
+				}
+				cancelProbe()
+				if onResult != nil && ctx.Err() == nil {
+					onResult(false, dResp.StatusCode, guardErr)
+				}
+				return
+			}
+			statusCode := dResp.StatusCode
+			dResp.Body.Close()
+			cancelProbe()
+			if onResult != nil && ctx.Err() == nil {
+				onResult(false, statusCode, nil)
+			}
+		}
 
 		if tryDirect {
 			if directSession, dErr := c.newDirectAssetSession(); dErr == nil {
-				probeCtx, cancelProbe := context.WithCancel(ctx)
-				probeTimer := time.AfterFunc(directAssetHeaderTimeout, cancelProbe)
-				req, reqErr := buildReq(probeCtx, current)
-				if reqErr != nil {
-					probeTimer.Stop()
-					cancelProbe()
-				} else {
-					dResp, doErr := directSession.Do(req)
-					probeTimer.Stop()
-					if doErr != nil || probeCtx.Err() != nil {
-						if dResp != nil && dResp.Body != nil {
-							dResp.Body.Close()
-						}
-						if doErr == nil {
-							doErr = probeCtx.Err()
-						}
-						cancelProbe()
-						if sameHostChatGPT && ctx.Err() == nil {
-							c.recordSameHostDirectAssetResult(current.Hostname(), false, 0, doErr)
-						}
-					} else if dResp.StatusCode >= 300 && dResp.StatusCode < 400 {
-						cancelProbe()
-						if sameHostChatGPT {
-							c.recordSameHostDirectAssetResult(current.Hostname(), true, dResp.StatusCode, nil)
-						}
-						resp = dResp
-						usedDirect = true
-					} else if dResp.StatusCode == 200 {
-						body, contentType, guardErr := netguard.GuardStream(dResp.Body, dResp.Header.Get("Content-Type"), dResp.ContentLength, netguard.MediaImage, netguard.MaxImageBytes)
-						if guardErr == nil {
-							if sameHostChatGPT {
-								c.recordSameHostDirectAssetResult(current.Hostname(), true, dResp.StatusCode, nil)
-							}
-							resp = dResp
-							guardedBody = &cancelOnCloseReadCloser{ReadCloser: body, cancel: cancelProbe}
-							guardedType = contentType
-							usedDirect = true
-						} else {
-							cancelProbe()
-							if sameHostChatGPT && ctx.Err() == nil {
-								c.recordSameHostDirectAssetResult(current.Hostname(), false, dResp.StatusCode, guardErr)
-							}
-						}
-					} else {
-						statusCode := dResp.StatusCode
-						dResp.Body.Close()
-						cancelProbe()
-						if sameHostChatGPT && ctx.Err() == nil {
-							c.recordSameHostDirectAssetResult(current.Hostname(), false, statusCode, nil)
-						}
+				var cb func(bool, int, error)
+				if sameHostChatGPT {
+					cb = func(ok bool, statusCode int, cause error) {
+						c.recordSameHostDirectAssetResult(current.Hostname(), ok, statusCode, cause)
 					}
 				}
+				tryAssetSession(directSession, directAssetHeaderTimeout, cb)
+			}
+		}
+
+		if resp == nil && useDedicated {
+			if dedicatedSession, dErr := c.newDedicatedAssetSession(dedicatedProxy); dErr == nil {
+				tryAssetSession(dedicatedSession, dedicatedAssetHeaderTimeout, c.recordDedicatedAssetResult)
 			}
 		}
 
@@ -764,7 +850,7 @@ func (c *Client) openValidatedAsset(ctx context.Context, accessToken string, cur
 		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 			location := resp.Header.Get("Location")
 			resp.Body.Close()
-			if !usedDirect {
+			if !savedMeteredProxy {
 				c.recordProxy("asset", 0, 256)
 			}
 			if redirects == maxAssetRedirects || location == "" {
@@ -790,7 +876,7 @@ func (c *Client) openValidatedAsset(ctx context.Context, accessToken string, cur
 			}
 		}
 		if c.usesProxy() {
-			if usedDirect {
+			if savedMeteredProxy {
 				body = proxypool.WrapDirectSavedReader("chatgpt", "asset", body)
 			} else {
 				body = proxypool.WrapProxyReader("chatgpt", "asset", body)
@@ -984,6 +1070,45 @@ func (c *Client) newDirectAssetSession() (tlsclient.HttpClient, error) {
 		return existing, nil
 	}
 	c.cachedDirectAssetClient = client
+	c.sessionMu.Unlock()
+	return client, nil
+}
+
+// newDedicatedAssetSession returns a cached tls-client bound to the dedicated
+// asset-download proxy (e.g. an unmetered VPS SOCKS5 exit) so large image
+// downloads bypass metered residential proxy bandwidth.
+func (c *Client) newDedicatedAssetSession(proxyURL string) (tlsclient.HttpClient, error) {
+	proxyURL = strings.TrimSpace(proxyURL)
+	if proxyURL == "" {
+		return nil, errors.New("empty dedicated asset proxy")
+	}
+	c.sessionMu.Lock()
+	if c.cachedDedicatedAssetClient != nil && c.cachedDedicatedAssetProxy == proxyURL {
+		client := c.cachedDedicatedAssetClient
+		c.sessionMu.Unlock()
+		return client, nil
+	}
+	c.sessionMu.Unlock()
+
+	client, err := tlsclient.NewHttpClient(
+		tlsclient.NewNoopLogger(),
+		tlsclient.WithTimeoutSeconds(600),
+		tlsclient.WithClientProfile(profiles.Chrome_110),
+		tlsclient.WithRandomTLSExtensionOrder(),
+		tlsclient.WithNotFollowRedirects(),
+		tlsclient.WithProxyUrl(proxyURL),
+	)
+	if err != nil {
+		return nil, err
+	}
+	c.sessionMu.Lock()
+	if c.cachedDedicatedAssetClient != nil && c.cachedDedicatedAssetProxy == proxyURL {
+		existing := c.cachedDedicatedAssetClient
+		c.sessionMu.Unlock()
+		return existing, nil
+	}
+	c.cachedDedicatedAssetProxy = proxyURL
+	c.cachedDedicatedAssetClient = client
 	c.sessionMu.Unlock()
 	return client, nil
 }

@@ -677,7 +677,7 @@ export default function AdminModelsPage() {
                                                     本进程代理流量：<strong>{formatTrafficBytes(poolChannels.proxyTraffic.proxy_bytes)}</strong>（{poolChannels.proxyTraffic.proxy_requests} 次代理请求）
                                                 </span>
                                                 <Typography.Text type="secondary">
-                                                    直连 / 缓存省下 <strong>{formatTrafficBytes(poolChannels.proxyTraffic.direct_saved_bytes)}</strong>（{poolChannels.proxyTraffic.direct_requests} 次）
+                                                    直连 / 分流省下 <strong>{formatTrafficBytes(poolChannels.proxyTraffic.direct_saved_bytes)}</strong>（{poolChannels.proxyTraffic.direct_requests} 次）
                                                 </Typography.Text>
                                                 {(poolChannels.proxyTraffic.providers || []).map((item) => (
                                                     <Tag key={item.provider} className="!m-0">
@@ -698,7 +698,7 @@ export default function AdminModelsPage() {
                                                     Object.entries(p.stages || {}).map(([stage, stat]) => (
                                                         <span key={`${p.provider}-${stage}`}>
                                                             {p.provider}/{trafficStageLabels[stage] || stage}: 代理 {formatTrafficBytes(stat.proxy_bytes)}
-                                                            {stat.direct_bytes > 0 ? ` / 直连省 ${formatTrafficBytes(stat.direct_bytes)}` : ""}
+                                                            {stat.direct_bytes > 0 ? ` / 分流省 ${formatTrafficBytes(stat.direct_bytes)}` : ""}
                                                         </span>
                                                     )),
                                                 )}

@@ -30,6 +30,7 @@ type providerProxySnapshot struct {
 	DefaultExtract    string
 	ExtractByProvider map[string]string
 	ExtractStored     map[string]string
+	AssetByProvider   map[string]string
 }
 
 func providerProxySettingKey(pool string) string {
@@ -38,6 +39,10 @@ func providerProxySettingKey(pool string) string {
 
 func providerExtractSettingKey(pool string) string {
 	return settingProviderProxyNS + strings.ToLower(strings.TrimSpace(pool)) + ".extract_api"
+}
+
+func providerAssetProxySettingKey(pool string) string {
+	return settingProviderProxyNS + strings.ToLower(strings.TrimSpace(pool)) + ".asset_url"
 }
 
 func proxyAwareProviders() []string {
@@ -87,15 +92,16 @@ func loadProviderProxies(ctx context.Context, settings settingValueReader) (prov
 		Stored:            map[string]string{},
 		ExtractByProvider: map[string]string{},
 		ExtractStored:     map[string]string{},
+		AssetByProvider:   map[string]string{},
 	}
 	if settings == nil {
 		return snap, nil
 	}
 	providers := proxyAwareProviders()
-	keys := make([]string, 0, 2+len(providers)*2)
+	keys := make([]string, 0, 2+len(providers)*3)
 	keys = append(keys, settingProxyURL, settingExtractAPI)
 	for _, pool := range providers {
-		keys = append(keys, providerProxySettingKey(pool), providerExtractSettingKey(pool))
+		keys = append(keys, providerProxySettingKey(pool), providerExtractSettingKey(pool), providerAssetProxySettingKey(pool))
 	}
 	var values map[string]string
 	if batch, ok := settings.(interface {
@@ -125,6 +131,7 @@ func loadProviderProxies(ctx context.Context, settings settingValueReader) (prov
 		extract := strings.TrimSpace(values[providerExtractSettingKey(pool)])
 		snap.ExtractStored[pool] = extract
 		snap.ExtractByProvider[pool] = resolveProviderExtract(pool, extract, snap.DefaultExtract)
+		snap.AssetByProvider[pool] = strings.TrimSpace(values[providerAssetProxySettingKey(pool)])
 	}
 	return snap, nil
 }
@@ -135,6 +142,7 @@ func assignProviderProxies(snap providerProxySnapshot, chatgptClient *chatgpt.Cl
 	}
 	if chatgptClient != nil {
 		chatgptClient.SetProxy(snap.ByProvider["chatgpt"])
+		chatgptClient.SetAssetProxy(snap.AssetByProvider["chatgpt"])
 		chatgptClient.SetAssigner(extractManager.Bind("chatgpt"))
 	}
 	if grokClient != nil {

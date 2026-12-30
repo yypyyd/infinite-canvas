@@ -5,6 +5,7 @@ import { defaultVideoDurations, defaultVideoRatios, defaultVideoResolutions, nor
 import { resolveMediaUrl, storedMediaFile, uploadMediaFile, type UploadedFile } from "@/services/file-storage";
 import { imageToDataUrl } from "@/services/image-storage";
 import { requestImageQuestion, type ChatCompletionMessage } from "@/services/api/image";
+import { fetchGenerationTaskRecovery, waitForGenerationTaskRecovery, type GenerationTaskRecovery } from "@/services/api/generation-task";
 import { apiPost, authorizationHeaders, organizationHeaders } from "@/services/api/request";
 import type { CanvasComposeSpec } from "@/services/api/agent";
 import { useConfigStore, type AiConfig } from "@/stores/use-config-store";
@@ -18,7 +19,9 @@ type ApiVideoResponse = VideoResponse | { code: number; data: VideoResponse | nu
 type RequestOptions = { signal?: AbortSignal; idempotencyKey?: string; strictSpecs?: boolean; keyframes?: ReferenceImage[] };
 
 const VIDEO_POLL_INTERVAL_MS = 2500;
-const VIDEO_POLL_TIMEOUT_MS = 30 * 60 * 1000;
+const VIDEO_POLL_TIMEOUT_MS = 45 * 60 * 1000;
+const VIDEO_RECOVERABLE_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525]);
+const VIDEO_POLL_MAX_CONSECUTIVE_ERRORS = 24;
 
 export type VideoGenerationResult = { blob?: Blob; url?: string; storageKey?: string; bytes?: number; mimeType?: string };
 export type VideoCreativeMode = "analysis" | "viral";
@@ -86,7 +89,14 @@ export async function requestVideoGeneration(config: AiConfig, prompt: string, r
         keyframeFiles.forEach((reference) => body.append("keyframes", reference));
         videoFiles.forEach((reference) => body.append("reference_videos", reference));
         audioFiles.forEach((reference) => body.append("reference_audios", reference));
-        created = unwrapVideoResponse((await axios.post<ApiVideoResponse>("/api/v1/videos", body, { headers: aiHeaders(requestId), signal: options?.signal })).data);
+        try {
+            created = unwrapVideoResponse((await axios.post<ApiVideoResponse>("/api/v1/videos", body, { headers: aiHeaders(requestId), signal: options?.signal })).data);
+        } catch (postError) {
+            if (!isRecoverableVideoError(postError)) throw postError;
+            const recovered = await recoverSubmittedVideo(model, requestId, options?.signal);
+            if (!recovered) throw postError;
+            return recovered;
+        }
         if (!created.id) throw new Error("视频接口没有返回任务 ID");
         return await completeVideoGeneration(model, created.id, requestId, options?.signal);
     } catch (error) {
@@ -94,8 +104,12 @@ export async function requestVideoGeneration(config: AiConfig, prompt: string, r
     }
 }
 
-export function resumeVideoGeneration(model: string, requestId: string, upstreamTaskId: string, signal?: AbortSignal) {
-    return completeVideoGeneration(model, upstreamTaskId, requestId, signal);
+export async function resumeVideoGeneration(model: string, requestId: string, upstreamTaskId: string, signal?: AbortSignal) {
+    try {
+        return await completeVideoGeneration(model, upstreamTaskId, requestId, signal);
+    } catch (error) {
+        throw new Error(readAxiosError(error, "视频生成失败"));
+    }
 }
 
 export async function storeGeneratedVideo(result: VideoGenerationResult): Promise<UploadedFile> {
@@ -112,12 +126,29 @@ function aiHeaders(idempotencyKey?: string) {
 
 async function completeVideoGeneration(model: string, upstreamTaskId: string, requestId: string, signal?: AbortSignal): Promise<VideoGenerationResult> {
     const pollDeadline = Date.now() + VIDEO_POLL_TIMEOUT_MS;
+    let consecutiveErrors = 0;
     for (;;) {
         if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
         const params = { model, request_id: requestId };
-        const video = unwrapVideoResponse((await axios.get<ApiVideoResponse>(`/api/v1/videos/${encodeURIComponent(upstreamTaskId)}`, { headers: aiHeaders(requestId), params, signal })).data);
+        let video: VideoResponse;
+        try {
+            video = unwrapVideoResponse((await axios.get<ApiVideoResponse>(`/api/v1/videos/${encodeURIComponent(upstreamTaskId)}`, { headers: aiHeaders(requestId), params, signal })).data);
+            consecutiveErrors = 0;
+        } catch (error) {
+            if (!isRecoverableVideoError(error)) throw error;
+            const recovered = await tryRecoverVideoTask(requestId);
+            if (recovered) return recovered;
+            consecutiveErrors += 1;
+            const remainingMs = pollDeadline - Date.now();
+            if (consecutiveErrors >= VIDEO_POLL_MAX_CONSECUTIVE_ERRORS || remainingMs <= 0) throw error;
+            await delay(Math.min(VIDEO_POLL_INTERVAL_MS * Math.min(consecutiveErrors, 3), remainingMs), signal);
+            continue;
+        }
         if (video.status === "completed") {
-            if (video.storage_key) return { storageKey: video.storage_key, bytes: video.bytes || 0, mimeType: video.mime_type || "video/mp4" };
+            if (video.storage_key) {
+                void useUserStore.getState().hydrateUser();
+                return { storageKey: video.storage_key, bytes: video.bytes || 0, mimeType: video.mime_type || "video/mp4" };
+            }
             break;
         }
         if (video.status === "failed" || video.status === "cancelled") throw new Error(video.error?.message || "视频生成失败");
@@ -125,7 +156,18 @@ async function completeVideoGeneration(model: string, upstreamTaskId: string, re
         if (remainingMs <= 0) throw new Error("视频生成超时，请稍后重试");
         await delay(Math.min(VIDEO_POLL_INTERVAL_MS, remainingMs), signal);
     }
-    const content = await axios.get<Blob>(`/api/v1/videos/${encodeURIComponent(upstreamTaskId)}/content`, { headers: aiHeaders(requestId), params: { model, request_id: requestId }, responseType: "blob", signal });
+    let content;
+    try {
+        content = await axios.get<Blob>(`/api/v1/videos/${encodeURIComponent(upstreamTaskId)}/content`, { headers: aiHeaders(requestId), params: { model, request_id: requestId }, responseType: "blob", signal });
+    } catch (error) {
+        if (!isRecoverableVideoError(error)) throw error;
+        const task = await waitForGenerationTaskRecovery(requestId, (item) => Boolean(item.storageKeys?.length), signal);
+        if (task.storageKeys?.[0]) {
+            void useUserStore.getState().hydrateUser();
+            return { storageKey: task.storageKeys[0], mimeType: "video/mp4" };
+        }
+        throw error;
+    }
     await assertVideoBlob(content.data);
     void useUserStore.getState().hydrateUser();
     const storageKey = typeof content.headers["x-storage-key"] === "string" ? content.headers["x-storage-key"] : "";
@@ -135,6 +177,45 @@ async function completeVideoGeneration(model: string, upstreamTaskId: string, re
         return { storageKey, bytes, mimeType };
     }
     return { blob: content.data };
+}
+
+function isRecoverableVideoError(error: unknown) {
+    if (axios.isCancel(error)) return false;
+    if (error instanceof DOMException && error.name === "AbortError") return false;
+    if (!axios.isAxiosError(error)) return false;
+    if (!error.response) return true;
+    return VIDEO_RECOVERABLE_STATUSES.has(error.response.status);
+}
+
+async function recoverSubmittedVideo(model: string, requestId: string, signal?: AbortSignal): Promise<VideoGenerationResult | null> {
+    let task: GenerationTaskRecovery;
+    try {
+        task = await waitForGenerationTaskRecovery(requestId, (item) => Boolean(item.storageKeys?.length || item.upstreamTaskId), signal);
+    } catch (error) {
+        if (error instanceof Error && error.message === "生成任务不存在") return null;
+        throw error;
+    }
+    if (task.storageKeys?.[0]) {
+        void useUserStore.getState().hydrateUser();
+        return { storageKey: task.storageKeys[0], mimeType: "video/mp4" };
+    }
+    if (!task.upstreamTaskId) return null;
+    return completeVideoGeneration(model, task.upstreamTaskId, requestId, signal);
+}
+
+async function tryRecoverVideoTask(requestId: string): Promise<VideoGenerationResult | null> {
+    let task: GenerationTaskRecovery;
+    try {
+        task = await fetchGenerationTaskRecovery(requestId);
+    } catch {
+        return null;
+    }
+    if (task.status === "failed") throw new Error(task.errorMessage || "视频生成失败");
+    if (task.storageKeys?.[0]) {
+        void useUserStore.getState().hydrateUser();
+        return { storageKey: task.storageKeys[0], mimeType: "video/mp4" };
+    }
+    return null;
 }
 
 function findVideoModel(model: string) {

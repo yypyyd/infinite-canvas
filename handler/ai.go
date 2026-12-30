@@ -30,6 +30,10 @@ import (
 
 var imageTaskHTTPClient = &http.Client{Timeout: 20 * time.Second}
 
+var videoStatusHTTPClient = &http.Client{Timeout: 30 * time.Second}
+
+var videoStatusArchiveWait = 10 * time.Second
+
 var workspaceMediaHTTPClient = &http.Client{Timeout: 15 * time.Minute}
 
 const (
@@ -183,29 +187,33 @@ func proxyAIGetRequest(w http.ResponseWriter, r *http.Request, path string) {
 		selection, err = service.SelectModelChannelForTask(pricingRequest, task.ChannelID, task.ChannelName)
 		generationTask = &task
 	}
+	isContent := strings.HasSuffix(path, "/content")
 	if generationTask != nil && len(generationTask.StorageKeys) > 0 {
-		if strings.HasSuffix(path, "/content") {
-			if user, ok := service.UserFromContext(r.Context()); ok && proxyArchivedGenerationContent(w, r, user, generationTask.StorageKeys[0]) {
+		if isContent {
+			if proxyArchivedGenerationContent(w, r, user, generationTask.StorageKeys[0]) {
 				if finishErr := service.FinishGenerationTask(*generationTask, model.GenerationTaskStatusSuccess, ""); finishErr != nil {
 					log.Printf("AI video task finish failed: task=%s err=%v", generationTask.ID, finishErr)
 				}
 				return
 			}
-		} else if archivedBody := attachVideoStorage([]byte(generationTask.ResultJSON), generationTask.StorageKeys[0], "", 0); videoGenerationsStatusPayload(archivedBody) == "completed" {
-			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			_, _ = w.Write(archivedBody)
+		} else {
+			writeVideoStatusJSON(w, archivedVideoStatusBody(*generationTask))
 			if finishErr := service.FinishGenerationTask(*generationTask, model.GenerationTaskStatusSuccess, ""); finishErr != nil {
 				log.Printf("AI video task finish failed: task=%s err=%v", generationTask.ID, finishErr)
 			}
 			return
 		}
 	}
-	if generationTask != nil && generationTask.ProtocolSnapshot != nil {
-		if generationTask.Status == model.GenerationTaskStatusFailed {
-			Fail(w, generationTask.ErrorMessage)
+	if generationTask != nil && generationTask.Status == model.GenerationTaskStatusFailed {
+		if isContent {
+			failGeneration(w, http.StatusConflict, failedVideoMessage(*generationTask))
 			return
 		}
-		if strings.HasSuffix(path, "/content") {
+		writeFailedVideoTaskResponse(w, *generationTask)
+		return
+	}
+	if generationTask != nil && generationTask.ProtocolSnapshot != nil {
+		if isContent {
 			Fail(w, "生成结果暂不可读取，请稍后重试")
 			return
 		}
@@ -223,56 +231,57 @@ func proxyAIGetRequest(w http.ResponseWriter, r *http.Request, path string) {
 		proxyAutoDLGetRequest(w, r, path, generationTask, channel)
 		return
 	}
-	request, err := http.NewRequest(http.MethodGet, service.BuildModelChannelURL(channel, path), nil)
+	if isContent && generationTask != nil {
+		updatedTask := service.EnsureVideoTaskArchive(r.Context(), *generationTask, channel, []byte(generationTask.ResultJSON), videoStatusArchiveWait)
+		if len(updatedTask.StorageKeys) > 0 && proxyArchivedGenerationContent(w, r, user, updatedTask.StorageKeys[0]) {
+			return
+		}
+		if updatedTask.Status == model.GenerationTaskStatusFailed {
+			failGeneration(w, http.StatusConflict, failedVideoMessage(updatedTask))
+			return
+		}
+		writeVideoArchivingResponse(w)
+		return
+	}
+	if !isContent && generationTask != nil && service.IsVideoTaskArchiveInFlight(generationTask.ID) {
+		updatedTask := service.EnsureVideoTaskArchive(r.Context(), *generationTask, channel, []byte(generationTask.ResultJSON), videoStatusArchiveWait)
+		if len(updatedTask.StorageKeys) > 0 {
+			writeVideoStatusJSON(w, archivedVideoStatusBody(updatedTask))
+			return
+		}
+		if updatedTask.Status == model.GenerationTaskStatusFailed {
+			writeFailedVideoTaskResponse(w, updatedTask)
+			return
+		}
+		writeVideoStatusJSON(w, markVideoStatusInProgress(videoStatusBaseBody(updatedTask)))
+		return
+	}
+	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, service.BuildModelChannelURL(channel, path), nil)
 	if err != nil {
 		Fail(w, "无法创建模型请求")
 		return
 	}
 	request.Header.Set("Authorization", "Bearer "+channel.APIKey)
-	response, body, requestErr := doAIRequest(request)
-	if generationTask != nil && requestErr == nil && response != nil {
-		if response.StatusCode < http.StatusBadRequest {
-			if strings.HasSuffix(path, "/content") {
-				if user, ok := service.UserFromContext(r.Context()); ok {
-					archiveCtx, cancelArchive := generatedArchiveContext(r.Context())
-					file, archiveErr := archiveVideoContentResponse(archiveCtx, user, *generationTask, response, body)
-					cancelArchive()
-					if archiveErr != nil {
-						log.Printf("AI video content archive failed: task=%s err=%v", generationTask.ID, archiveErr)
-					} else {
-						setArchivedGenerationHeaders(w, file)
-						if updateErr := service.UpdateGenerationTaskRecovery(generationTask, generationTask.UpstreamTaskID, []byte(generationTask.ResultJSON), []string{file.StorageKey}); updateErr != nil {
-							log.Printf("AI video content archive persist failed: task=%s err=%v", generationTask.ID, updateErr)
-						} else if finishErr := service.FinishGenerationTask(*generationTask, model.GenerationTaskStatusSuccess, ""); finishErr != nil {
-							log.Printf("AI video task finish failed: task=%s err=%v", generationTask.ID, finishErr)
-						}
-					}
-				}
-			} else if status := videoGenerationsStatusPayload(body); status == "failed" || status == "cancelled" || status == "canceled" {
-				message := videoGenerationsError(body)
-				if message == "" {
-					message = "视频生成失败"
-				}
-				if finishErr := service.FinishGenerationTask(*generationTask, model.GenerationTaskStatusFailed, message); finishErr != nil {
-					log.Printf("AI video task finish failed: task=%s err=%v", generationTask.ID, finishErr)
-				}
+	response, body, requestErr := doAIRequestWithClient(videoStatusHTTPClient, request, 1<<20)
+	if generationTask != nil && requestErr == nil && response != nil && response.StatusCode < http.StatusBadRequest {
+		switch status := videoGenerationsStatusPayload(body); status {
+		case "failed", "cancelled", "canceled":
+			message := videoGenerationsError(body)
+			if message == "" {
+				message = "视频生成失败"
 			}
-			if !strings.HasSuffix(path, "/content") && videoGenerationsStatusPayload(body) == "completed" {
-				if user, ok := service.UserFromContext(r.Context()); ok {
-					archiveCtx, cancelArchive := generatedArchiveContext(r.Context())
-					archivedBody, file, archiveErr := archiveCompletedVideo(archiveCtx, user, *generationTask, request, body)
-					cancelArchive()
-					if archiveErr != nil {
-						log.Printf("AI video archive failed: task=%s err=%v", generationTask.ID, archiveErr)
-					} else {
-						body = archivedBody
-						if updateErr := service.UpdateGenerationTaskRecovery(generationTask, generationTask.UpstreamTaskID, body, []string{file.StorageKey}); updateErr != nil {
-							log.Printf("AI video archive persist failed: task=%s err=%v", generationTask.ID, updateErr)
-						} else if finishErr := service.FinishGenerationTask(*generationTask, model.GenerationTaskStatusSuccess, ""); finishErr != nil {
-							log.Printf("AI video task finish failed: task=%s err=%v", generationTask.ID, finishErr)
-						}
-					}
-				}
+			if finishErr := service.FinishGenerationTask(*generationTask, model.GenerationTaskStatusFailed, message); finishErr != nil {
+				log.Printf("AI video task finish failed: task=%s err=%v", generationTask.ID, finishErr)
+			}
+		case "completed":
+			updatedTask := service.EnsureVideoTaskArchive(r.Context(), *generationTask, channel, body, videoStatusArchiveWait)
+			if len(updatedTask.StorageKeys) > 0 {
+				body = archivedVideoStatusBodyWithFallback(updatedTask, body)
+			} else if updatedTask.Status == model.GenerationTaskStatusFailed {
+				writeFailedVideoTaskResponse(w, updatedTask)
+				return
+			} else {
+				body = markVideoStatusInProgress(body)
 			}
 		}
 	}

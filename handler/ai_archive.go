@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -148,60 +147,97 @@ func generatedImageBytesWithAuthorization(ctx context.Context, item map[string]a
 	return nil, "", errors.New("generated image is missing")
 }
 
-func archiveCompletedVideo(ctx context.Context, user model.AuthUser, task model.GenerationTask, request *http.Request, body []byte) ([]byte, model.UserFile, error) {
-	if len(task.StorageKeys) > 0 {
-		return attachVideoStorage(body, task.StorageKeys[0], "", 0), model.UserFile{StorageKey: task.StorageKeys[0]}, nil
-	}
-	contentURL := strings.TrimSuffix(request.URL.String(), "/") + "/content"
-	contentRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, contentURL, nil)
-	if err != nil {
-		return body, model.UserFile{}, err
-	}
-	contentRequest.Header.Set("Authorization", request.Header.Get("Authorization"))
-	response, err := http.DefaultClient.Do(contentRequest)
-	if err != nil {
-		return body, model.UserFile{}, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return body, model.UserFile{}, errors.New("generated video content is unavailable")
-	}
-	mimeType := strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0])
-	if mimeType == "" || mimeType == "application/octet-stream" {
-		mimeType = "video/mp4"
-	}
-	if !strings.HasPrefix(mimeType, "video/") {
-		return body, model.UserFile{}, errors.New("generated video metadata is invalid")
-	}
-	file, err := service.ArchiveGeneratedStream(ctx, user, task.ID, "video", 1, mimeType, response.ContentLength, response.Body)
-	if err != nil {
-		return body, model.UserFile{}, err
-	}
-	return attachVideoStorage(body, file.StorageKey, file.MimeType, file.Size), file, nil
+func archivedVideoStatusBody(task model.GenerationTask) []byte {
+	return archivedVideoStatusBodyWithFallback(task, nil)
 }
 
-func archiveVideoContentResponse(ctx context.Context, user model.AuthUser, task model.GenerationTask, response *http.Response, body []byte) (model.UserFile, error) {
-	mimeType := strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0])
-	if mimeType == "" || mimeType == "application/octet-stream" {
-		mimeType = http.DetectContentType(body)
+func archivedVideoStatusBodyWithFallback(task model.GenerationTask, fallbackBody []byte) []byte {
+	if len(task.StorageKeys) == 0 {
+		return fallbackBody
 	}
-	if !strings.HasPrefix(mimeType, "video/") {
-		mimeType = "video/mp4"
+	if result := []byte(task.ResultJSON); json.Valid(result) && videoGenerationsStatusPayload(result) == "completed" {
+		return attachVideoStorage(result, task.StorageKeys[0], "", 0)
 	}
-	return service.ArchiveGeneratedFile(ctx, user, task.ID, "video", 1, mimeType, int64(len(body)), bytes.NewReader(body))
+	if len(fallbackBody) > 0 && json.Valid(fallbackBody) {
+		return attachVideoStorage(fallbackBody, task.StorageKeys[0], "", 0)
+	}
+	return attachVideoStorage(videoStatusBaseBody(task), task.StorageKeys[0], "", 0)
 }
 
-func setArchivedGenerationHeaders(w http.ResponseWriter, file model.UserFile) {
-	if file.StorageKey == "" {
+func videoStatusBaseBody(task model.GenerationTask) []byte {
+	if raw := []byte(task.ResultJSON); json.Valid(raw) {
+		return raw
+	}
+	body, _ := json.Marshal(map[string]any{
+		"id":     task.UpstreamTaskID,
+		"object": "video",
+		"model":  task.Model,
+		"status": "in_progress",
+	})
+	return body
+}
+
+func markVideoStatusInProgress(body []byte) []byte {
+	var payload map[string]any
+	if json.Unmarshal(body, &payload) != nil || payload == nil {
+		return body
+	}
+	target := payload
+	if data, ok := payload["data"].(map[string]any); ok {
+		target = data
+	}
+	target["status"] = "in_progress"
+	if _, hasDone := target["done"]; hasDone {
+		target["done"] = false
+	}
+	if _, hasProgress := target["progress"]; hasProgress {
+		target["progress"] = 95
+	}
+	if _, hasCompletedAt := target["completed_at"]; hasCompletedAt {
+		target["completed_at"] = nil
+	}
+	delete(target, "storage_key")
+	result, err := json.Marshal(payload)
+	if err != nil {
+		return body
+	}
+	return result
+}
+
+func failedVideoMessage(task model.GenerationTask) string {
+	if message := strings.TrimSpace(task.ErrorMessage); message != "" {
+		return message
+	}
+	return "视频生成失败"
+}
+
+func writeVideoStatusJSON(w http.ResponseWriter, body []byte) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Add("Vary", "Cookie")
+	w.Header().Add("Vary", "Authorization")
+	w.Header().Add("Vary", "X-Organization-ID")
+	_, _ = w.Write(body)
+}
+
+func writeFailedVideoTaskResponse(w http.ResponseWriter, task model.GenerationTask) {
+	body, _ := json.Marshal(map[string]any{
+		"id":     task.UpstreamTaskID,
+		"object": "video",
+		"model":  task.Model,
+		"status": "failed",
+		"error":  map[string]any{"message": failedVideoMessage(task)},
+	})
+	writeVideoStatusJSON(w, body)
+}
+
+func writeVideoArchivingResponse(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "3")
+	if isOpenAIResponse(w) {
+		writeOpenAIError(w, http.StatusServiceUnavailable, "视频正在归档中，请稍后重试", "api_error", "video_archiving", nil)
 		return
 	}
-	w.Header().Set("X-Storage-Key", file.StorageKey)
-	if file.Size > 0 {
-		w.Header().Set("X-Storage-Bytes", fmt.Sprint(file.Size))
-	}
-	if file.MimeType != "" {
-		w.Header().Set("X-Storage-Mime-Type", file.MimeType)
-	}
+	FailStatus(w, http.StatusServiceUnavailable, "视频正在归档中，请稍后重试")
 }
 
 func attachVideoStorage(body []byte, storageKey, mimeType string, size int64) []byte {

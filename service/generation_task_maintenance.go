@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yypyyd/infinite-canvas/model"
@@ -22,11 +23,14 @@ const (
 	generationTaskReconcileTimeout     = 15 * time.Minute
 	generationTaskReconcileConcurrency = 8
 	maxGenerationTaskStatusSize        = 1 << 20
+	videoArchiveRetryCooldown          = 5 * time.Second
 )
 
 var (
 	generationTaskStatusClient  = &http.Client{Timeout: 30 * time.Second}
 	generationTaskArchiveClient = &http.Client{Timeout: 15 * time.Minute}
+	videoArchiveAttempts        sync.Map // taskID -> chan struct{}
+	videoArchiveCooldowns       sync.Map // taskID -> time.Time
 )
 
 func StartGenerationTaskMaintenanceWorker() {
@@ -112,6 +116,106 @@ func ReconcileRunningGenerationTaskNow(ctx context.Context, taskID string) bool 
 	}()
 	reconcileStaleGenerationTask(ctx, task)
 	return true
+}
+
+// IsVideoTaskArchiveInFlight reports whether this process is currently
+// downloading and archiving the completed video for taskID.
+func IsVideoTaskArchiveInFlight(taskID string) bool {
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" {
+		return false
+	}
+	_, ok := videoArchiveAttempts.Load(taskID)
+	return ok
+}
+
+// EnsureVideoTaskArchive ensures one DB-leased background archive is running
+// for a completed upstream video task, waits up to waitBudget for it to
+// settle, and returns the latest task snapshot. Keeping the poll wait bounded
+// prevents slow video downloads (such as 30s Muse clips over a proxy) from
+// exceeding Cloudflare's 100s (HTTP 524) timeout while the background archive
+// finishes and marks the task successful.
+func EnsureVideoTaskArchive(ctx context.Context, task model.GenerationTask, channel model.ModelChannel, statusBody []byte, waitBudget time.Duration) model.GenerationTask {
+	if task.ID == "" || task.UpstreamTaskID == "" || len(task.StorageKeys) > 0 || task.Status == model.GenerationTaskStatusFailed {
+		return task
+	}
+	notifyCh, unsubscribe := subscribeGenerationTask(task.RequestID)
+	defer unsubscribe()
+
+	if current, exists, err := repository.GetGenerationTaskByRequest(task.OrganizationID, task.UserID, task.RequestID); err == nil && exists {
+		task = current
+		if len(task.StorageKeys) > 0 || task.Status == model.GenerationTaskStatusFailed {
+			return task
+		}
+	}
+
+	inCooldown := false
+	if untilRaw, ok := videoArchiveCooldowns.Load(task.ID); ok {
+		if until, ok := untilRaw.(time.Time); ok && time.Now().Before(until) {
+			inCooldown = true
+		} else {
+			videoArchiveCooldowns.Delete(task.ID)
+		}
+	}
+
+	if !inCooldown {
+		claimedAt := time.Now().UTC()
+		claimedTask, claimed, err := repository.ClaimActiveGenerationTaskReconcile(
+			task.ID,
+			newID("reconcile"),
+			claimedAt.Format(timestampLayout),
+			claimedAt.Add(generationTaskReconcileTimeout+time.Minute).Format(timestampLayout),
+		)
+		if err != nil {
+			logWorkerError("generation_task", "video_archive_claim_failed", err, "task_id", task.ID)
+		}
+		if claimed {
+			done := make(chan struct{})
+			videoArchiveAttempts.Store(claimedTask.ID, done)
+			bodyCopy := append([]byte(nil), statusBody...)
+			go func() {
+				defer func() {
+					videoArchiveAttempts.CompareAndDelete(claimedTask.ID, done)
+					close(done)
+				}()
+				defer func() {
+					delay := generationTaskReconcileReleaseDelay(claimedTask)
+					if releaseErr := repository.ReleaseGenerationTaskReconcile(claimedTask.ID, claimedTask.ReconcileLeaseToken, time.Now().UTC().Add(delay).Format(timestampLayout)); releaseErr != nil {
+						logWorkerError("generation_task", "reconcile_release_failed", releaseErr, "task_id", claimedTask.ID)
+					}
+				}()
+				archiveCtx, cancel := context.WithTimeout(context.Background(), generationTaskReconcileTimeout)
+				defer cancel()
+				settled, archiveErr := archiveReconciledVideoTask(archiveCtx, claimedTask, channel, bodyCopy)
+				if archiveErr != nil {
+					logWorkerError("generation_task", "video_archive_failed", archiveErr, "task_id", claimedTask.ID)
+					videoArchiveCooldowns.Store(claimedTask.ID, time.Now().Add(videoArchiveRetryCooldown))
+				} else if settled {
+					videoArchiveCooldowns.Delete(claimedTask.ID)
+				}
+			}()
+		}
+	}
+
+	if waitBudget > 0 {
+		var attemptDone <-chan struct{}
+		if ch, ok := videoArchiveAttempts.Load(task.ID); ok {
+			attemptDone = ch.(chan struct{})
+		}
+		timer := time.NewTimer(waitBudget)
+		defer timer.Stop()
+		select {
+		case <-notifyCh:
+		case <-attemptDone:
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+	}
+
+	if latest, exists, err := repository.GetGenerationTaskByRequest(task.OrganizationID, task.UserID, task.RequestID); err == nil && exists {
+		return latest
+	}
+	return task
 }
 
 func reconcileStaleGenerationTask(ctx context.Context, task model.GenerationTask) {
@@ -226,6 +330,13 @@ func reconcileRunningVideoTask(ctx context.Context, task model.GenerationTask) (
 }
 
 func archiveReconciledVideoTask(ctx context.Context, task model.GenerationTask, channel model.ModelChannel, statusBody []byte) (bool, error) {
+	done := make(chan struct{})
+	if _, loaded := videoArchiveAttempts.LoadOrStore(task.ID, done); !loaded {
+		defer func() {
+			videoArchiveAttempts.CompareAndDelete(task.ID, done)
+			close(done)
+		}()
+	}
 	contentURL := BuildModelChannelURL(channel, "/videos/"+url.PathEscape(task.UpstreamTaskID)+"/content")
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, contentURL, nil)
 	if err != nil {
@@ -260,13 +371,14 @@ func archiveReconciledVideoTask(ctx context.Context, task model.GenerationTask, 
 	if err != nil {
 		return false, err
 	}
-	result := attachGenerationTaskVideoStorage(statusBody, file)
+	result := attachGenerationTaskVideoStorage(task, statusBody, file)
 	if err := UpdateGenerationTaskRecovery(&task, task.UpstreamTaskID, result, []string{file.StorageKey}); err != nil {
 		return false, err
 	}
 	if err := FinishGenerationTask(task, model.GenerationTaskStatusSuccess, ""); err != nil {
 		return false, err
 	}
+	videoArchiveCooldowns.Delete(task.ID)
 	logWorkerInfo("generation_task", "video_reconciled", "task_id", task.ID, "storage_key", file.StorageKey)
 	return true, nil
 }
@@ -328,16 +440,26 @@ func generationTaskVideoError(body []byte) string {
 	return message
 }
 
-func attachGenerationTaskVideoStorage(body []byte, file model.UserFile) []byte {
+func attachGenerationTaskVideoStorage(task model.GenerationTask, body []byte, file model.UserFile) []byte {
 	var payload map[string]any
-	if json.Unmarshal(body, &payload) != nil {
-		return body
+	if json.Unmarshal(body, &payload) != nil || payload == nil {
+		payload = map[string]any{
+			"id":     task.UpstreamTaskID,
+			"object": "video",
+			"model":  task.Model,
+		}
 	}
 	target := payload
 	if data, ok := payload["data"].(map[string]any); ok {
 		target = data
 	}
 	target["status"] = "completed"
+	if _, hasDone := target["done"]; hasDone {
+		target["done"] = true
+	}
+	if _, hasProgress := target["progress"]; hasProgress {
+		target["progress"] = 100
+	}
 	target["storage_key"] = file.StorageKey
 	target["mime_type"] = file.MimeType
 	target["bytes"] = file.Size

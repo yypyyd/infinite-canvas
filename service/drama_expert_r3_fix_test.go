@@ -1,7 +1,9 @@
 package service
 
 import (
+	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -271,5 +273,163 @@ func TestDramaR3CrossSceneCharacterLeakRemoved(t *testing.T) {
 	}
 	if !strings.Contains(keptKP, "柳青禾") || !strings.Contains(keptKP, "赵德发") {
 		t.Fatalf("in-scene characters 柳青禾/赵德发 must be preserved in scene-1 keyframes: %s", keptKP)
+	}
+}
+
+func TestDramaR3FullRunDetEndToEnd(t *testing.T) {
+	wildBoarScript := `【场景：青霜剑阁杂役院·黎明薄霜】
+白衣剑修凌空挽花。猛切泥地，陆莽夹矛猛撞，老槐树剧颤！
+[陆莽·旁白]：“我这杂役得靠跟猪学的这招，赢下秋试救叔父。”
+霜叶落满肩头。陆莽拔出陷进树坑的钝矛。
+[陆莽·旁白]：“进山三年，我连引气都费劲。”
+[周齐]：“哟，野猪大侠又练上野猪突刺了？”
+
+【场景：黑风岭绝壁下·昔年白昼大雪】
+[陆莽·旁白]：“那年打猎，我亲眼见过一头独牙老野猪。”
+群狼扑咬，老野猪背上挂着两头狼，四蹄刨开冻土，迎头撞飞狼王！松树应声折断。
+
+【场景：杂役院老槐树·黎明薄霜】
+周齐隔着篱笆，拿剑鞘敲醒陆莽。
+[周齐]：“三天后秋试再输，你就得滚出山门！”
+[周齐]：“领不到暖阳丹，你那瘸腿叔父拿啥过冬？”
+陆莽盯住他腰间的剑。
+[陆莽]：“能撞碎就行。”
+陆莽沉肩起势，泥水一震。周齐吓退半步，笑声戛然而止。
+
+【场景：演武场丙字台·三日后晴昼】
+[执事]：“外门秋试，杂役陆莽对沈清河！”
+[沈清河]：“现在认输，还能少挨几剑。”
+[陆莽]：“这颗丹我得拿。打吧！”
+流云剑绕身疾走，陆莽连挡三矛全落空，左臂、右肋接连洇红。
+[孟苍]：“这杂役，十招之内必败。”
+沈清河折身一剑直刺胸口！
+[陆莽·旁白]：“不挡了！他肯贴近，我就撞得着！”
+陆莽沉膝弓背，钝矛夹肋，人矛一线。
+一脚蹬下，三寸青石轰然迸裂！陆莽迎着剑尖暴冲，沈清河瞳孔骤缩！
+[沈清河]：“你不要命了？！”`
+
+	edgeScript := `【场景：青竹山藏经阁外·暮春黄昏】
+夕阳斜照，藏经阁前石碑斑驳，石碑上刻着“天演无敌”四个古篆大字，苔痕爬上碑脚。
+[柳青禾]：“青禾乃外门弟子，一身书卷气，衣袂飘飘，今日只望守好这座藏经阁。”
+柳青禾穿月白窄袖襦裙，腰系青玉禁步，站在回廊尽头看着窗外。
+[赵德发]：“老朽姓赵，别看我年纪大了，笑起来笑声短促，说起话来却慢条斯理得很。”
+山门外忽然传来急促的脚步声，落叶被踏得纷飞。
+
+【场景：后山断崖古松下·雪夜】
+风雪卷过山崖，断剑插在冻土中，剑柄红绸猎猎作响。
+[裴玄]：“裴玄天性冷傲刻薄，实则最重同门情义，嘴上从不饶人，心里却把每个人看得比命还重。”
+[裴玄（OS）]：“若今夜守不住这道剑诀，我便是死，也绝不能退后半步。”
+裴玄抬手按住剑柄，指节发白，衣袍在寒风里翻卷，最终转身面向崖边走来的人影。
+
+【场景：山门前广场·次日清晨】
+晨钟撞响，雾气未散，青石板上霜花晶莹。
+[铁擎苍]：“都听好了！今日演武不许藏私，谁再磨磨蹭蹭，立马给我滚下山去领罚！”
+柳青禾快步走到石碑旁，拂去碑上积雪，露出清晰的天演无敌四字。`
+
+	cases := []struct {
+		name   string
+		script string
+		known  map[string]bool
+	}{
+		{
+			name:   "wildBoar",
+			script: wildBoarScript,
+			known:  map[string]bool{"陆莽": true, "周齐": true, "沈清河": true, "孟苍": true, "执事": true, "独牙老野猪": true},
+		},
+		{
+			name:   "edgeMultiScene",
+			script: edgeScript,
+			known:  map[string]bool{"柳青禾": true, "赵德发": true, "裴玄": true, "铁擎苍": true},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			isKnown := func(n string) bool { return tc.known[n] }
+			// 模拟 LLM 首轮拆镜的典型退化：漏句、误把场外声标 onscreen、跨场串人、部分长句拆成带模板的分片
+			p := &dramaScriptPlan{Shots: []dramaScriptShot{
+				{SceneName: "青竹山藏经阁外", ShotSize: "全景", SpeakerName: "赵德发", Dialogue: "老朽姓赵，别看我年纪大了", DialogueMode: "onscreen", CharacterNames: []string{"赵德发", "柳青禾", "裴玄"}, DurationSec: 4, DialogueStartSec: 0.4, KeyframePrompt: "藏经阁外全景赵德发与裴玄", VisualPrompt: "赵德发开口说话裴玄站在旁边", EndState: "话音停"},
+				{SceneName: "青竹山藏经阁外", ShotSize: "近景", SpeakerName: "赵德发", Dialogue: "笑起来笑声短促，说起话来却慢条斯理得很。", DialogueMode: "onscreen", CharacterNames: []string{"赵德发"}, DurationSec: 4, DialogueStartSec: 0.4, KeyframePrompt: "赵德发近景张口说话", VisualPrompt: "赵德发面向对话对象自然开口说话。", EndState: "说完"},
+			}}
+			if tc.name == "wildBoar" {
+				p.Shots = []dramaScriptShot{
+					{SceneName: "演武场丙字台", ShotSize: "中景", SpeakerName: "执事", Dialogue: "外门秋试，杂役陆莽对沈清河！", DialogueMode: "onscreen", CharacterNames: []string{"执事", "陆莽", "沈清河"}, DurationSec: 4, DialogueStartSec: 0.4, KeyframePrompt: "竖幅石台全貌，陆莽站在左侧，沈清河站在右侧", VisualPrompt: "场外执事的唱名声传遍擂台，两名对手始终闭口对视。", EndState: "两人对峙"},
+				}
+			}
+
+			paceStyle := "fast"
+			// 完全复刻 drama.go runDet 的确定性流水线顺序
+			runDet := func(plan *dramaScriptPlan) {
+				autoRepairDramaPlan(plan, paceStyle, false)
+				normalizeDramaPlanDurations(plan, paceStyle)
+				fillMissingDramaScriptLines(plan, tc.script, isKnown, paceStyle)
+				autoRepairDramaPlan(plan, paceStyle, false)
+				normalizeDramaPlanDurations(plan, paceStyle)
+				fillMissingDramaScriptLines(plan, tc.script, isKnown, paceStyle)
+				normalizeDramaPlanDurations(plan, paceStyle)
+				for i := range plan.Shots {
+					if i == 0 || !dramaSceneKeyCompatible(plan.Shots[i-1].SceneName, plan.Shots[i].SceneName) {
+						plan.Shots[i].ContinueFromPrev = false
+					}
+				}
+			}
+			runDet(p)
+			if err := validateDramaPlanWithScript(*p, tc.script, isKnown); err != nil {
+				t.Fatalf("validateDramaPlanWithScript failed after runDet: %v", err)
+			}
+			if notes := computeDramaMissingScriptNotes(tc.script, p, 20); len(notes) != 0 {
+				t.Fatalf("missing script notes after runDet: %v", notes)
+			}
+			snapshot := func() []string {
+				out := make([]string, 0, len(p.Shots))
+				for _, s := range p.Shots {
+					out = append(out, fmt.Sprintf("%s|%s|%s|%s|%s|%s|%v", s.Dialogue, s.SpeakerName, s.DialogueMode, s.ShotSize, s.KeyframePrompt, s.VisualPrompt, s.CharacterNames))
+				}
+				return out
+			}
+			runDet(p)
+			if err := validateDramaPlanWithScript(*p, tc.script, isKnown); err != nil {
+				t.Fatalf("validateDramaPlanWithScript failed after runDet: %v", err)
+			}
+			if notes := computeDramaMissingScriptNotes(tc.script, p, 20); len(notes) != 0 {
+				t.Fatalf("missing script notes after runDet: %v", notes)
+			}
+			snap1 := snapshot()
+			runDet(p)
+			snap2 := snapshot()
+			if !slices.Equal(snap1, snap2) {
+				t.Fatalf("runDet must be idempotent on already-aligned split plan:\n  run1=%v\n  run2=%v", snap1, snap2)
+			}
+			for i, s := range p.Shots {
+				t.Logf("  #%d [%s|%s|%v|%ds@%.2f] spk=%s chars=%v dlg=%q vp=%s", i+1, s.ShotSize, s.DialogueMode, s.ContinueFromPrev, s.DurationSec, s.DialogueStartSec, s.SpeakerName, s.CharacterNames, s.Dialogue, s.VisualPrompt)
+				if i > 0 && strings.TrimSpace(s.VisualPrompt) == strings.TrimSpace(p.Shots[i-1].VisualPrompt) {
+					t.Fatalf("adjacent shots #%d and #%d share identical VisualPrompt: %s", i, i+1, s.VisualPrompt)
+				}
+				if strings.Contains(s.Dialogue, "外门秋试") {
+					if s.DialogueMode != "voiceover" || dramaCharacterListContains(s.CharacterNames, "执事") || strings.Contains(s.KeyframePrompt, "执事") {
+						t.Fatalf("announcer line must be offscreen VO without announcer in frame or KF: %+v", s)
+					}
+				}
+				if strings.Contains(s.Dialogue, "不挡了") {
+					if s.DialogueMode != "voiceover" || !dramaCharacterListContains(s.CharacterNames, "陆莽") || !strings.Contains(s.VisualPrompt, "双唇紧闭") {
+						t.Fatalf("Lu Mang inner monologue should show Lu Mang closed-lip inner acting, got: %+v", s)
+					}
+				}
+			}
+			if tc.name == "edgeMultiScene" {
+				foundZhaoOnscreen := false
+				for _, s := range p.Shots {
+					if strings.Contains(s.Dialogue, "老朽姓赵") && s.DialogueMode == "onscreen" && s.SpeakerName == "赵德发" && dramaCharacterListContains(s.CharacterNames, "赵德发") {
+						foundZhaoOnscreen = true
+					}
+					if strings.Contains(s.Dialogue, "暖阳丹") && strings.Contains(s.VisualPrompt, "眼眶微润") {
+						t.Fatalf("villain mockery line misclassified as pleading tearful acting: %+v", s)
+					}
+				}
+				if !foundZhaoOnscreen {
+					t.Fatalf("Zhao Defa spoken line lost its onscreen speaker shot across runDet passes")
+				}
+			}
+		})
 	}
 }

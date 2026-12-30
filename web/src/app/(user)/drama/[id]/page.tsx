@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { App, Button, Drawer, Empty, Segmented, Spin, Tooltip } from "antd";
-import { AlertCircle, BookOpen, CheckCircle2, LayoutGrid, LayoutList, Loader2, Plus, RefreshCw, Sparkles, Wand2 } from "lucide-react";
+import { AlertCircle, BookOpen, CheckCircle2, GalleryVerticalEnd, LayoutGrid, LayoutList, Loader2, Plus, RefreshCw, Sparkles, Wand2 } from "lucide-react";
 
 import { flushActiveWorkspaceChanges } from "@/components/layout/workspace-provider";
 import { cn } from "@/lib/utils";
@@ -56,6 +56,7 @@ import { matchesShotFilter, stageIndex, type ShotFilterKey } from "../components
 import { DramaProjectModal } from "../components/drama-project-modal";
 import { DramaScriptPanel } from "../components/drama-script-panel";
 import { DramaShotCard } from "../components/drama-shot-card";
+import { DramaShotWall } from "../components/drama-shot-wall";
 import { DramaShotInspector } from "../components/drama-shot-inspector";
 import { DramaStudioHeader } from "../components/drama-studio-header";
 import { DramaVolumePanel } from "../components/drama-volume-panel";
@@ -85,7 +86,7 @@ export default function DramaStudioPage() {
     const [scriptDraft, setScriptDraft] = useState("");
     const [scriptExpandOverride, setScriptExpandOverride] = useState<{ episodeId: string; expanded: boolean } | null>(null);
     const [shotFilter, setShotFilter] = useState<ShotFilterKey>("all");
-    const [shotViewMode, setShotViewMode] = useState<"list" | "grid">("list");
+    const [shotViewMode, setShotViewMode] = useState<"list" | "grid" | "wall">("list");
     const [loading, setLoading] = useState(true);
     const [busyKey, setBusyKey] = useState<string | null>(null);
     const [nowMs, setNowMs] = useState(() => Date.now());
@@ -899,7 +900,7 @@ export default function DramaStudioPage() {
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex flex-wrap items-center gap-2">
                                     <span className="text-sm font-semibold text-foreground">分镜工作台 ({shots.length})</span>
-                                    {shots.length > 0 ? (
+                                    {shots.length > 0 && shotViewMode !== "wall" ? (
                                         <Segmented
                                             size="small"
                                             value={shotFilter}
@@ -918,7 +919,7 @@ export default function DramaStudioPage() {
                                     <Segmented
                                         size="small"
                                         value={shotViewMode}
-                                        onChange={(v) => setShotViewMode(v as "list" | "grid")}
+                                        onChange={(v) => setShotViewMode(v as "list" | "grid" | "wall")}
                                         options={[
                                             {
                                                 value: "list",
@@ -938,6 +939,15 @@ export default function DramaStudioPage() {
                                                     </span>
                                                 ),
                                             },
+                                            {
+                                                value: "wall",
+                                                label: (
+                                                    <span className="inline-flex items-center gap-1">
+                                                        <GalleryVerticalEnd className="size-3.5" />
+                                                        <span className="hidden sm:inline">镜头墙</span>
+                                                    </span>
+                                                ),
+                                            },
                                         ]}
                                     />
                                     <Button size="small" icon={<Plus className="size-3.5" />} onClick={() => void handleAddShot()}>
@@ -951,6 +961,17 @@ export default function DramaStudioPage() {
                                 <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-card/50 py-14 text-center">
                                     <Empty description="暂无分镜，在上方粘贴剧本并点击「一键出片」或「AI 拆镜」" />
                                 </div>
+                            ) : shotViewMode === "wall" ? (
+                                <DramaShotWall
+                                    shots={shots}
+                                    episodeScript={scriptDraft || episode?.script || ""}
+                                    paceStyle={project.paceStyle}
+                                    voiceMode={project.voiceMode}
+                                    aspectRatio={project.aspectRatio || "9:16"}
+                                    selectedShotId={selectedShotId}
+                                    assetsById={assetsById}
+                                    onSelect={handleSelectShot}
+                                />
                             ) : filteredShots.length === 0 ? (
                                 <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-card/50 py-12 text-center">
                                     <Empty description="当前筛选条件下暂无分镜" />
@@ -963,6 +984,7 @@ export default function DramaStudioPage() {
                                     <div className={shotViewMode === "grid" ? "grid grid-cols-1 gap-3 @[440px]:grid-cols-2 @[720px]:grid-cols-3 @[1020px]:grid-cols-4" : "flex flex-col gap-2.5"}>
                                         {filteredShots.map((shot) => {
                                             const realIdx = shotIndexById.get(shot.id) ?? 0;
+                                            const prevShotHasVideo = realIdx > 0 && Boolean(shots[realIdx - 1]?.videoStorageKey);
                                             const shotBusy = shot.status === "keyframe_running" || shot.status === "video_running" || shot.status === "inspecting";
                                             return (
                                                 <DramaShotCard
@@ -971,6 +993,8 @@ export default function DramaStudioPage() {
                                                     index={realIdx}
                                                     totalCount={shots.length}
                                                     aspectRatio={project.aspectRatio || "9:16"}
+                                                    defaultVideoModel={project.videoModel || ""}
+                                                    prevShotHasVideo={prevShotHasVideo}
                                                     viewMode={shotViewMode}
                                                     isSelected={shot.id === selectedShotId}
                                                     assetsById={assetsById}

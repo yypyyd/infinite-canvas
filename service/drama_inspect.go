@@ -92,7 +92,12 @@ func refreshDramaDelivery(ep *model.DramaEpisode) {
 		ep.PipelineMessage = fmt.Sprintf("全片 %d 镜均已通过质检，可导出成片", ep.ShotCount)
 	} else {
 		ep.Status = model.DramaEpisodeStatusReview
-		ep.PipelineMessage = fmt.Sprintf("已拍 %d/%d 镜，质检通过 %d 镜。待复核的内容仅供预览和草稿导出", ep.ReadyShotCount, ep.ShotCount, ep.PassedShotCount)
+		missingVideo := max(0, ep.ShotCount-ep.ReadyShotCount)
+		if missingVideo > 0 {
+			ep.PipelineMessage = fmt.Sprintf("已拍 %d/%d 镜（%d 镜缺视频未导出），质检通过 %d 镜；已拍好的镜头可直接预览或导出预览片段", ep.ReadyShotCount, ep.ShotCount, missingVideo, ep.PassedShotCount)
+		} else {
+			ep.PipelineMessage = fmt.Sprintf("全部 %d 镜均已拍出并核对配音字幕（视觉质检通过 %d 镜）；可直接连播预览或导出 MP4，也可点「仅重试质检」继续复核画面", ep.ShotCount, ep.PassedShotCount)
+		}
 	}
 }
 
@@ -154,6 +159,14 @@ func dramaInspectionID(shotID string) string {
 }
 
 func inspectDramaMedia(ctx context.Context, user model.AuthUser, p model.DramaProject, s *model.DramaShot, prev *model.DramaShot, models resolvedDramaModels) AgentToolInspection {
+	return inspectDramaMediaWithOptions(ctx, user, p, s, prev, models, false)
+}
+
+func dramaModelConfigFailureMessage(msg string) bool {
+	return containsDramaAny(msg, "自定义模型不存在", "已停用", "模型不存在", "模型未在", "未开通模型", "无效的模型", "model not found", "invalid model")
+}
+
+func inspectDramaMediaWithOptions(ctx context.Context, user model.AuthUser, p model.DramaProject, s *model.DramaShot, prev *model.DramaShot, models resolvedDramaModels, skipVision bool) AgentToolInspection {
 	src, duration, hasAudio, err := agentVideoSourceAndDuration(ctx, s.OrganizationID, s.VideoStorageKey)
 	if err != nil {
 		return agentUnavailableInspection("无法读取分镜原片，请检查素材")
@@ -163,17 +176,19 @@ func inspectDramaMedia(ctx context.Context, user model.AuthUser, p model.DramaPr
 	if speech.Status != "" {
 		return speech
 	}
-	if models.VisionModel == "" {
-		return agentUnavailableInspection("未配置可用的视觉质检模型")
-	}
 	if s.TrimStartSec == nil && !s.ManualSubtitles && duration > 0.5 {
 		raw, err := exec.CommandContext(ctx, ffmpegBinary(), "-v", "error", "-threads", "1", "-i", src, "-an", "-vf", "fps=60,scale=48:48,format=gray", "-frames:v", "18", "-f", "rawvideo", "pipe:1").Output()
-		if err != nil || len(raw) == 0 {
+		if err != nil {
 			return agentUnavailableInspection("片头连续帧读取失败")
 		}
 		if flash := dramaFlashEnd(raw); flash > 0 && (len(s.Subtitles) == 0 || s.Subtitles[0].StartSec > flash+0.1) {
 			s.TrimStartSec = &flash
 		}
+	}
+	// 本地零算力检测并裁掉片尾模型罚站死静段（即使视觉模型不可用也照跑）
+	applyDramaMotionTailTrim(ctx, s, src, duration)
+	if skipVision || models.VisionModel == "" {
+		return agentUnavailableInspection("视觉质检模型暂不可用，已完成本地语音核对与片头片尾裁切保护；可在模型配置修复后点击「仅重试质检」")
 	}
 	frames, desc, err := inspectDramaFrames(ctx, src, s, prev, duration)
 	if err != nil {
@@ -208,7 +223,11 @@ func inspectDramaMedia(ctx context.Context, user model.AuthUser, p model.DramaPr
 			}
 		}
 		logWorkerError("drama_pipeline", "inspection_unavailable", nil, "request_id", requestID, "shot_id", s.ID, "model", id, "stage", stage)
-		if stage == "create_task" || isDramaBalanceShortageMessage(inspection.Summary) {
+		if isDramaBalanceShortageMessage(inspection.Summary) {
+			break
+		}
+		// 「自定义模型已删除/模型不存在」属于单个模型配置失效，应继续尝试下一个候选模型而非整轮放弃。
+		if stage == "create_task" && !dramaModelConfigFailureMessage(inspection.Summary) {
 			break
 		}
 	}
@@ -225,7 +244,6 @@ func inspectDramaMedia(ctx context.Context, user model.AuthUser, p model.DramaPr
 			return agentUnavailableInspection("建议裁切与现有时间范围冲突，请复核")
 		}
 		s.TrimStartSec, s.TrimEndSec = &start, &end
-		s.TrimAuto = false
 	}
 	if inspection.Status == "passed" {
 		inspection.Verdict = "keep"
@@ -235,7 +253,22 @@ func inspectDramaMedia(ctx context.Context, user model.AuthUser, p model.DramaPr
 		}
 	}
 	inspection.Summary = strings.TrimSpace(inspection.Summary + " " + speech.Summary)
+	if inspection.Status == "unavailable" && dramaModelConfigFailureMessage(inspection.Summary) {
+		inspection.Summary = "视觉质检模型当前不可用（未开通或已停用），已完成本地语音核对与片头片尾死静保护。请到「模型配置」启用可用视觉模型后点「仅重试质检」复核画面。" + speech.Summary
+	}
 	return inspection
+}
+
+// inspectLocalOnlyDramaShot 在视觉模型不可用降级模式下只执行本地语音核对、字幕对时与静止尾段裁切，不调用付费视觉模型。
+func inspectLocalOnlyDramaShot(ctx context.Context, user model.AuthUser, p model.DramaProject, s model.DramaShot, runID string) (model.DramaShot, AgentToolInspection) {
+	shots, _ := repository.ListDramaShots(s.OrganizationID, s.EpisodeID)
+	prev := dramaNeighbor(shots, slices.IndexFunc(shots, func(item model.DramaShot) bool { return item.ID == s.ID }))
+	inspection := inspectDramaMediaWithOptions(ctx, user, p, &s, prev, resolvedDramaModels{}, true)
+	s.InspectStatus, s.InspectVerdict, s.InspectSummary = inspection.Status, inspection.Verdict, inspection.Summary
+	if s.InspectStatus == "passed" {
+		s.Status, s.ErrorMessage = "ready", ""
+	}
+	return s, inspection
 }
 
 func InspectDramaShot(ctx context.Context, user model.AuthUser, shotID string) (model.DramaShot, AgentToolInspection, error) {

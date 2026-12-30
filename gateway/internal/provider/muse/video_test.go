@@ -21,6 +21,34 @@ var (
 	messageDone = chatEvent{"delta.message_done", []byte(`{"session_id":"s","status":"completed"}`)}
 )
 
+func TestBuildVideoPromptDramaAnchorMarkers(t *testing.T) {
+	refs := [][]byte{[]byte("img1"), []byte("img2")}
+
+	// 1. 无首帧镜头即使返修备注里出现「首帧」二字，带 REF_ONLY 标记也绝不能强绑 start_image
+	refOnly := buildVideoPrompt("DIRECTOR_REF_ONLY_V1开场画面搭建说明：按动作搭建开场。\n画面重点修正：首帧构图再往左一点。", VideoRequest{AspectRatio: "9:16", DurationSeconds: 5, References: refs})
+	if strings.Contains(refOnly, "start_image") || strings.Contains(refOnly, "作为视频的首帧") {
+		t.Fatalf("REF_ONLY marker prompt must not bind start_image: %s", refOnly)
+	}
+	if strings.Contains(refOnly, "DIRECTOR_") {
+		t.Fatalf("internal DIRECTOR_ marker leaked into upstream prompt: %s", refOnly)
+	}
+	if !strings.Contains(refOnly, "请参考附带的 2 张图片") {
+		t.Fatalf("REF_ONLY prompt should describe references normally: %s", refOnly)
+	}
+
+	// 2. 有首帧锚点镜头带 KF_ANCHOR 标记必须绑定第 1 张为 start_image
+	withKF := buildVideoPrompt("DIRECTOR_KF_ANCHOR_V1首帧指令：从第 1 张图开始运动。", VideoRequest{AspectRatio: "9:16", DurationSeconds: 5, References: refs})
+	if !strings.Contains(withKF, "start_image") || strings.Contains(withKF, "DIRECTOR_") {
+		t.Fatalf("KF_ANCHOR prompt must bind start_image and strip marker: %s", withKF)
+	}
+
+	// 3. 普通画布不带标记、仅靠「首帧」字样的旧行为保持兼容
+	legacy := buildVideoPrompt("首帧构图：陆莽抬矛指向镜头", VideoRequest{References: refs})
+	if !strings.Contains(legacy, "start_image") {
+		t.Fatalf("legacy unmarked prompt with 首帧 must keep start_image behavior: %s", legacy)
+	}
+}
+
 func replayMedia(ctx context.Context, kind string, events ...chatEvent) (*mediaImage, error) {
 	ch := make(chan chatEvent, len(events))
 	for _, ev := range events {

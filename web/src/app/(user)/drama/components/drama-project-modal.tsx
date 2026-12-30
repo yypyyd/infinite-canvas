@@ -223,7 +223,11 @@ export function DramaProjectModal({ open, presets, initial, submitting, onCancel
                                 { label: "角色配音", value: "tts" },
                             ]}
                         />
-                        <span className="text-xs text-muted-foreground">有可用配音模型时，新拆镜的旁白会单独配音并保留环境声。配音与视觉质检按所用模型计费。</span>
+                        <span className="text-xs text-muted-foreground">
+                            {voiceMode === "tts"
+                                ? "角色配音：未单独指定发声方式的镜头统一用各角色 TTS 音色配音并自动合成音频，跨镜嗓音更稳定；已拍正脸开口镜头若改配音后口型错位，可单独重拍或改为旁白。配音按模型计费。"
+                                : "原生对白：出镜台词由视频模型随画面一起发声（口型贴合但跨镜嗓音可能漂移），画外旁白仍走角色配音。若更在意「同一角色始终是同一把嗓子」，建议切换为「角色配音」。"}
+                        </span>
                     </div>
 
                     <div className="flex flex-col gap-1.5">

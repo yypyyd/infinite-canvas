@@ -565,6 +565,44 @@ func DeleteUnlockedDramaShots(organizationID, episodeID, timestamp string) error
 	})
 }
 
+// ClearDramaTTSStorageBySpeakers 在角色预置音色被重新分配后，清除该项目内引用这些说话人且使用 TTS 模式的镜头旧配音缓存。
+// 不触碰视频文件、首帧和镜头状态，只清 AudioStorageKey 与 AudioDurationMS 并同步文件引用。
+func ClearDramaTTSStorageBySpeakers(organizationID, projectID string, speakerAssetIDs []string, timestamp string) error {
+	if len(speakerAssetIDs) == 0 {
+		return nil
+	}
+	episodes, err := ListDramaEpisodes(organizationID, projectID)
+	if err != nil {
+		return err
+	}
+	idSet := map[string]bool{}
+	for _, id := range speakerAssetIDs {
+		if id != "" {
+			idSet[id] = true
+		}
+	}
+	for _, ep := range episodes {
+		shots, err := ListDramaShots(organizationID, ep.ID)
+		if err != nil {
+			return err
+		}
+		for _, s := range shots {
+			if !idSet[s.SpeakerAssetID] || s.AudioMode == "native" || s.AudioStorageKey == "" {
+				continue
+			}
+			if s.Dialogue == "" {
+				continue
+			}
+			s.AudioStorageKey = ""
+			s.AudioDurationMS = 0
+			if err := SaveDramaShot(s, timestamp); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func ReorderDramaShots(organizationID, episodeID string, shotIDs []string, timestamp string) error {
 	db, err := DB()
 	if err != nil {

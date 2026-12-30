@@ -29,9 +29,10 @@ var (
 )
 
 type RunDramaPipelineInput struct {
-	ReparseScript bool `json:"reparseScript"`
-	SkipInspect   bool `json:"skipInspect"`
-	InspectOnly   bool `json:"inspectOnly"`
+	ReparseScript  bool `json:"reparseScript"`
+	SkipInspect    bool `json:"skipInspect"`
+	InspectOnly    bool `json:"inspectOnly"`
+	SkipVisionOnly bool `json:"-"` // 内部降级标记：视觉质检模型不可用，但本地语音核对/尾段裁切照常执行
 }
 
 // StartDramaPipelineWorker 定时扫描并恢复服务重启后中断的短剧全自动流水线（复用与画布后台工具一致的租约恢复机制）。
@@ -551,8 +552,10 @@ func executeDramaEpisodePipeline(organizationID, userID, episodeID, runID string
 				checked, checkErr := inspectAndRepairDramaShot(ctx, user, first, runID, first.SelectedTakeID != "" && first.SelectedTakeID == newVideos[first.ID])
 				delete(newVideos, first.ID)
 				if checkErr != nil || checked.InspectStatus == "unavailable" {
-					// 质检服务不可用（而非画面内容问题）时不盲目盲拍烧算力，保留首镜结果并以不可用标记进入汇总。
+					// 首镜样片质检不可用（如视觉模型被删除/停用）：为保护算力不盲拍后续付费镜头，立即停止并明确告知原因。
 					input.SkipInspect = true
+					input.SkipVisionOnly = true
+					setStage(model.DramaPipelineStageVideos, "④ 首镜已出片，但视觉质检模型暂不可用，已保护算力暂停盲拍剩余镜头（请检查模型配置后继续）")
 					finish()
 					return
 				}
@@ -659,6 +662,36 @@ func finishDramaEpisode(ctx context.Context, user model.AuthUser, project model.
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+	} else if input.SkipVisionOnly {
+		// 视觉模型不可用降级模式：对每条已拍视频照常跑本地 ASR 语音核对、字幕对时、闪帧与尾段死静裁切。
+		tasks := []int{}
+		for i, s := range shots {
+			if s.Locked || s.VideoStorageKey == "" || s.InspectStatus != "" || dramaCheckPassed(project, shots, i) {
+				continue
+			}
+			tasks = append(tasks, i)
+		}
+		_ = runBoundedParallel(ctx, dramaInspectConcurrency, tasks, func(ctx context.Context, idx int) error {
+			if ctx.Err() != nil {
+				return nil
+			}
+			s := shots[idx]
+			setStage(model.DramaPipelineStageInspect, fmt.Sprintf("⑤ 本地核对配音字幕与裁切保护 · %s", s.Title))
+			expected := s.UpdatedAt
+			checked, inspection := inspectLocalOnlyDramaShot(ctx, user, project, s, ep.PipelineRunID)
+			if inspection.Status == "passed" {
+				checked.Status, checked.ErrorMessage = "ready", ""
+			}
+			checked.UpdatedAt = now()
+			checked.InspectBasis = dramaInspectionBasis(project, checked, dramaNeighbor(shots, idx))
+			if saved, err := repository.SaveDramaInspection(checked, expected); err == nil && saved {
+				shots[idx] = checked
+			}
+			return nil
+		})
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -669,6 +702,22 @@ func finishDramaEpisode(ctx context.Context, user model.AuthUser, project model.
 	}
 	ep.Status = model.DramaEpisodeStatusReview
 	summarizeDramaShots(project, &ep, shots)
+	if input.SkipVisionOnly && ep.ReadyShotCount > 0 {
+		reason := "模型暂不可用"
+		for _, s := range shots {
+			if strings.TrimSpace(s.InspectSummary) != "" {
+				reason = truncateAgentRunes(s.InspectSummary, 60)
+				break
+			}
+		}
+		if input.SkipInspect {
+			ep.PipelineMessage = fmt.Sprintf("首镜已拍出（已拍 %d/%d 镜），但视觉质检模型暂不可用（%s），为保护算力已暂停盲拍剩余镜头。请到「模型配置」检查文本/视觉模型后点击「继续生产」，本地语音与裁切保护已执行", ep.ReadyShotCount, ep.ShotCount, reason)
+		} else if ep.ReadyShotCount < ep.ShotCount {
+			ep.PipelineMessage = fmt.Sprintf("已拍 %d/%d 镜，本地语音字幕核对已执行；视觉质检模型暂不可用，可在模型配置中确认后点「继续/重试质检」", ep.ReadyShotCount, ep.ShotCount)
+		} else {
+			ep.PipelineMessage = fmt.Sprintf("全部 %d 镜均已拍出并完成本地语音字幕核对（视觉模型暂不可用，未做画面评分）；可直接预览/导出，修复模型后也可点「仅重试质检」", ep.ShotCount)
+		}
+	}
 	if ep.ReadyShotCount == 0 {
 		return safeMessageError{message: "本集还没有已拍摄完成的视频分镜"}
 	}

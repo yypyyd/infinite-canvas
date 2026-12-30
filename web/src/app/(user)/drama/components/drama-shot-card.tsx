@@ -6,8 +6,10 @@ import type { MenuProps } from "antd";
 import { ArrowDown, ArrowUp, ExternalLink, ImagePlus, Link2, Loader2, Lock, MapPin, Mic, MoreHorizontal, Play, RefreshCw, ShieldCheck, Trash2, Unlock, User, Video } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { dramaVideoModelRequiresKeyframe } from "@/lib/video-reference";
 import type { DramaAsset, DramaShot } from "@/services/api/drama";
 import { workspaceFileUrl } from "@/services/api/workspace";
+import { useConfigStore } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { elapsedSecondsSince, formatElapsed, getGridMediaBoxClass, getListMediaBoxClass } from "./drama-layout-utils";
 
@@ -31,6 +33,8 @@ type DramaShotCardProps = {
     onSendToCanvas: (shotId: string) => void | Promise<void>;
     onSyncFromCanvas: (shotId: string) => void | Promise<void>;
     onDeleteShot: (shotId: string) => void | Promise<void>;
+    defaultVideoModel?: string;
+    prevShotHasVideo?: boolean;
 };
 
 export const DramaShotCard = memo(function DramaShotCard({
@@ -53,8 +57,11 @@ export const DramaShotCard = memo(function DramaShotCard({
     onSendToCanvas,
     onSyncFromCanvas,
     onDeleteShot,
+    defaultVideoModel = "",
+    prevShotHasVideo = false,
 }: DramaShotCardProps) {
     const { modal } = App.useApp();
+    const managedModels = useConfigStore((s) => s.publicSettings?.modelChannel.models);
     const userId = useUserStore((s) => s.user?.id || "");
     const organizationId = useUserStore((s) => s.user?.organizationId || "");
     const [mediaOverride, setMediaOverride] = useState<"video" | "keyframe" | null>(null);
@@ -74,23 +81,33 @@ export const DramaShotCard = memo(function DramaShotCard({
     const videoUrl = hasVideo ? workspaceFileUrl(shot.videoStorageKey, userId, organizationId) : "";
 
     // Contextual primary action: no keyframe -> keyframe; no video -> video; needs inspect -> inspect; done -> reshoot video
+    const requiresKeyframeBeforeShoot =
+        !hasKeyframe && !shot.continueFromPrev && dramaVideoModelRequiresKeyframe(managedModels, shot.videoModel || defaultVideoModel);
+    const relayMissingPrev = shot.continueFromPrev && !hasKeyframe && !prevShotHasVideo;
+    const shootBlockedReason = relayMissingPrev
+        ? "尾帧接力镜头需前镜先拍出视频：请先完成前镜拍摄（也可点右侧菜单单独出「首帧」后开拍）。"
+        : requiresKeyframeBeforeShoot
+          ? "所选视频模型需先有首帧参考，否则会把角色定妆立绘当作开场画面；请先点「先出首帧」。"
+          : "";
     const primaryAction = useMemo(() => {
-        if (!hasKeyframe && !hasVideo && !shot.continueFromPrev) {
+        if (!hasKeyframe && !hasVideo && (requiresKeyframeBeforeShoot || !shot.continueFromPrev)) {
             return {
-                label: "出首帧",
+                label: requiresKeyframeBeforeShoot ? "先出首帧" : "出首帧",
                 icon: <ImagePlus className="size-3" />,
                 loading: busyKey === `kf:${shot.id}`,
                 onClick: () => onGenerateKeyframe(shot.id),
                 ghost: false,
+                disabled: false,
             };
         }
         if (!hasVideo) {
             return {
-                label: "拍视频",
+                label: relayMissingPrev ? "先拍前镜" : "拍视频",
                 icon: <Video className="size-3" />,
                 loading: busyKey === `vid:${shot.id}`,
                 onClick: () => onGenerateVideo(shot.id),
                 ghost: false,
+                disabled: relayMissingPrev || requiresKeyframeBeforeShoot,
             };
         }
         if (shot.inspectStatus !== "passed" || shot.status !== "ready") {
@@ -100,6 +117,7 @@ export const DramaShotCard = memo(function DramaShotCard({
                 loading: busyKey === `ins:${shot.id}`,
                 onClick: () => onInspectShot(shot.id),
                 ghost: false,
+                disabled: false,
             };
         }
         return {
@@ -108,8 +126,9 @@ export const DramaShotCard = memo(function DramaShotCard({
             loading: busyKey === `vid:${shot.id}`,
             onClick: () => onGenerateVideo(shot.id),
             ghost: true,
+            disabled: false,
         };
-    }, [busyKey, hasKeyframe, hasVideo, onGenerateKeyframe, onGenerateVideo, onInspectShot, shot.continueFromPrev, shot.id, shot.inspectStatus, shot.status]);
+    }, [busyKey, hasKeyframe, hasVideo, onGenerateKeyframe, onGenerateVideo, onInspectShot, requiresKeyframeBeforeShoot, relayMissingPrev, shot.continueFromPrev, shot.id, shot.inspectStatus, shot.status]);
 
     const moreMenuItems = useMemo<MenuProps["items"]>(() => {
         const items: MenuProps["items"] = [
@@ -127,9 +146,12 @@ export const DramaShotCard = memo(function DramaShotCard({
             },
             {
                 key: "video",
-                label: hasVideo ? "重新拍视频" : "拍视频",
+                label: requiresKeyframeBeforeShoot ? "拍视频（请先出首帧）" : "拍视频",
                 icon: <Video className="size-3.5" />,
-                onClick: () => onGenerateVideo(shot.id),
+                disabled: requiresKeyframeBeforeShoot || relayMissingPrev,
+                onClick: () => {
+                    if (!requiresKeyframeBeforeShoot && !relayMissingPrev) onGenerateVideo(shot.id);
+                },
             },
             {
                 key: "inspect",
@@ -216,6 +238,8 @@ export const DramaShotCard = memo(function DramaShotCard({
         onSendToCanvas,
         onSyncFromCanvas,
         onToggleLock,
+        relayMissingPrev,
+        requiresKeyframeBeforeShoot,
         shot.canvasProjectId,
         shot.id,
         shot.locked,
@@ -291,7 +315,7 @@ export const DramaShotCard = memo(function DramaShotCard({
                     </button>
                 </div>
             ) : (
-                <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/65 px-1.5 py-0.5 text-[10px] leading-none text-white">{hasVideo ? "视频" : "首帧"}</span>
+                <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/65 px-1.5 py-0.5 text-[10px] leading-none text-white">{hasVideo ? "视频" : hasKeyframe ? "首帧" : "未出图"}</span>
             )}
 
             {/* Duration / Take count badge */}
@@ -340,9 +364,13 @@ export const DramaShotCard = memo(function DramaShotCard({
                 </p>
 
                 <div className="mt-auto flex items-center justify-between gap-1.5 pt-0.5" onClick={(e) => e.stopPropagation()}>
-                    <Button size="small" type="primary" ghost={primaryAction.ghost} icon={primaryAction.icon} loading={primaryAction.loading} onClick={primaryAction.onClick} className="flex-1">
-                        {primaryAction.label}
-                    </Button>
+                    <Tooltip title={primaryAction.disabled ? shootBlockedReason : undefined}>
+                        <span className="flex-1">
+                            <Button size="small" type="primary" ghost={primaryAction.ghost} icon={primaryAction.icon} loading={primaryAction.loading} disabled={primaryAction.disabled} onClick={primaryAction.onClick} className="!w-full">
+                                {primaryAction.label}
+                            </Button>
+                        </span>
+                    </Tooltip>
                     <Dropdown menu={{ items: moreMenuItems }} trigger={["click"]} placement="bottomRight">
                         <Button size="small" icon={<MoreHorizontal className="size-3.5" />} />
                     </Dropdown>
@@ -415,9 +443,13 @@ export const DramaShotCard = memo(function DramaShotCard({
 
                 {/* Streamlined Bottom Action Bar: 1 contextual CTA + 画布精修 + ··· More */}
                 <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-1" onClick={(e) => e.stopPropagation()}>
-                    <Button size="small" type="primary" ghost={primaryAction.ghost} icon={primaryAction.icon} loading={primaryAction.loading} onClick={primaryAction.onClick}>
-                        {primaryAction.label}
-                    </Button>
+                    <Tooltip title={primaryAction.disabled ? shootBlockedReason : undefined}>
+                        <span className="inline-flex">
+                            <Button size="small" type="primary" ghost={primaryAction.ghost} icon={primaryAction.icon} loading={primaryAction.loading} disabled={primaryAction.disabled} onClick={primaryAction.onClick}>
+                                {primaryAction.label}
+                            </Button>
+                        </span>
+                    </Tooltip>
                     <Button size="small" icon={<ExternalLink className="size-3" />} loading={busyKey === `canvas:${shot.id}`} onClick={() => onSendToCanvas(shot.id)}>
                         画布精修
                     </Button>

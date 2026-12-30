@@ -119,6 +119,8 @@ func dramaNormalizeShotSize(raw string) string {
 		return "中近景"
 	case strings.Contains(s, "近景") || s == "近":
 		return "近景"
+	case strings.Contains(s, "中全景"):
+		return "中景"
 	case strings.Contains(s, "中景") || s == "中":
 		return "中景"
 	case strings.Contains(s, "远景") || s == "远":
@@ -200,7 +202,7 @@ func dramaStaticAngle(shot model.DramaShot) string {
 	return truncateAgentRunes(out, 36)
 }
 
-// dramaCameraMotion 仅返回运镜方式（用于视频提示词，首帧不带运镜）。
+// dramaCameraMotion 仅返回运镜方式（用于视频提示词，首帧不带运镜，剔除单镜内切镜指令）。
 func dramaCameraMotion(shot model.DramaShot) string {
 	raw := strings.TrimSpace(shot.CameraMove)
 	if raw == "" {
@@ -210,18 +212,28 @@ func dramaCameraMotion(shot model.DramaShot) string {
 	motionParts := []string{}
 	for _, p := range parts {
 		p = strings.TrimSpace(p)
-		if p == "" || dramaNormalizeShotSize(p) != "" || strings.Contains(p, "平视") && len([]rune(p)) <= 6 {
+		if p == "" || dramaNormalizeShotSize(p) != "" || strings.Contains(p, "平视") && len([]rune(p)) <= 6 || dramaCameraMoveHasCut(p) {
 			continue
 		}
 		motionParts = append(motionParts, p)
 	}
 	if len(motionParts) == 0 {
+		cleaned := cleanDramaCameraMoveText(raw)
+		if cleaned != "固定机位" && !dramaCameraMoveHasCut(cleaned) {
+			return cleaned
+		}
 		// cameraMove 是“近景平视缓推”这类连写：提取动词附近短语
 		matches := dramaMotionVerbsPattern.FindAllString(raw, -1)
-		if len(matches) > 0 {
-			return strings.Join(matches, "，") + "，运动克制平滑"
+		kept := []string{}
+		for _, m := range matches {
+			if !dramaCameraMoveHasCut(m) {
+				kept = append(kept, m)
+			}
 		}
-		return "缓慢平稳推进或保持固定机位，不跳切"
+		if len(kept) > 0 {
+			return strings.Join(kept, "，") + "，运动克制平滑"
+		}
+		return "缓慢平稳运镜，机位稳定"
 	}
 	return strings.Join(motionParts, "，")
 }
@@ -253,16 +265,18 @@ func cleanDramaStaticStart(text string) string {
 	return s
 }
 
-// cleanDramaContinuousVisual 清洗动作描述中的硬时间码与切镜触发词（避免单镜被拆成多镜硬切）。
+// cleanDramaContinuousVisual 清洗动作描述中的硬时间码、剪辑残留与切镜触发词（避免单镜被拆成多镜硬切或残留剪辑提示）。
 func cleanDramaContinuousVisual(text string) string {
 	s := strings.TrimSpace(text)
 	s = dramaTimeRangePattern.ReplaceAllString(s, "随后，")
 	s = dramaCutTriggerPattern.ReplaceAllString(s, "镜头平滑转向")
 	s = strings.ReplaceAll(s, "反打", "转向对面视角")
-	s = strings.ReplaceAll(s, "【", "")
-	s = strings.ReplaceAll(s, "】", "")
+	s = strings.NewReplacer("，恢复高速动作", "", "恢复高速动作，", "", "恢复高速动作", "", "【", "", "】", "").Replace(s)
 	s = regexp.MustCompile(`\s{2,}`).ReplaceAllString(s, " ")
-	return strings.TrimSpace(s)
+	for _, rep := range [][2]string{{"。。", "。"}, {"，。", "。"}, {"，，", "，"}, {"。，", "。"}} {
+		s = strings.ReplaceAll(s, rep[0], rep[1])
+	}
+	return strings.TrimRight(strings.TrimSpace(s), "，,、")
 }
 
 // dramaVisualOnlyRepairNote 从质检返工建议中筛掉台词/配音指令，避免首帧重绘出现文字气泡或视频重复念词。
@@ -353,21 +367,23 @@ func dramaHanOnlyCount(s string) int {
 	return n
 }
 
-// dramaPlannedShotDuration 计算导演规划的成片剪辑秒数（不吸附模型档位，保证台词能读完）。
+// dramaPlannedShotDuration 计算导演规划的成片剪辑秒数（不吸附模型档位，保证台词能读完且不空站虚胖）。
 func dramaPlannedShotDuration(requested int, dialogue string, startSec float64, paceStyle string) int {
-	hi := 10
-	if normalizeDramaPaceStyle(paceStyle) == "fast" {
-		hi = 7
-	}
-	d := min(max(requested, 2), hi)
+	spec := dramaPaceSpecFor(paceStyle)
+	hi := spec.MaxShotSec
 	dialogue = strings.TrimSpace(dialogue)
-	if dialogue != "" {
-		need := max(0.0, startSec) + float64(max(1, dramaHanOnlyCount(dialogue)))/4.6 + 0.3
-		if float64(d) < need {
-			d = int(math.Ceil(need))
-		}
+	if dialogue == "" {
+		// 无台词动作/反应/空镜短促有力，最长 4 秒，杜绝 6–10 秒静止死等
+		return min(max(requested, 2), 4)
 	}
-	return min(d, 15)
+	lo := max(2, int(math.Ceil(max(0.0, startSec)+float64(max(1, dramaHanOnlyCount(dialogue)))/4.6+0.3)))
+	capDur := max(hi, lo)
+	d := min(max(requested, lo), capDur)
+	if requested > lo+1 {
+		// 剪掉超出语速需求 1 秒以上的冗长空拖，同时给 1 秒自然呼吸收势余量
+		d = min(d, lo+1)
+	}
+	return min(max(d, lo), 15)
 }
 
 // dramaModelSecondsForShot 计算发给视频模型的素材生成秒数（向上吸附模型档位，不改动 shot.DurationSec）。
@@ -473,7 +489,16 @@ func selectDramaKeyframeImageRefs(shot model.DramaShot, assets map[string]model.
 		refs = append(refs, dramaRefEntry{StorageKey: a.ImageStorageKey, Kind: kind, Role: role, Name: a.Name})
 	}
 	charRole := func(id string) string {
-		return fmt.Sprintf("角色「%s」定妆参考（只锁五官脸型、发型发色与服装材质，不参考其站姿或取景构图）", assets[id].Name)
+		a := assets[id]
+		base := fmt.Sprintf("角色「%s」定妆参考（只锁五官脸型、发型发色与服装材质，不参考其站姿或取景构图）", a.Name)
+		if dramaIsGroupAsset(a) {
+			if isNonHumanCreatureAsset(a) {
+				base = fmt.Sprintf("「%s」兽群物种参考（参考兽群毛色、体型与物种特征，不锁母图站姿与排布；本镜兽群数量、阵型与体型比例严格按提示词文字执行）", a.Name)
+			} else {
+				base = fmt.Sprintf("「%s」群体成员制式参考（只锁同制式服装甲胄与装备风格，人物面孔发型各有差异；本镜实际出场人数、阵列与间距严格按提示词文字执行）", a.Name)
+			}
+		}
+		return base
 	}
 	// 说话人若出镜优先放第一张角色图
 	charOrder := []string{}
@@ -517,17 +542,17 @@ func selectDramaKeyframeImageRefs(shot model.DramaShot, assets map[string]model.
 		return refs
 	}
 
-	// 中景 / 全景 / 远景：主角色 → 场景方位 → 道具 → 次要角色
+	// 中景 / 全景 / 远景：主角色 → 关键道具 → 场景方位 → 次要角色（首帧本身已含场景环境，槽位紧时优先保关键道具不穿帮）
 	for i, id := range charOrder {
 		if i < 2 {
 			addAsset(id, "character", charRole(id))
 		}
 	}
+	for _, pid := range shot.PropAssetIDs {
+		addAsset(pid, "prop", fmt.Sprintf("道具「%s」外观材质参考（只锁道具本身形状颜色与开刃状态，不参考背景）", assets[pid].Name))
+	}
 	if a, ok := assets[shot.SceneAssetID]; ok && a.ImageStorageKey != "" {
 		addAsset(shot.SceneAssetID, "scene", fmt.Sprintf("场景「%s」建筑陈设与左右方位参考（只锁空间结构与陈设，不参考光线与景别）", a.Name))
-	}
-	for _, pid := range shot.PropAssetIDs {
-		addAsset(pid, "prop", fmt.Sprintf("道具「%s」外观材质参考（只锁道具本身形状颜色）", assets[pid].Name))
 	}
 	for _, id := range charOrder {
 		addAsset(id, "character", charRole(id))

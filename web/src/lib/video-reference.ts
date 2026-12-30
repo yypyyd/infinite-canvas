@@ -24,6 +24,15 @@ function positiveInteger(value?: number) {
     return Math.max(0, Math.floor(Number(value) || 0));
 }
 
+// 与后端 GenerateDramaShotVideo 对齐：模型在公开模型表内且 referenceMode 非 "none" 时必须先有首帧，
+// 防止无首帧时把角色白底定妆立绘当作开场首帧浪费算力。
+export function dramaVideoModelRequiresKeyframe(definitions: Array<{ id: string; referenceMode?: string }> | undefined | null, model?: string): boolean {
+    const m = (model || "").trim();
+    if (!m || !definitions?.length) return false;
+    const def = definitions.find((item) => item.id === m);
+    return Boolean(def) && def!.referenceMode !== "none";
+}
+
 export function videoReferenceLabel(kind: "image" | "video" | "audio", index: number) {
     if (kind === "image") return `图片${index + 1}`;
     if (kind === "video") return `视频${index + 1}`;

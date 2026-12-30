@@ -33,6 +33,49 @@ test("short adjacent lines sharing a timestamp keep positive cue durations", () 
     assert.ok(result.cues[0].end > result.cues[0].start && result.cues[0].end <= result.cues[1].start);
 });
 
+test("subtitles appear on syllable onset and do not swallow long inter-line pauses", () => {
+    const r = {
+        text: "我这就走你先保重",
+        tokens: ["▁我", "▁这", "▁就", "▁走", "▁你", "▁先", "▁保", "▁重"],
+        timestamps: [0.4, 0.62, 0.84, 1.06, 4.0, 4.22, 4.44, 4.66],
+    };
+    // "我这就走" is 4 chars, adjust tokens length to 4+4=8
+    r.text = "我这就走你先保重";
+    r.tokens = ["▁我", "▁这", "▁就", "▁走", "▁你", "▁先", "▁保", "▁重"];
+    r.timestamps = [0.4, 0.62, 0.84, 1.06, 4.0, 4.22, 4.44, 4.66];
+    const { cues } = align(["我这就走", "你先保重"], r);
+    assert.ok(cues && cues.length === 2, JSON.stringify(cues));
+    assert.ok(cues[0].start >= 0 && cues[0].start <= 0.41, `cue0 start too late: ${cues[0].start}`);
+    assert.ok(cues[1].start >= 3.9 && cues[1].start <= 4.01, `cue1 start too late: ${cues[1].start}`);
+    assert.ok(cues[0].end <= cues[1].start && cues[0].end <= 2.0, `cue0 end spans pause: ${cues[0].end}`);
+    assert.ok(cues[1].end >= 4.6 && cues[1].end <= 5.05, `cue1 end unnatural: ${cues[1].end}`);
+});
+
+test("16kHz PCM energy envelope trims subtitle tails inside silence and clamps to audio length", () => {
+    const sr = 16000;
+    const pcm = new Float32Array(Math.round(1.5 * sr)); // 1.5s total audio
+    const fillTone = (t0, t1) => {
+        for (let i = Math.round(t0 * sr); i < Math.round(t1 * sr); i++) {
+            pcm[i] = 0.35 * Math.sin((2 * Math.PI * 180 * i) / sr);
+        }
+    };
+    fillTone(0.40, 0.80); // line 1 speech ends at 0.80s
+    fillTone(0.95, 1.30); // line 2 speech ends at 1.30s, audio ends 1.5s
+    const r = {
+        text: "往前走别回头",
+        tokens: ["▁往", "▁前", "▁走", "▁别", "▁回", "▁头"],
+        timestamps: [0.40, 0.52, 0.62, 0.95, 1.08, 1.20],
+    };
+    const { cues } = align(["往前走", "别回头"], r, pcm);
+    assert.ok(cues && cues.length === 2);
+    assert.ok(cues[0].end <= 0.92, `cue0 tail overshoots silence: ${cues[0].end}`);
+    assert.ok(cues[0].end >= 0.78, `cue0 tail cuts speech: ${cues[0].end}`);
+    assert.ok(cues[1].start <= 0.96 && cues[1].start >= 0.80, `cue1 start bad: ${cues[1].start}`);
+    assert.ok(cues[1].end <= 1.5, `cue exceeds audio duration: ${cues[1].end}`);
+    assert.ok(cues[1].end >= 1.25, `cue1 cuts last syllable: ${cues[1].end}`);
+    assert.ok(cues[0].end <= cues[1].start);
+});
+
 test("decode a real Mandarin recording with the runtime model", { skip: !process.env.DRAMA_ASR_MODEL_DIR }, () => {
     const { readWave } = require("sherpa-onnx-node");
     const { samples, sampleRate } = readWave(process.env.DRAMA_ASR_MODEL_DIR + "/test_wavs/1.wav");

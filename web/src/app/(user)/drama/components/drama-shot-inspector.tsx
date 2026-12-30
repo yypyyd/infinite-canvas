@@ -8,9 +8,10 @@ import { nanoid } from "nanoid";
 
 import { ModelPicker } from "@/components/model-picker";
 import { analyzeAudioBeatsInBrowser, computeBeatAlignedTrims } from "@/lib/browser-audio-beats";
+import { dramaVideoModelRequiresKeyframe } from "@/lib/video-reference";
 import type { DramaAsset, DramaEpisode, DramaProject, DramaShot, DramaSubtitleLine, SaveDramaEpisodePayload, SaveDramaShotPayload } from "@/services/api/drama";
 import { uploadWorkspaceFile, workspaceFileUrl } from "@/services/api/workspace";
-import { useEffectiveConfig } from "@/stores/use-config-store";
+import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { DramaEpisodePlayer } from "./drama-episode-player";
 
@@ -61,6 +62,7 @@ export function DramaShotInspector({
 }: DramaShotInspectorProps) {
     const { message } = App.useApp();
     const config = useEffectiveConfig();
+    const managedModels = useConfigStore((s) => s.publicSettings?.modelChannel.models);
     const token = useUserStore((s) => s.token);
     const userId = useUserStore((s) => s.user?.id || "");
     const organizationId = useUserStore((s) => s.user?.organizationId || "");
@@ -324,6 +326,9 @@ export function DramaShotInspector({
                             ]}
                         />
                     </div>
+                    {transition === "fade" ? (
+                        <span className="text-[11px] text-muted-foreground">柔缓淡变在镜头间做约 0.35s 叠化；尾帧接力镜头自动保持硬切，避免连续动作叠出重影。</span>
+                    ) : null}
                     <div className="flex items-center justify-between gap-2">
                         <span className="text-xs text-muted-foreground">BGM 音轨</span>
                         <div className="flex items-center gap-1.5">
@@ -750,19 +755,54 @@ export function DramaShotInspector({
                         ) : null}
 
                         {/* Compact 4-Grid Actions */}
-                        <div className="grid grid-cols-4 gap-1">
-                            <Button size="small" icon={<ImagePlus className="size-3" />} loading={busyKey === `kf:${shot.id}`} onClick={() => void onGenerateKeyframe(shot.id)} className="!px-1.5">
-                                首帧
-                            </Button>
-                            <Button size="small" type="primary" icon={<Video className="size-3" />} loading={busyKey === `vid:${shot.id}`} onClick={() => void onGenerateVideo(shot.id)} className="!px-1.5">
-                                拍视频
-                            </Button>
-                            <Button size="small" icon={<ShieldCheck className="size-3" />} loading={busyKey === `ins:${shot.id}`} disabled={!shot.videoStorageKey} onClick={() => void onInspectShot(shot.id)} className="!px-1.5">
-                                质检
-                            </Button>
-                            <Button size="small" icon={<ExternalLink className="size-3" />} loading={busyKey === `canvas:${shot.id}`} onClick={() => void onSendToCanvas(shot.id)} className="!px-1.5">
-                                画布
-                            </Button>
+                        <div className="flex flex-col gap-1.5">
+                            <div className="grid grid-cols-4 gap-1">
+                                <Button size="small" icon={<ImagePlus className="size-3" />} loading={busyKey === `kf:${shot.id}`} onClick={() => void onGenerateKeyframe(shot.id)} className="!px-1.5">
+                                    首帧
+                                </Button>
+                                {(() => {
+                                    const shotPos = shots.findIndex((s) => s.id === shot.id);
+                                    const prevShot = shotPos > 0 ? shots[shotPos - 1] : undefined;
+                                    const prevHasVideo = Boolean(prevShot?.videoStorageKey);
+                                    const relayMissingPrev = Boolean(shot.continueFromPrev && !shot.keyframeStorageKey && !prevHasVideo);
+                                    const needsKf =
+                                        !relayMissingPrev &&
+                                        !shot.keyframeStorageKey &&
+                                        !shot.continueFromPrev &&
+                                        dramaVideoModelRequiresKeyframe(managedModels, videoModel || shot.videoModel || project.videoModel);
+                                    const tip = relayMissingPrev
+                                        ? "尾帧接力镜头需前镜先拍出视频：请先拍前镜（也可点左侧「首帧」为本镜单独出首帧）"
+                                        : needsKf
+                                          ? "所选模型需先有首帧：点击直接生成首帧，避免把角色定妆立绘当开场画面浪费算力"
+                                          : undefined;
+                                    return (
+                                        <Tooltip title={tip}>
+                                            <span className="block">
+                                                <Button
+                                                    size="small"
+                                                    type="primary"
+                                                    icon={needsKf ? <ImagePlus className="size-3" /> : <Video className="size-3" />}
+                                                    loading={busyKey === (needsKf ? `kf:${shot.id}` : `vid:${shot.id}`)}
+                                                    disabled={relayMissingPrev}
+                                                    onClick={() => void (needsKf ? onGenerateKeyframe(shot.id) : onGenerateVideo(shot.id))}
+                                                    className="!w-full !px-1.5"
+                                                >
+                                                    {relayMissingPrev ? "先拍前镜" : needsKf ? "先出首帧" : "拍视频"}
+                                                </Button>
+                                            </span>
+                                        </Tooltip>
+                                    );
+                                })()}
+                                <Button size="small" icon={<ShieldCheck className="size-3" />} loading={busyKey === `ins:${shot.id}`} disabled={!shot.videoStorageKey} onClick={() => void onInspectShot(shot.id)} className="!px-1.5">
+                                    质检
+                                </Button>
+                                <Button size="small" icon={<ExternalLink className="size-3" />} loading={busyKey === `canvas:${shot.id}`} onClick={() => void onSendToCanvas(shot.id)} className="!px-1.5">
+                                    画布
+                                </Button>
+                            </div>
+                            {!shot.keyframeStorageKey && dramaVideoModelRequiresKeyframe(managedModels, videoModel || shot.videoModel || project.videoModel) ? (
+                                <span className="text-[11px] leading-snug text-muted-foreground">无首帧提示：当前模型需先有首帧再拍视频；尾帧接力镜在前镜出片后会自动抽取前镜尾帧。</span>
+                            ) : null}
                         </div>
 
                         {shot.canvasProjectId ? (

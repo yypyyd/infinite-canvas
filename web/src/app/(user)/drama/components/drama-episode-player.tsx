@@ -6,7 +6,18 @@ import { App, Button, Progress, Tag } from "antd";
 import { Download, Film, Pause, Play, RotateCcw, Sparkles, Square } from "lucide-react";
 import { saveAs } from "file-saver";
 
-import { composeVideosInBrowser, isBrowserMp4ComposeSupported, subtitleAtTime, wrapSubtitleLines, type BrowserComposeClip } from "@/lib/browser-video-compose";
+import {
+    composeVideosInBrowser,
+    computeDramaSubtitleLayout,
+    computeSpeechLevel,
+    computeVoiceLevelGain,
+    isBrowserMp4ComposeSupported,
+    planComposeTimeline,
+    resolveComposeOutputSize,
+    subtitleAtTime,
+    type BrowserComposeClip,
+} from "@/lib/browser-video-compose";
+import { planCanOverlapForTimeline, planDramaVoiceIntervals } from "@/lib/drama-preview-sync";
 import { buildDramaBgmDuckIntervals, dramaBgmGainAt } from "@/lib/drama-bgm-ducking";
 import { cn } from "@/lib/utils";
 import { fetchDramaEpisodeDetail, type DramaEpisode, type DramaProject, type DramaShot } from "@/services/api/drama";
@@ -40,8 +51,12 @@ function formatClock(sec: number): string {
     return `${m < 10 ? "0" : ""}${m}:${s < 10 ? "0" : ""}${s}`;
 }
 
+function voiceGainKey(item: TimelineItem): string {
+    return `${item.voiceUrl || ""}#${item.trimStart.toFixed(3)}#${(item.shot.dialogueStartSec || 0).toFixed(3)}#${item.duration.toFixed(3)}`;
+}
+
 export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, middleContent }: DramaEpisodePlayerProps) {
-    const { message } = App.useApp();
+    const { message, modal } = App.useApp();
     const userId = useUserStore((s) => s.user?.id || "");
     const organizationId = useUserStore((s) => s.user?.organizationId || "");
 
@@ -50,17 +65,37 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
     const voiceRef = useRef<HTMLAudioElement>(null);
     const bgmRef = useRef<HTMLAudioElement>(null);
     const abortRef = useRef<AbortController | null>(null);
+    const frameBoxRef = useRef<HTMLDivElement>(null);
+    const dissolveRafRef = useRef<number | null>(null);
+    const dissolveBusyRef = useRef(false);
+    const dissolveStateRef = useRef<{ nextIdx: number; p: number } | null>(null);
+
+    // TTS 预览响度归一：仅把 TTS 配音 <audio> 接入 Web Audio（<video> 绝不接，否则 muteOriginal 失效），
+    // 解码与增益计算全部走纯内存缓存，绝不写入 localStorage / IndexedDB。
+    const voiceAudioCtxRef = useRef<AudioContext | null>(null);
+    const voiceGainNodeRef = useRef<GainNode | null>(null);
+    const voiceSourceConnectedRef = useRef(false);
+    const voiceGainCacheRef = useRef<Map<string, Promise<number>>>(new Map());
+    const voiceGainValueRef = useRef<Map<string, number>>(new Map());
+    const voiceDurCacheRef = useRef<Map<string, number>>(new Map());
+    const voiceKeyRef = useRef("");
+
+    const voiceTargetRef = useRef<{ item: TimelineItem; posSec: number } | null>(null);
+    const voiceShouldPlayRef = useRef(false);
+    const syncVoiceNowRef = useRef<() => void>(() => undefined);
 
     const [activeSlot, setActiveSlot] = useState<0 | 1>(0);
     const activeSlotRef = useRef<0 | 1>(0);
     const [activeIdx, setActiveIdx] = useState(0);
     const [playing, setPlaying] = useState(false);
     const [clipRelTime, setClipRelTime] = useState(0);
+    const [subtitleOverride, setSubtitleOverride] = useState<{ idx: number; sourceSec: number } | null>(null);
     const [exporting, setExporting] = useState(false);
     const [exportPercent, setExportPercent] = useState(0);
     const [exportText, setExportText] = useState("");
     const [lastExport, setLastExport] = useState<{ url: string; name: string } | null>(null);
     const [publishKitOpen, setPublishKitOpen] = useState(false);
+    const [frameBoxSize, setFrameBoxSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
     useEffect(() => {
         return () => {
@@ -68,10 +103,29 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
         };
     }, [lastExport]);
 
-    const items = useMemo<TimelineItem[]>(() => {
-        let cursor = 0;
-        const list: TimelineItem[] = [];
-        for (const shot of shots) {
+    useEffect(() => {
+        const vo = voiceRef.current;
+        const onMeta = () => syncVoiceNowRef.current();
+        vo?.addEventListener("loadedmetadata", onMeta);
+        return () => {
+            vo?.removeEventListener("loadedmetadata", onMeta);
+            if (dissolveRafRef.current !== null) cancelAnimationFrame(dissolveRafRef.current);
+            voiceGainCacheRef.current.clear();
+            voiceGainValueRef.current.clear();
+            voiceDurCacheRef.current.clear();
+            voiceGainNodeRef.current?.disconnect();
+            voiceGainNodeRef.current = null;
+            const ctx = voiceAudioCtxRef.current;
+            voiceAudioCtxRef.current = null;
+            if (ctx) void ctx.close().catch(() => undefined);
+        };
+    }, []);
+
+    const sortedShots = useMemo(() => [...shots].sort((a, b) => a.sortOrder - b.sortOrder), [shots]);
+
+    const timeline = useMemo(() => {
+        const base: TimelineItem[] = [];
+        for (const shot of sortedShots) {
             if (!shot.videoStorageKey) continue;
             const rawDur = Math.max(0.5, (shot.videoDurationMs || shot.durationSec * 1000 || 5000) / 1000);
             const trimStart = shot.trimStartSec && shot.trimStartSec > 0 ? Math.min(shot.trimStartSec, Math.max(0, rawDur - 0.3)) : 0;
@@ -79,7 +133,7 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
             const duration = Math.max(0.25, trimEnd - trimStart);
             const audioMode = shot.audioMode || project.voiceMode || "native";
             const useTTS = audioMode === "tts" && Boolean(shot.audioStorageKey);
-            list.push({
+            base.push({
                 shot,
                 videoUrl: workspaceFileUrl(shot.videoStorageKey, userId, organizationId),
                 voiceUrl: useTTS ? workspaceFileUrl(shot.audioStorageKey, userId, organizationId) : undefined,
@@ -87,16 +141,27 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                 trimStart,
                 trimEnd,
                 duration,
-                globalStart: cursor,
+                globalStart: 0,
             });
-            cursor += duration;
         }
-        return list;
-    }, [organizationId, project.voiceMode, shots, userId]);
+        // 与导出共用同一 planComposeTimeline：尾帧接力同场边界退回硬切避免重影，starts 扣掉叠化重叠时长。
+        const canOverlap = planCanOverlapForTimeline(base.map((b) => b.shot));
+        const plan = planComposeTimeline(
+            base.map((b) => b.duration),
+            episode.transition || "cut",
+            30,
+            canOverlap,
+        );
+        const items: TimelineItem[] = base.map((b, i) => ({ ...b, globalStart: plan.starts[i], duration: plan.durations[i] }));
+        return { items, overlaps: plan.overlaps, totalDuration: plan.durationSec, canOverlap };
+    }, [episode.transition, organizationId, project.voiceMode, sortedShots, userId]);
+
+    const { items, overlaps, totalDuration, canOverlap } = timeline;
+    const hasContinuationHardCut = (episode.transition || "cut") === "fade" && overlaps.some((o, i) => i > 0 && o === 0 && !canOverlap[i]);
 
     const passed = shots.filter((s) => s.videoStorageKey && s.status === "ready" && s.inspectStatus === "passed").length;
-    const draft = episode.status === "running" || shots.length === 0 || passed !== shots.length;
-    const totalDuration = useMemo(() => items.reduce((acc, item) => acc + item.duration, 0), [items]);
+    const incompleteShots = episode.status === "running" || shots.length === 0 || items.length < shots.length;
+    const inspectIncomplete = !incompleteShots && passed < shots.length;
     const bgmUrl = episode.bgmStorageKey ? workspaceFileUrl(episode.bgmStorageKey, userId, organizationId) : "";
     const baseBgmVolume = Math.min(1, Math.max(0, episode.bgmVolume ?? 0.22));
     const duckIntervals = useMemo(
@@ -117,7 +182,150 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
     const clampedActiveIdx = items.length > 0 ? Math.min(activeIdx, items.length - 1) : 0;
     const currentItem = items[clampedActiveIdx] || null;
 
+    useEffect(() => {
+        const el = frameBoxRef.current;
+        if (!el) return;
+        const update = () => setFrameBoxSize({ w: el.clientWidth, h: el.clientHeight });
+        update();
+        const ro = new ResizeObserver(update);
+        ro.observe(el);
+        return () => ro.disconnect();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [items.length > 0]);
+
     const getVideoEl = useCallback((slot: 0 | 1) => (slot === 0 ? videoRefA.current : videoRefB.current), []);
+
+    const ensureVoiceAudioGraph = useCallback(() => {
+        const vo = voiceRef.current;
+        if (!vo || typeof window === "undefined") return;
+        try {
+            if (!voiceAudioCtxRef.current) {
+                const ctx = new AudioContext();
+                const gain = ctx.createGain();
+                gain.gain.value = 1;
+                gain.connect(ctx.destination);
+                voiceAudioCtxRef.current = ctx;
+                voiceGainNodeRef.current = gain;
+            }
+            const ctx = voiceAudioCtxRef.current;
+            if (!voiceSourceConnectedRef.current && ctx && voiceGainNodeRef.current) {
+                const src = ctx.createMediaElementSource(vo);
+                src.connect(voiceGainNodeRef.current);
+                voiceSourceConnectedRef.current = true;
+            }
+            if (ctx && ctx.state === "suspended") void ctx.resume().catch(() => undefined);
+            if (voiceSourceConnectedRef.current) vo.volume = 1;
+        } catch {
+            // Web Audio 不可用时保持原生 <audio> 播放
+        }
+    }, []);
+
+    const lookupVoiceGain = useCallback((item: TimelineItem, gKey: string): Promise<number> => {
+        const existing = voiceGainCacheRef.current.get(gKey);
+        if (existing) return existing;
+        const promise = (async () => {
+            try {
+                if (!item.voiceUrl || typeof OfflineAudioContext === "undefined") return 1;
+                const res = await fetch(item.voiceUrl);
+                if (!res.ok) return 1;
+                const arr = await res.arrayBuffer();
+                const off = new OfflineAudioContext(1, 1, 44100);
+                const voiceBuf = await off.decodeAudioData(arr);
+                if (!voiceBuf || voiceBuf.duration <= 0.05) return 1;
+                voiceDurCacheRef.current.set(gKey, voiceBuf.duration);
+                const relative = (item.shot.dialogueStartSec || 0) - item.trimStart;
+                const delay = Math.max(0, relative);
+                const offset = Math.max(0, -relative);
+                const duration = Math.min(voiceBuf.duration - offset, item.duration - delay);
+                if (duration <= 0.05) return 1;
+                const level = computeSpeechLevel(voiceBuf, offset, duration);
+                const gain = computeVoiceLevelGain(level);
+                return Number.isFinite(gain) && gain > 0 ? Math.min(20, Math.max(0.2, gain)) : 1;
+            } catch {
+                return 1;
+            }
+        })();
+        voiceGainCacheRef.current.set(gKey, promise);
+        void promise.then((g) => {
+            voiceGainValueRef.current.set(gKey, g);
+            if (voiceKeyRef.current === gKey && voiceGainNodeRef.current && voiceAudioCtxRef.current) {
+                voiceGainNodeRef.current.gain.setTargetAtTime(g, voiceAudioCtxRef.current.currentTime, 0.025);
+            }
+        });
+        return promise;
+    }, []);
+
+    const voiceDurationFor = useCallback((item: TimelineItem) => {
+        const cached = voiceDurCacheRef.current.get(voiceGainKey(item));
+        if (cached && cached > 0) return cached;
+        return item.shot.audioDurationMs > 0 ? item.shot.audioDurationMs / 1000 : 0;
+    }, []);
+
+    const updateVoiceTargetAtGlobal = useCallback(
+        (globalSec: number) => {
+            voiceTargetRef.current = planDramaVoiceIntervals(items, voiceDurationFor, globalSec);
+        },
+        [items, voiceDurationFor],
+    );
+
+    // 唯一配音驱动器：只根据全局时间轴求得的 { item, posSec } 同步，开口前不开播、句间静默即暂停、叠化不提前切走尾字。
+    const syncVoiceNow = useCallback(() => {
+        const vo = voiceRef.current;
+        if (!vo) return;
+        const target = voiceTargetRef.current;
+        const shouldPlay = voiceShouldPlayRef.current;
+        const voiceUrl = target?.item.voiceUrl;
+        if (!target || !voiceUrl || !shouldPlay) {
+            if (!vo.paused) vo.pause();
+            return;
+        }
+        const voiceItem = target.item;
+        if (vo.getAttribute("src") !== voiceUrl) {
+            vo.pause();
+            vo.src = voiceUrl;
+            vo.setAttribute("src", voiceUrl);
+            vo.volume = 1;
+            vo.load();
+        }
+        const gKey = voiceGainKey(voiceItem);
+        voiceKeyRef.current = gKey;
+        if (voiceGainNodeRef.current && voiceAudioCtxRef.current) {
+            const known = voiceGainValueRef.current.get(gKey) ?? 1;
+            voiceGainNodeRef.current.gain.setTargetAtTime(known, voiceAudioCtxRef.current.currentTime, 0.02);
+        }
+        void lookupVoiceGain(voiceItem, gKey);
+
+        const fallbackDur = voiceDurationFor(voiceItem) || NaN;
+        const voiceDur = Number.isFinite(vo.duration) && vo.duration > 0 ? vo.duration : fallbackDur;
+        const pos = target.posSec;
+        if (!Number.isFinite(voiceDur) || voiceDur <= 0 || pos < -0.005 || pos >= voiceDur - 0.005) {
+            if (!vo.paused) vo.pause();
+            return;
+        }
+        if (vo.readyState < 1 || vo.error) {
+            if (!vo.paused) vo.pause();
+            return;
+        }
+        const targetPos = Math.min(Math.max(0, pos), Math.max(0, voiceDur - 0.01));
+        if (vo.paused) {
+            try {
+                vo.currentTime = targetPos;
+            } catch {
+                return;
+            }
+            void vo.play().catch(() => undefined);
+        } else if (Math.abs(vo.currentTime - targetPos) > 0.08) {
+            try {
+                vo.currentTime = targetPos;
+            } catch {
+                // Ignore seek races
+            }
+        }
+    }, [lookupVoiceGain, voiceDurationFor]);
+
+    useEffect(() => {
+        syncVoiceNowRef.current = syncVoiceNow;
+    }, [syncVoiceNow]);
 
     const preloadSlot = useCallback(
         (slot: 0 | 1, item: TimelineItem | undefined) => {
@@ -139,16 +347,39 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
         [getVideoEl],
     );
 
+    const resetVideoInlineStyles = useCallback(() => {
+        for (const el of [videoRefA.current, videoRefB.current]) {
+            if (el) {
+                el.style.opacity = "";
+                el.style.zIndex = "";
+            }
+        }
+    }, []);
+
+    const cancelDissolve = useCallback(() => {
+        if (dissolveRafRef.current !== null) {
+            cancelAnimationFrame(dissolveRafRef.current);
+            dissolveRafRef.current = null;
+        }
+        dissolveBusyRef.current = false;
+        dissolveStateRef.current = null;
+        setSubtitleOverride(null);
+        resetVideoInlineStyles();
+    }, [resetVideoInlineStyles]);
+
     const stopAll = useCallback(() => {
+        cancelDissolve();
         videoRefA.current?.pause();
         videoRefB.current?.pause();
         voiceRef.current?.pause();
+        voiceShouldPlayRef.current = false;
+        voiceTargetRef.current = null;
         if (bgmRef.current) {
             bgmRef.current.pause();
             bgmRef.current.volume = baseBgmVolume;
         }
         setPlaying(false);
-    }, [baseBgmVolume]);
+    }, [baseBgmVolume, cancelDissolve]);
 
     // Keep first clip & next standby clip preloaded so shot transitions never flash black
     useEffect(() => {
@@ -162,6 +393,8 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
 
     const startItem = useCallback(
         (idx: number, autoPlay: boolean) => {
+            cancelDissolve();
+            if (autoPlay) ensureVoiceAudioGraph();
             const target = items[idx];
             if (!target) {
                 stopAll();
@@ -204,17 +437,12 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
             const upcomingSlot: 0 | 1 = nextSlot === 0 ? 1 : 0;
             preloadSlot(upcomingSlot, items[idx + 1]);
 
-            const vo = voiceRef.current;
-            if (vo) {
-                if (target.voiceUrl) {
-                    vo.pause();
-                    vo.src = target.voiceUrl;
-                    vo.load();
-                } else {
-                    vo.pause();
-                    vo.removeAttribute("src");
-                }
-            }
+            resetVideoInlineStyles();
+            // 配音初始位置按全局时间轴求交集：未到开口时刻保持暂停，等 tick 推进到开口时刻再干净起播
+            updateVoiceTargetAtGlobal(target.globalStart);
+            voiceShouldPlayRef.current = autoPlay;
+            syncVoiceNow();
+
             const bgm = bgmRef.current;
             if (bgm && bgmUrl) {
                 bgm.volume = dramaBgmGainAt(target.globalStart, duckIntervals, baseBgmVolume);
@@ -228,11 +456,12 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                 }
             }
         },
-        [baseBgmVolume, bgmUrl, duckIntervals, getVideoEl, items, preloadSlot, stopAll],
+        [baseBgmVolume, bgmUrl, cancelDissolve, duckIntervals, ensureVoiceAudioGraph, getVideoEl, items, preloadSlot, resetVideoInlineStyles, stopAll, syncVoiceNow, updateVoiceTargetAtGlobal],
     );
 
     const handleTogglePlay = () => {
         if (!items.length) return;
+        ensureVoiceAudioGraph();
         if (playing) {
             stopAll();
         } else {
@@ -243,9 +472,79 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
 
     const handleRestart = () => {
         if (!items.length) return;
+        ensureVoiceAudioGraph();
         setPlaying(true);
         startItem(0, true);
     };
+
+    // 与导出 (1-p)*A + p*B 完全一致的叠化：B 放在上层 zIndex=20、opacity 从 0→1 叠在 A 上；
+    // 收尾只做状态交接，绝不把 nextEl.currentTime 倒回 trimStart 重播前 0.35s。
+    const beginCrossDissolve = useCallback(
+        (nextIdx: number, curSlot: 0 | 1, curEl: HTMLVideoElement, curItem: TimelineItem, fadeSec: number) => {
+            const next = items[nextIdx];
+            const standbySlot: 0 | 1 = curSlot === 0 ? 1 : 0;
+            const nextEl = getVideoEl(standbySlot);
+            if (!next || !nextEl || fadeSec <= 0) return;
+            ensureVoiceAudioGraph();
+            dissolveBusyRef.current = true;
+            dissolveStateRef.current = { nextIdx, p: 0 };
+            setSubtitleOverride(null);
+
+            nextEl.pause();
+            if (nextEl.getAttribute("data-src") !== next.videoUrl) {
+                nextEl.src = next.videoUrl;
+                nextEl.setAttribute("data-src", next.videoUrl);
+            }
+            nextEl.muted = next.muteOriginal;
+            nextEl.volume = next.voiceUrl && !next.muteOriginal ? 0.28 : 1;
+            try {
+                nextEl.currentTime = next.trimStart;
+            } catch {
+                // seek on metadata
+            }
+            nextEl.style.zIndex = "20";
+            curEl.style.zIndex = "10";
+            nextEl.style.opacity = "0";
+            curEl.style.opacity = "1";
+            void nextEl.play().catch(() => undefined);
+
+            const t0 = performance.now();
+            const step = (now: number) => {
+                if (!dissolveBusyRef.current) return;
+                const p = Math.min(1, Math.max(0, (now - t0) / (fadeSec * 1000)));
+                dissolveStateRef.current = { nextIdx, p };
+                nextEl.style.opacity = String(p);
+                curEl.style.opacity = "1";
+                if (p >= 0.5) {
+                    setSubtitleOverride((prev) => (prev && prev.idx === nextIdx ? prev : { idx: nextIdx, sourceSec: nextEl.currentTime }));
+                }
+                const curT = curEl.currentTime;
+                setClipRelTime(Math.max(0, Math.min(curItem.duration, curT - curItem.trimStart)));
+                if (p < 1) {
+                    dissolveRafRef.current = requestAnimationFrame(step);
+                    return;
+                }
+                dissolveRafRef.current = null;
+                dissolveBusyRef.current = false;
+                dissolveStateRef.current = null;
+                curEl.pause();
+                curEl.style.opacity = "0";
+                curEl.style.zIndex = "0";
+                curEl.volume = curItem.voiceUrl && !curItem.muteOriginal ? 0.28 : 1;
+                nextEl.style.opacity = "1";
+                nextEl.volume = next.voiceUrl && !next.muteOriginal ? 0.28 : 1;
+                nextEl.style.zIndex = "10";
+                setSubtitleOverride(null);
+                activeSlotRef.current = standbySlot;
+                setActiveSlot(standbySlot);
+                setActiveIdx(nextIdx);
+                setClipRelTime(Math.max(0, nextEl.currentTime - next.trimStart));
+                preloadSlot(standbySlot === 0 ? 1 : 0, items[nextIdx + 1]);
+            };
+            dissolveRafRef.current = requestAnimationFrame(step);
+        },
+        [ensureVoiceAudioGraph, getVideoEl, items, preloadSlot],
+    );
 
     useEffect(() => {
         if (!playing || !currentItem) return;
@@ -253,25 +552,45 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
         if (!vid) return;
         let frame = 0;
         let lastTick = -1;
+        const nextItem = items[clampedActiveIdx + 1];
         const tick = () => {
             if (activeSlotRef.current !== activeSlot || vid.getAttribute("data-src") !== currentItem.videoUrl) return;
+            if (dissolveBusyRef.current) {
+                const st = dissolveStateRef.current;
+                if (st) {
+                    const nextEl = getVideoEl(activeSlot === 0 ? 1 : 0);
+                    const nextIt = items[st.nextIdx];
+                    if (nextEl && nextIt) {
+                        nextEl.volume = Math.min(1, (nextIt.voiceUrl ? 0.28 : 1) * Math.sin(st.p * Math.PI * 0.5));
+                        vid.volume = Math.min(1, (currentItem.voiceUrl ? 0.28 : 1) * Math.cos(st.p * Math.PI * 0.5));
+                    }
+                }
+                const gNow = currentItem.globalStart + (vid.currentTime - currentItem.trimStart);
+                voiceShouldPlayRef.current = !vid.paused || dissolveBusyRef.current;
+                updateVoiceTargetAtGlobal(gNow);
+                syncVoiceNow();
+                if (bgmRef.current && bgmUrl) {
+                    bgmRef.current.volume = dramaBgmGainAt(gNow, duckIntervals, baseBgmVolume);
+                }
+                frame = requestAnimationFrame(tick);
+                return;
+            }
             const t = vid.currentTime;
+            const fadeOv = nextItem ? overlaps[clampedActiveIdx + 1] || 0 : 0;
+            if (nextItem && fadeOv > 0 && t >= currentItem.trimEnd - fadeOv) {
+                beginCrossDissolve(clampedActiveIdx + 1, activeSlot, vid, currentItem, fadeOv);
+                frame = requestAnimationFrame(tick);
+                return;
+            }
             if (t >= currentItem.trimEnd - 0.015) {
                 if (clampedActiveIdx + 1 < items.length) startItem(clampedActiveIdx + 1, true);
                 else stopAll();
                 return;
             }
-            const vo = voiceRef.current;
-            if (vo && currentItem.voiceUrl) {
-                const pos = t - (currentItem.shot.dialogueStartSec || 0);
-                if (vid.paused || vid.readyState < 3 || pos < 0 || pos >= vo.duration) {
-                    if (!vo.paused) vo.pause();
-                } else if (vo.readyState >= 1 && !vo.error) {
-                    if (Math.abs(vo.currentTime - pos) > 0.12) vo.currentTime = pos;
-                    if (vo.paused && !vo.ended) void vo.play().catch(() => undefined);
-                }
-            }
+            voiceShouldPlayRef.current = !vid.paused && vid.readyState >= 2;
             const globalNow = currentItem.globalStart + (t - currentItem.trimStart);
+            updateVoiceTargetAtGlobal(globalNow);
+            syncVoiceNow();
             if (bgmRef.current && bgmUrl) {
                 bgmRef.current.volume = dramaBgmGainAt(globalNow, duckIntervals, baseBgmVolume);
             }
@@ -286,10 +605,10 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
             cancelAnimationFrame(frame);
             if (bgmRef.current) bgmRef.current.volume = baseBgmVolume;
         };
-    }, [playing, currentItem, activeSlot, getVideoEl, clampedActiveIdx, items.length, startItem, stopAll, bgmUrl, baseBgmVolume, duckIntervals]);
+    }, [playing, currentItem, activeSlot, getVideoEl, clampedActiveIdx, items, overlaps, startItem, stopAll, bgmUrl, baseBgmVolume, duckIntervals, beginCrossDissolve, syncVoiceNow, updateVoiceTargetAtGlobal]);
 
     const handleSlotEnded = (slot: 0 | 1) => {
-        if (slot !== activeSlotRef.current || !playing) return;
+        if (slot !== activeSlotRef.current || !playing || dissolveBusyRef.current) return;
         if (clampedActiveIdx + 1 < items.length) {
             startItem(clampedActiveIdx + 1, true);
         } else {
@@ -297,7 +616,9 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
         }
     };
 
-    const activeSubtitleText = currentItem ? subtitleAtTime(currentItem.shot.subtitles, currentItem.trimStart + clipRelTime) : "";
+    const subtitleItem = subtitleOverride && items[subtitleOverride.idx] ? items[subtitleOverride.idx] : currentItem;
+    const subtitleSourceSec = subtitleOverride ? subtitleOverride.sourceSec : currentItem ? currentItem.trimStart + clipRelTime : 0;
+    const activeSubtitleText = subtitleItem ? subtitleAtTime(subtitleItem.shot.subtitles, subtitleSourceSec) : "";
     const globalCurrentSec = currentItem ? currentItem.globalStart + clipRelTime : 0;
 
     const handleExportMp4 = async () => {
@@ -309,23 +630,48 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
             message.error("当前浏览器不支持 WebCodecs 本地硬件合成，请升级到最新版 Chrome / Edge / Safari");
             return;
         }
+        for (const item of items) {
+            const mode = item.shot.audioMode || project.voiceMode || "native";
+            if (item.shot.dialogue.trim() && mode === "tts" && !item.voiceUrl) {
+                message.error(`第 ${item.shot.sortOrder} 镜「${item.shot.title}」有台词但缺少配音音频，请先生成配音（或切换为原声）后再导出，避免导出无声对白片`);
+                return;
+            }
+        }
+        const playedIds = new Set(items.map((i) => i.shot.id));
+        const skippedOrders = sortedShots.filter((s) => !playedIds.has(s.id)).map((s) => s.sortOrder);
+        if (skippedOrders.length > 0) {
+            const confirmed = await new Promise<boolean>((resolve) => {
+                modal.confirm({
+                    title: "部分分镜尚未拍出，导出会跳接跳过",
+                    content: `第 ${skippedOrders.join("、")} 镜尚未生成视频，导出将在已拍镜头之间直接衔接跳过这些镜头（不会用黑底字幕补齐）。确定只导出已拍的 ${items.length} 镜吗？`,
+                    okText: "只导出已拍镜头",
+                    cancelText: "取消",
+                    onOk: () => resolve(true),
+                    onCancel: () => resolve(false),
+                });
+            });
+            if (!confirmed) return;
+        }
         stopAll();
         const controller = new AbortController();
         abortRef.current = controller;
         setExporting(true);
         setExportPercent(0);
-        setExportText("准备本地合成...");
+        setExportText("正在核对最新分镜状态...");
 
         try {
-            if (!draft) {
-                const latest = await fetchDramaEpisodeDetail(episode.id);
-                if (
-                    latest.episode.status === "running" ||
-                    latest.episode.passedShotCount !== items.length ||
-                    latest.shots.length !== items.length ||
-                    latest.shots.some((s, i) => s.id !== items[i].shot.id || s.updatedAt !== items[i].shot.updatedAt || s.inspectStatus !== "passed")
-                ) {
-                    throw new Error("分镜版本或质检结果已变化，请刷新后再导出成片");
+            const latest = await fetchDramaEpisodeDetail(episode.id);
+            if (latest.episode.status === "running") {
+                throw new Error("剧集仍在拍摄中，请等待当前批次完成后再导出");
+            }
+            if (latest.shots.length !== shots.length) {
+                throw new Error("分镜镜头数已变化，请刷新页面后再导出");
+            }
+            const latestById = new Map(latest.shots.map((s) => [s.id, s]));
+            for (const item of items) {
+                const ls = latestById.get(item.shot.id);
+                if (!ls || !ls.videoStorageKey || ls.videoStorageKey !== item.shot.videoStorageKey || ls.updatedAt !== item.shot.updatedAt) {
+                    throw new Error(`第 ${item.shot.sortOrder} 镜的素材、裁切或字幕刚刚更新，请等待页面刷新后重试导出`);
                 }
             }
             const clips: BrowserComposeClip[] = items.map((item) => ({
@@ -337,7 +683,9 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                 muteOriginal: item.muteOriginal,
                 voiceUrl: item.voiceUrl,
                 voiceStartSec: item.shot.dialogueStartSec,
-                requireDialogue: !draft && Boolean(item.shot.dialogue.trim()),
+                voiceDurationSec: item.shot.audioDurationMs ? item.shot.audioDurationMs / 1000 : undefined,
+                requireDialogue: Boolean(item.shot.dialogue.trim()),
+                dialogue: item.shot.dialogue,
                 subtitles: item.shot.subtitles || [],
             }));
             const result = await composeVideosInBrowser({
@@ -345,6 +693,7 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                 aspectRatio: project.aspectRatio || "9:16",
                 resolution: project.resolution || "720p",
                 transition: episode.transition || "cut",
+                canOverlap,
                 bgmUrl: bgmUrl || undefined,
                 bgmVolume: episode.bgmVolume ?? 0.22,
                 bgmDuckIntervals: duckIntervals,
@@ -354,10 +703,12 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                     setExportText(p.message);
                 },
             });
-            const fileName = `${project.title || "漫剧"}-${episode.title || "成片"}${draft ? "-草稿" : ""}.mp4`;
+            const fileName = `${project.title || "漫剧"}-${episode.title || "成片"}${incompleteShots ? "-已拍部分" : ""}.mp4`;
             saveAs(result.blob, fileName);
             setLastExport({ url: URL.createObjectURL(result.blob), name: fileName });
-            message.success(`${draft ? "草稿" : "成片"}合成完成（${result.durationSec.toFixed(1)}s），已开始下载 MP4`);
+            const skippedTip = skippedOrders.length > 0 ? `（已跳过第 ${skippedOrders.join("、")} 镜）` : "";
+            message.success(`${incompleteShots ? "已拍部分" : "成片"}合成完成（${result.durationSec.toFixed(1)}s）${skippedTip}，已开始下载 MP4`, 5);
+            if (result.warnings?.length) message.warning(result.warnings.join("；"), 6);
         } catch (error) {
             const msg = error instanceof Error ? error.message : "本地合成失败";
             if (msg.includes("已取消")) message.info(msg);
@@ -373,6 +724,38 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
     };
 
     const isPortrait = (project.aspectRatio || "9:16") === "9:16" || project.aspectRatio === "3:4";
+    const ratioParts = (project.aspectRatio || "9:16").split(":").map(Number);
+    const aspectVal = ratioParts.length === 2 && ratioParts[0] > 0 && ratioParts[1] > 0 ? ratioParts[0] / ratioParts[1] : 9 / 16;
+    const renderedVideoW = frameBoxSize.w > 0 && frameBoxSize.h > 0 ? Math.min(frameBoxSize.w, frameBoxSize.h * aspectVal) : frameBoxSize.w || 180;
+    const renderedVideoH = frameBoxSize.w > 0 && frameBoxSize.h > 0 ? Math.min(frameBoxSize.h, frameBoxSize.w / aspectVal) : renderedVideoW / aspectVal;
+    const composeSize = useMemo(
+        () => resolveComposeOutputSize(project.aspectRatio || "9:16", project.resolution || "720p"),
+        [project.aspectRatio, project.resolution],
+    );
+    const subtitleDisplay = useMemo(
+        () => computeDramaSubtitleLayout(activeSubtitleText, composeSize.width, composeSize.height),
+        [activeSubtitleText, composeSize.width, composeSize.height],
+    );
+    // 预览与导出共用同一套画布布局，按渲染视频尺寸与导出画布尺寸的比例等比缩放（竖屏横屏字号比例恒为 1）
+    const previewScale = renderedVideoW / composeSize.width;
+    const previewFontPx = Math.max(4, subtitleDisplay.fontSizePx * previewScale);
+    const lineHeightPx = subtitleDisplay.stepPx * previewScale;
+    const letterboxBottom = Math.max(0, ((frameBoxSize.h || 0) - renderedVideoH) / 2);
+    const baselineBottomGap = (composeSize.height - subtitleDisplay.bottomY) * previewScale + letterboxBottom;
+    // CSS 行盒底部到字形基线的距离约为 lineHeight/2 - 0.38*fontSize，换算后让预览基线精确落在导出的 bottomY 对应位置
+    const previewBottomPx = Math.max(2, baselineBottomGap - lineHeightPx / 2 + 0.38 * previewFontPx);
+    const strokePx = Math.max(1.2, subtitleDisplay.borderW * previewScale).toFixed(2);
+    const previewTextStroke = [
+        `${strokePx}px 0 0 rgba(0,0,0,0.92)`,
+        `-${strokePx}px 0 0 rgba(0,0,0,0.92)`,
+        `0 ${strokePx}px 0 rgba(0,0,0,0.92)`,
+        `0 -${strokePx}px 0 rgba(0,0,0,0.92)`,
+        `${strokePx}px ${strokePx}px 0 rgba(0,0,0,0.92)`,
+        `-${strokePx}px ${strokePx}px 0 rgba(0,0,0,0.92)`,
+        `${strokePx}px -${strokePx}px 0 rgba(0,0,0,0.92)`,
+        `-${strokePx}px -${strokePx}px 0 rgba(0,0,0,0.92)`,
+        "0 2px 5px rgba(0,0,0,0.5)",
+    ].join(", ");
 
     return (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -381,7 +764,7 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                 <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-foreground">整集无缝连播</span>
                     <div className="flex items-center gap-1.5">
-                        <Tag color={draft ? "warning" : "success"} className="!mr-0">
+                        <Tag color={incompleteShots ? "default" : passed === shots.length ? "success" : "processing"} className="!mr-0">
                             通过 {passed}/{shots.length}
                         </Tag>
                         {totalDuration > 0 ? (
@@ -395,7 +778,7 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                 {items.length > 0 && currentItem ? (
                     <>
                         <div className="relative overflow-hidden rounded-xl border border-border bg-black">
-                            <div className={cn("relative mx-auto w-full", isPortrait ? "h-[min(320px,38vh)]" : "aspect-video max-h-[38vh]")}>
+                            <div ref={frameBoxRef} className={cn("relative mx-auto w-full overflow-hidden", isPortrait ? "h-[min(460px,52vh)]" : "aspect-video max-h-[52vh]")}>
                                 <video
                                     ref={videoRefA}
                                     playsInline
@@ -412,22 +795,23 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                                     onClick={handleTogglePlay}
                                     className={cn("absolute inset-0 h-full w-full cursor-pointer object-contain", activeSlot === 1 ? "z-10 opacity-100" : "pointer-events-none z-0 opacity-0")}
                                 />
+                                {activeSubtitleText ? (
+                                    <div className="pointer-events-none absolute inset-x-0 flex justify-center px-2" style={{ bottom: `${previewBottomPx.toFixed(2)}px`, zIndex: 30 }}>
+                                        <span
+                                            className="whitespace-pre-line text-center font-bold text-white"
+                                            style={{
+                                                fontSize: `${previewFontPx.toFixed(2)}px`,
+                                                lineHeight: `${lineHeightPx.toFixed(2)}px`,
+                                                textShadow: previewTextStroke,
+                                            }}
+                                        >
+                                            {subtitleDisplay.lines.join("\n")}
+                                        </span>
+                                    </div>
+                                ) : null}
                             </div>
                             <audio ref={voiceRef} preload="auto" />
                             {bgmUrl ? <audio ref={bgmRef} src={bgmUrl} loop preload="auto" /> : null}
-
-                            {activeSubtitleText ? (
-                                <div className="pointer-events-none absolute inset-x-3 bottom-8 flex justify-center">
-                                    <span
-                                        className="whitespace-pre-line text-center text-sm font-bold leading-snug text-white"
-                                        style={{
-                                            textShadow: "0 0 4px rgba(0,0,0,0.95), 0 2px 6px rgba(0,0,0,0.95), 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000",
-                                        }}
-                                    >
-                                        {wrapSubtitleLines(activeSubtitleText, isPortrait).join("\n")}
-                                    </span>
-                                </div>
-                            ) : null}
 
                             <div className="flex items-center justify-between gap-2 bg-black/75 px-3 py-1.5 text-[11px] text-white">
                                 <div className="flex items-center gap-1.5">
@@ -441,13 +825,27 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                                         {formatClock(globalCurrentSec)} / {formatClock(totalDuration)}
                                     </span>
                                 </div>
-                                <span className="truncate opacity-80">
-                                    #{currentItem.shot.sortOrder} {currentItem.shot.title}
-                                </span>
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                    <span className="truncate opacity-80">
+                                        #{currentItem.shot.sortOrder} {currentItem.shot.title}
+                                    </span>
+                                    {onSelectShot ? (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                if (playing) stopAll();
+                                                onSelectShot(currentItem.shot.id);
+                                            }}
+                                            className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-white/75 hover:bg-white/10 hover:text-white"
+                                        >
+                                            <span className="text-[11px] leading-none">精调本镜</span>
+                                        </button>
+                                    ) : null}
+                                </div>
                             </div>
                         </div>
 
-                        {/* Multi-Shot Segmented Scrubber */}
+                        {/* Multi-Shot Segmented Scrubber：点击只跳连播位置，不切换右栏 Tab 打断播放 */}
                         <div className="flex items-center gap-1">
                             {items.map((item, idx) => {
                                 const active = idx === clampedActiveIdx;
@@ -458,8 +856,8 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                                         type="button"
                                         style={{ flexGrow: flexWeight }}
                                         onClick={() => {
+                                            ensureVoiceAudioGraph();
                                             startItem(idx, playing);
-                                            onSelectShot?.(item.shot.id);
                                         }}
                                         title={`#${item.shot.sortOrder} ${item.shot.title} (${item.duration.toFixed(1)}s)`}
                                         className={cn("h-2 cursor-pointer rounded-full transition", active ? "bg-primary" : idx < clampedActiveIdx ? "bg-primary/45" : "bg-muted-foreground/25 hover:bg-primary/60")}
@@ -476,7 +874,18 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                     </div>
                 )}
 
-                {draft && items.length > 0 ? <span className="text-[11px] text-muted-foreground">当前为草稿预览，仅包含已拍镜头；未通过质检的内容请先复核。</span> : null}
+                {hasContinuationHardCut ? (
+                    <span className="text-[11px] text-muted-foreground">柔缓淡变已开启；尾帧接力镜头边界自动保持硬切，避免连续动作叠出重影。</span>
+                ) : null}
+                {incompleteShots && items.length > 0 ? (
+                    <span className="text-[11px] text-muted-foreground">
+                        尚未拍齐全部镜头（已拍 {items.length}/{shots.length} 镜），当前仅含已拍镜头；补齐后即可导出完整成片。
+                    </span>
+                ) : inspectIncomplete ? (
+                    <span className="text-[11px] text-muted-foreground">
+                        全部 {shots.length} 镜均已拍出；画面视觉质检通过 {passed}/{shots.length}，可先预览确认后直接导出成片。
+                    </span>
+                ) : null}
             </div>
 
             {/* Middle Single Scroll Area */}
@@ -498,7 +907,7 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                     <>
                         <div className="flex items-center gap-2">
                             <Button type="primary" block icon={<Download className="size-3.5" />} disabled={!items.length} onClick={() => void handleExportMp4()}>
-                                {draft ? "导出草稿 MP4" : "导出成片 MP4"}
+                                {incompleteShots ? "导出已拍镜头 MP4" : "导出成片 MP4"}
                             </Button>
                             {lastExport ? (
                                 <a href={lastExport.url} download={lastExport.name} className="shrink-0">

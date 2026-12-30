@@ -113,12 +113,17 @@ func resolveDramaVisionModels(userID, preferredText string, settings model.Publi
 	seen := map[string]bool{}
 	add := func(id string) {
 		id = strings.TrimSpace(id)
-		if id != "" && !seen[id] {
-			seen[id] = true
-			candidates = append(candidates, id)
+		if id == "" || seen[id] || dramaVisionModelScore(id) == 0 {
+			return
 		}
+		// 已删除/停用的自定义 BYOK 模型绝不能进入候选（否则首候选必挂或首轮即中断）
+		if IsUserTextModelID(id) && !slices.Contains(ListEnabledUserProviderModels(userID, "text"), id) {
+			return
+		}
+		seen[id] = true
+		candidates = append(candidates, id)
 	}
-	add(preferredText)
+	add(resolveAvailableModalityModel(userID, settings, "text", preferredText))
 	for _, item := range settings.ModelChannel.Models {
 		if item.Enabled && item.Modality == "text" && (len(settings.ModelChannel.AvailableModels) == 0 || slices.Contains(settings.ModelChannel.AvailableModels, item.ID)) {
 			add(item.ID)
@@ -168,14 +173,35 @@ func resolveDramaModels(user model.AuthUser, project model.DramaProject) (resolv
 		return ""
 	}
 	audioModel := resolveAvailableModalityModel(user.ID, settings, "audio", project.AudioModel, prefAI["audioModel"], firstPublic("audio"), FirstEnabledUserProviderModel(user.ID, "audio"))
-	textModel := firstPricingNonEmpty(strings.TrimSpace(project.TextModel), strings.TrimSpace(prefAI["textModel"]), firstPublic("text"), FirstEnabledUserProviderModel(user.ID, "text"))
+	// 项目里保存的模型若已被删除/停用（尤其是自定义 BYOK 文本模型），自动回退到当前仍可用模型，避免拆镜/编剧/视觉候选整条链被毒化。
+	textModel := resolveAvailableModalityModel(user.ID, settings, "text",
+		strings.TrimSpace(project.TextModel), strings.TrimSpace(prefAI["textModel"]), firstPublic("text"), FirstEnabledUserProviderModel(user.ID, "text"))
+	if textModel == "" {
+		// 防御：部分部署公共池 Models 列表为空但 AvailableModels 有值时，仍允许偏好非 BYOK 文本模型
+		for _, cand := range []string{strings.TrimSpace(project.TextModel), strings.TrimSpace(prefAI["textModel"])} {
+			if cand != "" && !IsUserTextModelID(cand) && (len(settings.ModelChannel.Models) > 0 || slices.Contains(settings.ModelChannel.AvailableModels, cand)) {
+				textModel = cand
+				break
+			}
+		}
+	}
 	visionModel, visionFallback := resolveDramaVisionModels(user.ID, textModel, settings)
+	imageModel := resolveAvailableModalityModel(user.ID, settings, "image",
+		strings.TrimSpace(project.ImageModel), strings.TrimSpace(prefAI["imageModel"]), strings.TrimSpace(prefAI["model"]), firstPublic("image"), FirstEnabledUserProviderModel(user.ID, "image"))
+	if imageModel == "" {
+		imageModel = firstPricingNonEmpty(strings.TrimSpace(project.ImageModel), strings.TrimSpace(prefAI["imageModel"]))
+	}
+	videoModel := resolveAvailableModalityModel(user.ID, settings, "video",
+		strings.TrimSpace(project.VideoModel), strings.TrimSpace(prefAI["videoModel"]), firstPublic("video"), FirstEnabledUserProviderModel(user.ID, "video"))
+	if videoModel == "" {
+		videoModel = firstPricingNonEmpty(strings.TrimSpace(project.VideoModel), strings.TrimSpace(prefAI["videoModel"]))
+	}
 	res := resolvedDramaModels{
 		TextModel:           textModel,
 		VisionModel:         visionModel,
 		VisionFallbackModel: visionFallback,
-		ImageModel:          firstPricingNonEmpty(strings.TrimSpace(project.ImageModel), strings.TrimSpace(prefAI["imageModel"]), strings.TrimSpace(prefAI["model"]), firstPublic("image")),
-		VideoModel:          firstPricingNonEmpty(strings.TrimSpace(project.VideoModel), strings.TrimSpace(prefAI["videoModel"]), firstPublic("video")),
+		ImageModel:          imageModel,
+		VideoModel:          videoModel,
 		AudioModel:          audioModel,
 		AudioVoice:          firstPricingNonEmpty(strings.TrimSpace(prefAI["audioVoice"]), "alloy"),
 		Settings:            settings,
@@ -187,7 +213,10 @@ func resolveAvailableModalityModel(userID string, settings model.PublicSetting, 
 	byokModels := ListEnabledUserProviderModels(userID, modality)
 	isPublicAvailable := func(id string) bool {
 		if len(settings.ModelChannel.Models) == 0 {
-			return len(settings.ModelChannel.AvailableModels) > 0 && slices.Contains(settings.ModelChannel.AvailableModels, id)
+			if len(settings.ModelChannel.AvailableModels) == 0 {
+				return !IsUserTextModelID(id) // 未配置公共模型目录时不白名单拦截非 BYOK 模型；BYOK 仍必须校验提供方存在
+			}
+			return slices.Contains(settings.ModelChannel.AvailableModels, id)
 		}
 		for _, item := range settings.ModelChannel.Models {
 			if item.Enabled && item.Modality == modality && item.ID == id && (len(settings.ModelChannel.AvailableModels) == 0 || slices.Contains(settings.ModelChannel.AvailableModels, item.ID)) {
@@ -297,36 +326,76 @@ func dramaModelDurationRange(def model.ModelDefinition) (int, int) {
 }
 
 func isNonHumanCreatureAsset(asset model.DramaAsset) bool {
-	text := strings.ToLower(asset.Name + " " + asset.Description + " " + asset.LockPrompt)
-	if containsAny(text, "化形", "人形", "少女", "少年", "青年", "老者", "老头", "长老", "叔父", "猎户", "剑客", "弟子", "修士") && !containsAny(text, "四足", "绝不拟人", "非人", "坐骑", "战宠") {
+	text := asset.Name + " " + asset.Description + " " + asset.LockPrompt
+	if containsDramaAny(text, "化形人形", "化形成人", "人形外表") {
 		return false
 	}
-	return containsAny(text, "四足", "绝不拟人", "非人", "野猪", "坐骑", "战宠", "灵兽", "妖兽", "凶彘", "恶狼", "狼王", "猛虎", "巨龙", "异兽", "妖王真身", "黑狗", "老黄狗", "骏马")
+	if containsDramaAny(asset.LockPrompt+" "+asset.Description, "四足", "绝不拟人", "非人形", "四条腿", "四足着地") {
+		return true
+	}
+	humanMarks := []string{"男子", "女子", "壮汉", "大汉", "汉子", "修士", "剑客", "刀客", "长老", "侍卫", "武师", "统领", "人族", "人类", "弟子", "杂役", "猎户", "少女", "少年", "青年", "老者", "老头", "掌门", "姑娘", "夫人", "小姐"}
+	if containsDramaAny(text, humanMarks...) {
+		return false
+	}
+	if containsDramaAny(asset.Name+" "+asset.LockPrompt, "野猪", "灰狼", "野狼", "恶狼", "狼王", "头狼", "猛虎", "黑熊", "狮王", "黑豹", "巨蟒", "蟒蛇", "灵狐", "白狐", "狐妖", "灵兽", "妖兽", "凶兽", "异兽", "神兽", "凶彘", "黑狗", "老黄狗", "兽群") {
+		return true
+	}
+	trimmedName := strings.TrimSpace(dramaAssetShortAlias(asset.Name))
+	return len([]rune(trimmedName)) == 1 && strings.ContainsRune("狼虎熊豹狮鹰蛇龙", rune(trimmedName[0]))
 }
 
 func compileDramaAssetImagePrompt(project model.DramaProject, asset model.DramaAsset) string {
 	medium := dramaKeyframeMediumLock(project)
-	lock := strings.TrimSpace(firstPricingNonEmpty(asset.LockPrompt, asset.Description, asset.Name))
+	lock := strings.TrimSpace(dramaAssetVisualAnchor(asset, 380))
 	switch asset.Kind {
 	case model.DramaAssetKindCharacter:
 		if isNonHumanCreatureAsset(asset) {
+			if lock == "" {
+				lock = asset.Name + "自然物种体态与毛色特征"
+			}
 			return strings.TrimSpace(fmt.Sprintf(
 				"自然动物/灵兽定妆母图（单体单幅、唯一完整视角），生物：%s。外观特征锁定：%s。构图：从头顶到四肢爪部的完整侧正面站姿，四足自然着地、毛发斑纹/獠牙/角/伤疤形状与毛色固有色锁死；低饱和纯色干净背景，均匀自然光。严禁拟人化、严禁直立行走、严禁穿戴人类衣物铠甲或配饰，严禁多格多角度并排设定板。画风与材质：%s。画面干净，无任何文字、标签、编号、箭头、边框或水印。",
 				asset.Name, lock, medium,
 			))
 		}
+		lookLock := lock
+		if lookLock == "" {
+			// 纯文学身份/小传没有视觉外观词时，绝不把「护道人/落魄天才」身份标签冒充服装特征；
+			// 名字括号里的真外观特征（如「白须」）可提炼进造型描述，再规定全剧跨镜造型统一
+			parenHint := ""
+			if l, r := strings.Index(asset.Name, "（"), strings.Index(asset.Name, "）"); l >= 0 && r > l {
+				inner := asset.Name[l+len("（") : r]
+				for _, tok := range []string{"白须", "灰须", "白发", "银发", "独牙", "眼罩", "刀疤", "面具", "斗笠"} {
+					if strings.Contains(inner, tok) {
+						parenHint += tok + "、"
+					}
+				}
+			}
+			parenHint = strings.TrimRight(parenHint, "、")
+			if parenHint != "" {
+				lookLock = fmt.Sprintf("显著外观特征：%s；围绕角色出身年代设计得体且全剧跨镜统一的服装剪裁、领口结构与发型发饰，严格以本张定妆母图为准，全套剧集不得换装", parenHint)
+			} else {
+				lookLock = fmt.Sprintf("围绕角色「%s」的出身年代与身份气质设计得体且全剧跨镜统一的服装剪裁、领口结构与发型发饰，严格以本张定妆母图为准，全套剧集不得换装", asset.Name)
+			}
+		}
 		return strings.TrimSpace(fmt.Sprintf(
 			"角色视觉定妆母图（单人单幅、唯一视角、绝不拼接多视图），人物：%s。外貌与服装锁定：%s。构图：正面微侧约15度、目光平视镜头，从头顶到鞋底的全身清晰站姿（双手自然垂放不遮挡服装剪裁），人物居中约占画面高度85%%；严格锁死脸型骨点、五官比例、瞳色与瞳孔高光形状、发型外轮廓与发缝层次、发色固有色、服装领口衣褶结构与材质纹理、固定配饰位置。布光：柔和前侧主光加微弱补光，面部明暗交界干净清晰，轮廓光利落。背景：低饱和纯色无缝背景，无杂物。画风与材质媒介：%s。严禁三视图/四视图设定板、严禁正侧背并排、严禁表情差分九宫格或多格分栏、严禁第二张脸或分身双胞胎、严禁画外文字标签编号箭头尺寸线、严禁边框水印。",
-			asset.Name, lock, medium,
+			asset.Name, lookLock, medium,
 		))
 	case model.DramaAssetKindScene:
+		if lock == "" {
+			lock = dramaAssetImageLockFallback(asset)
+		}
 		return strings.TrimSpace(fmt.Sprintf(
-			"影视场景空间锚点空镜（纯空镜无人），场景：%s。环境与建筑结构锁定：%s。机位与布局：固定广角平视全景机位，严格呈现画面**从左到右**的固定陈设顺序与相对方位（明确左侧前景/左墙陈设、中央主体建筑或门窗结构、右侧陈设与远景出口位置，后续所有分镜引用本场景时保持同一左右顺序，镜像反转除外须由机位说明），前景遮挡物、中景主体空间与远景纵深层次清楚，主走位通道一目了然。光线：中性自然天光色温平光（不锁死黄昏或深夜色温，方便分镜按场次 lightingNote 重新布光），保留材质纹理与地面反射特征。画风与材质媒介：%s。画面中严禁出现任何人物、人脸、背影或人影，严禁多格拼接、平面俯视图或轴测图、文字标注与水印。",
+			"影视场景空间锚点空镜（纯空镜无人），场景：%s。环境与建筑结构锁定（严格按设定结构还原地标、建筑纵深与陈设方位，不擅自改成寺庙门楼或错位地标）：%s。机位与布局：广角平视概览机位，完整呈现空间主体地标（如中央擂台/主建筑）的四至边界、周边立柱栏杆与远景出入口的真实相对位置与前后纵深关系，前中后景层次分明、走位通道清晰。光线与季节基调：中性偏冷的均匀漫射自然光、低饱和固有色表现（不画烈日暴晒的深绿浓荫、不画强烈黄昏暖橙或黑夜蓝光，地面保持干净干燥中性状态，方便后续各分镜按 lightingNote 重新叠加黎明薄霜/雨雪/黄昏等光线氛围，但必须看清材质纹理与结构）。画风与材质媒介：%s。画面中严禁出现任何人物、人脸、背影或人影，严禁多格拼接、平面俯视图或轴测图、文字标注与水印。",
 			asset.Name, lock, medium,
 		))
 	default:
+		if lock == "" {
+			lock = dramaAssetImageLockFallback(asset)
+		}
 		return strings.TrimSpace(fmt.Sprintf(
-			"核心影视道具设定图（单件单幅、不并排多角度），道具：%s。细节锁定：%s。构图：45度微俯视单件完整特写居中，外轮廓剪影与结构比例清晰，锁死材质属性（金属/木质/布料/玉石）、表面磨损与纹样、颜色固有色与高光反射特征；中性柔和光、纯色干净背景，严禁出现手持的人手或人物半身。画风与材质媒介：%s。画面干净，无多格拼贴、无文字标签尺寸线与水印。",
+			"核心影视道具设定图（单件单幅、不并排多角度、完整展示全长不裁两端），道具：%s。结构与细节锁定（尺寸、尖端形状是否开刃、缠绕物与配色逐字还原，不擅自把钝头画成锋利枪尖）：%s。构图：45度微侧透视单件完整立放居中，外轮廓剪影与长宽比例真实清晰，锁死材质属性（金属锤痕/木质纹理/布料麻绳/玉石）、表面磨损与颜色固有色；均匀柔和的棚拍平光，浅灰白或低饱和纯色无缝干净背景（禁止深灰戏剧暗角舞台背景），严禁出现手持的人手、人物身体或支架影子。画风与材质媒介：%s。画面干净，无多格拼贴、无文字标签尺寸线与水印。",
 			asset.Name, lock, medium,
 		))
 	}
@@ -422,14 +491,18 @@ func compileDramaKeyframePrompt(project model.DramaProject, shot model.DramaShot
 
 	// ③ 空间前中后景与陈设 + 入画角色胸口朝向/头朝向/视线/四肢 + 道具锁。
 	spaceText := "空间层次：按上述景别切线呈现前中后景纵深，特写近景只保留局部背景陈设或虚化光影，不强行把全景房间所有家具塞进背景"
-	if scene, ok := assets[shot.SceneAssetID]; ok && strings.TrimSpace(scene.LockPrompt) != "" && !dramaIsCloseShot(shot) {
-		spaceText += fmt.Sprintf("；场景空间锚点（%s）：%s，保持陈设左右相对方位与参考图一致", scene.Name, truncateAgentRunes(scene.LockPrompt, 110))
+	if scene, ok := assets[shot.SceneAssetID]; ok && !dramaIsCloseShot(shot) {
+		if sceneAnchor := dramaAssetVisualAnchor(scene, 150); sceneAnchor != "" {
+			spaceText += fmt.Sprintf("；场景空间锚点（%s）：%s，建筑结构与关键陈设方位参考场景图，但时段天气与色温严格服从本镜光影锁定", scene.Name, sceneAnchor)
+		} else {
+			spaceText += fmt.Sprintf("；所属场景为「%s」，建筑结构与陈设参考场景图，但时段天气与色温严格服从本镜光影锁定", scene.Name)
+		}
 	} else if scene, ok := assets[shot.SceneAssetID]; ok {
 		spaceText += fmt.Sprintf("；所属场景为「%s」，背景局部材质与时代特征与该场景统一即可", scene.Name)
 	}
 	parts = append(parts, spaceText+"。")
 	if staging := strings.TrimSpace(shot.Staging); staging != "" {
-		parts = append(parts, "人物站位与朝向锁定（胸口身体朝向与头部转向分开严格执行，写明视线落点）："+truncateDramaClauses(staging, 180))
+		parts = append(parts, "人物站位与相对距离锁定（胸口身体朝向与头部转向分开写；人物之间的实际间距、前后遮挡关系与视角透视严格照此绘制，禁止把隔两三步的人画成相距十几米）："+truncateDramaClauses(staging, 200))
 	} else {
 		parts = append(parts, "人物站位要求：每个入画角色的站位左右顺序、胸口朝向、头部转向、视线落点与双手位置明确且互不重叠遮挡。")
 	}
@@ -438,28 +511,75 @@ func compileDramaKeyframePrompt(project model.DramaProject, shot model.DramaShot
 		chars := []string{}
 		for _, cid := range shot.CharacterAssetIDs {
 			if c, ok := assets[cid]; ok {
-				chars = append(chars, fmt.Sprintf("「%s」：%s", c.Name, truncateAgentRunes(dramaAssetRoleText(c), 130)))
+				cAnchor := dramaAssetVisualAnchor(c, 130)
+				entry := fmt.Sprintf("「%s」", c.Name)
+				refIdx := -1
+				for i, r := range refs {
+					if dramaInferRefKind(r, assets) == "character" && r.StorageKey == c.ImageStorageKey && c.ImageStorageKey != "" {
+						refIdx = i + 1
+						break
+					}
+				}
+				if refIdx > 0 {
+					entry = fmt.Sprintf("「%s」（严格对应图片%d该角色的定妆母图，完整复刻图片%d里的整套服装版型、内外袍配色、袖口长度与披风/腰带形制，严禁改色、换款或把长袍改成半披风）", c.Name, refIdx, refIdx)
+				}
+				if cAnchor != "" {
+					entry += "，文字补充锁词：" + cAnchor
+				}
+				if dramaIsGroupAsset(c) {
+					if isNonHumanCreatureAsset(c) {
+						entry += "（参考兽群毛色、体型与物种特征，本镜兽群数量、阵型与体量比例严格按动作描述画出，不机械照搬母图排布）"
+					} else {
+						entry += "（母图仅作单名成员的服装制式与装备参考，人物面容各有差异；本镜实际出场人数、阵列与间距严格按动作文字执行）"
+					}
+				}
+				chars = append(chars, entry)
 			}
 		}
-		parts = append(parts, "本帧严格出镜角色名单（只画这些人，外貌服装以定妆母图与此锁词双重锁定）："+strings.Join(chars, "；")+"。")
+		parts = append(parts, "本帧严格出镜角色名单（只画这些角色及指定数量，五官发型服装以各自定妆母图为准，文字锁词补充细节）："+strings.Join(chars, "；")+"。")
 	} else {
-		parts = append(parts, "本帧出镜角色：无人物出镜（空镜、物件或纯环境画面），严禁添加人物面部、背影或路人。")
-	}
-	// 画外音人物防闯入：旁白者不在 CharacterAssetIDs 时显式排除。
-	if shot.SpeakerAssetID != "" && !slices.Contains(shot.CharacterAssetIDs, shot.SpeakerAssetID) {
-		spName := "旁白角色"
-		if sp, ok := assets[shot.SpeakerAssetID]; ok {
-			spName = sp.Name
+		presenceText := shot.KeyframePrompt + " " + shot.VisualPrompt
+		hasPeopleInText := containsDramaAny(presenceText, "男子", "女子", "少年", "少女", "老者", "老人", "男人", "女人", "两人", "二人", "众人", "人群", "弟子", "侍卫", "师兄", "师弟", "长老", "壮汉", "老汉", "孩童", "武者", "修士", "猎户", "队人", "士兵")
+		if !hasPeopleInText {
+			for _, a := range assets {
+				if a.Kind == model.DramaAssetKindCharacter && a.Name != "" && dramaSpeakerDepictedInPrompt(a.Name, shot.KeyframePrompt, shot.VisualPrompt) {
+					hasPeopleInText = true
+					break
+				}
+			}
 		}
-		parts = append(parts, fmt.Sprintf("画外音约束：本镜有「%s」的画外音或内心独白，但此人不在画面内——严禁把%s画进画面，严禁为其添加人物轮廓、倒影或手部特写，画面内人物一律闭嘴不动嘴。", spName, spName))
-	} else if slices.Contains(shot.CharacterAssetIDs, shot.SpeakerAssetID) && shot.DialogueMode == "voiceover" {
+		if hasPeopleInText {
+			parts = append(parts, "本帧出镜人物：画面描述中涉及的人物与站位以动作文字为准自然绘出，五官服装风格与全剧画风保持统一，不凭空添加无关路人围观。")
+		} else {
+			parts = append(parts, "本帧出镜角色：无人物出镜（空镜、物件或纯环境画面），严禁添加人物面部、背影或路人。")
+		}
+	}
+	// 口型与人物在场约束：严格区分「说话人真在画面内的内心独白」与「说话人不在画面的画外音」，绝不同一句又写他面部特写又严禁画他。
+	isVoLine := strings.EqualFold(strings.TrimSpace(shot.DialogueMode), "voiceover") && strings.TrimSpace(shot.Dialogue) != ""
+	if isVoLine && shot.SpeakerAssetID != "" && !slices.Contains(shot.CharacterAssetIDs, shot.SpeakerAssetID) {
+		spName := "旁白角色"
+		if sp, ok := assets[shot.SpeakerAssetID]; ok && strings.TrimSpace(sp.Name) != "" {
+			spName = strings.TrimSpace(sp.Name)
+		}
+		if spName != "旁白角色" && dramaSpeakerDepictedInPrompt(spName, shot.KeyframePrompt, shot.VisualPrompt) {
+			parts = append(parts, fmt.Sprintf("内心独白画面口型约束：画面中「%s」本人按动作与神情表演（非开口说话），全程双唇紧闭、不张嘴、不做说话口型，画面内其余人物也一律闭嘴。", spName))
+		} else {
+			parts = append(parts, fmt.Sprintf("画外音约束：本镜有「%s」的画外音或内心独白，但此人不在画面内——严禁把%s画进画面，严禁为其添加人物轮廓、倒影或手部特写，画面内人物一律闭嘴不动嘴。", spName, spName))
+		}
+	} else if isVoLine && shot.SpeakerAssetID != "" && slices.Contains(shot.CharacterAssetIDs, shot.SpeakerAssetID) {
 		parts = append(parts, "内心独白口型约束：旁白说话者虽在本镜画面中，但此刻嘴唇自然闭合、绝不开口说话。")
+	} else if isVoLine && len(shot.CharacterAssetIDs) > 0 {
+		parts = append(parts, "旁白配音画面口型约束：本镜配画外旁白，画面中所有人物全程双唇紧闭、不做说话口型。")
 	}
 	if len(shot.PropAssetIDs) > 0 {
 		props := []string{}
 		for _, pid := range shot.PropAssetIDs {
 			if p, ok := assets[pid]; ok {
-				props = append(props, fmt.Sprintf("%s（%s）", p.Name, truncateAgentRunes(dramaAssetRoleText(p), 60)))
+				if pa := dramaAssetVisualAnchor(p, 100); pa != "" {
+					props = append(props, fmt.Sprintf("%s（%s）", p.Name, pa))
+				} else {
+					props = append(props, p.Name)
+				}
 			}
 		}
 		if len(props) > 0 {
@@ -467,18 +587,24 @@ func compileDramaKeyframePrompt(project model.DramaProject, shot model.DramaShot
 		}
 	}
 
-	// ④ 定格肌肉神态（静态、无过程词）+ 主光来向 + 画风材质媒介锁。
-	staticDesc := strings.TrimSpace(shot.KeyframePrompt)
+	// ④ 第0秒起幅定格动作与姿态 + 当前场次时段天气光影（前置强压参考图晴天色温）+ 画风材质媒介锁。
+	staticDesc := strings.TrimSpace(stripDramaSpeechQuotes(shot.KeyframePrompt))
 	if staticDesc == "" {
 		staticDesc = firstStaticMoment(shot.VisualPrompt)
 	}
-	parts = append(parts, "第0秒起幅定格动作与姿态（只画这一个瞬间，绝不画动作先后过程）："+cleanDramaStaticStart(staticDesc))
-	if perf := strings.TrimSpace(shot.Performance); perf != "" {
-		parts = append(parts, "定格神情与肌肉状态（眉眼嘴角与眼神焦点的静态紧绷感，不写情绪变化过程）："+truncateDramaClauses(perf, 100))
+	if isVoLine || strings.TrimSpace(shot.Dialogue) == "" {
+		staticDesc = dramaCleanVoiceoverVisualText(staticDesc)
 	}
 	lighting := strings.TrimSpace(shot.LightingNote)
 	if lighting != "" {
-		parts = append(parts, "当前场次主光方向与时段物理光影（强制覆盖参考图默认光线，但绝不改变人物发色瞳色与服装固有色）："+truncateDramaClauses(lighting, 80))
+		parts = append(parts, "当前场次时段、天气与光线（最高优先，必须覆盖场景参考图的原始天光与季节色温；如场景参考图是晴天烈日绿树，而此处要求黎明薄霜阴天冷光，必须画出薄霜、阴天冷青灰光线、地面冷反光，把背景植被调成低饱和冷绿，不得照搬参考图蓝天白云）："+truncateDramaClauses(lighting, 110))
+	}
+	parts = append(parts, "第0秒起幅定格动作与姿态（只画这一个瞬间，绝不画动作先后过程）："+cleanDramaStaticStart(staticDesc))
+	if perf := strings.TrimSpace(shot.Performance); perf != "" {
+		if isVoLine || strings.TrimSpace(shot.Dialogue) == "" {
+			perf = dramaCleanVoiceoverVisualText(perf)
+		}
+		parts = append(parts, "定格神情与肌肉状态（眉眼嘴角与眼神焦点的静态紧绷感，不写情绪变化过程）："+truncateDramaClauses(perf, 100))
 	}
 	parts = append(parts, "画风与媒介材质锁定："+dramaKeyframeMediumLock(project)+"。")
 
@@ -563,11 +689,11 @@ func compileDramaVideoPromptWithOptions(project model.DramaProject, shot model.D
 	speakerVoiceHint := ""
 	if sp, ok := assets[shot.SpeakerAssetID]; ok {
 		speakerName = sp.Name
-		speakerVoiceHint = strings.TrimSpace(sp.VoiceInstructions)
+		speakerVoiceHint = strings.TrimSpace(dramaStripSpeedTag(sp.VoiceInstructions))
 	} else if shot.DialogueMode != "voiceover" && len(shot.CharacterAssetIDs) > 0 {
 		if sp, ok := assets[shot.CharacterAssetIDs[0]]; ok {
 			speakerName = sp.Name
-			speakerVoiceHint = strings.TrimSpace(sp.VoiceInstructions)
+			speakerVoiceHint = strings.TrimSpace(dramaStripSpeedTag(sp.VoiceInstructions))
 		}
 	}
 	dialogue := cleanDramaDialogueText(shot.Dialogue)
@@ -589,30 +715,79 @@ func compileDramaVideoPromptWithOptions(project model.DramaProject, shot model.D
 	styleShort := dramaVideoStyleShort(project)
 	repair := dramaVisualOnlyRepairNote(opts.RepairNote)
 
-	visualBody := cleanDramaContinuousVisual(shot.VisualPrompt)
+	hasDialogueInShot := strings.TrimSpace(shot.Dialogue) != ""
+	hasKF := opts.KeyframeSeparate || slices.ContainsFunc(imgRefs, func(r dramaRefEntry) bool { return dramaInferRefKind(r, assets) == "keyframe" })
+	visualBody := stripDramaSpeechQuotes(cleanDramaContinuousVisual(shot.VisualPrompt))
+	// TTS 原片不由视频模型发声：唇形描述必须与发声模式一致（画外音闭嘴不动口，出镜贴配音唇形但不发原声）
+	if isTTS && isVoiceover {
+		visualBody = strings.NewReplacer("唇部自然开合贴合台词", "嘴唇闭合不说话", "嘴唇自然活动", "嘴唇闭合", "唇部自然开合", "嘴唇闭合").Replace(visualBody)
+	} else if isTTS && hasDialogueInShot && !isVoiceover {
+		visualBody = strings.NewReplacer("嘴唇闭合不说话", "唇部自然开合贴合台词", "全程嘴唇闭合不动口型", "唇部自然开合", "不张嘴不做说话口型", "唇部自然开合").Replace(visualBody)
+	}
+	visualBody = strings.TrimSpace(visualBody)
+	// 道具纯视觉锁词只在本镜画面动作真正提到该道具时补入，避免无关道具尺寸细节串进无关镜头
 	for _, id := range shot.PropAssetIDs {
-		if prop, ok := assets[id]; ok && !slices.ContainsFunc(imgRefs, func(ref dramaRefEntry) bool { return ref.StorageKey == prop.ImageStorageKey }) {
-			visualBody = strings.TrimSpace(visualBody + " " + prop.Name + "外观：" + truncateAgentRunes(dramaAssetRoleText(prop), 60))
+		if prop, ok := assets[id]; ok && strings.TrimSpace(prop.Name) != "" && strings.Contains(visualBody, strings.TrimSpace(prop.Name)) {
+			propAnchor := strings.TrimSpace(dramaAssetVisualAnchor(prop, 80))
+			if propAnchor != "" && !strings.Contains(visualBody, propAnchor) {
+				visualBody = strings.TrimSpace(visualBody + " " + strings.TrimSpace(prop.Name) + "为" + strings.TrimLeft(propAnchor, "，,：: "))
+			}
 		}
 	}
+	// 说话人角色自身纯视觉锚点补入（仅在没有参考图直接锁外貌时补一句，避免与参考图抢权重）
+	charAnchors := []string{}
+	for _, cid := range shot.CharacterAssetIDs {
+		if c, ok := assets[cid]; ok {
+			hasRef := slices.ContainsFunc(imgRefs, func(ref dramaRefEntry) bool { return ref.StorageKey == c.ImageStorageKey })
+			if !hasRef || dramaIsGroupAsset(c) {
+				a := dramaAssetVisualAnchor(c, 70)
+				if dramaIsGroupAsset(c) {
+					if isNonHumanCreatureAsset(c) {
+						a += "（参考兽群毛色与物种特征，本镜兽群数量与阵型严格按提示词文字执行）"
+					} else {
+						a += "（参考群体成员的服装制式与装备风格，人物面容各有差异；本镜人数与站位严格按动作描述执行）"
+					}
+				}
+				if a != "" {
+					charAnchors = append(charAnchors, c.Name+"："+a)
+				}
+			}
+		}
+	}
+	if len(charAnchors) > 0 {
+		visualBody = strings.TrimSpace(visualBody + " 外观参考：" + strings.Join(charAnchors, "；"))
+	}
 	if perf != "" {
-		visualBody = strings.TrimSpace(visualBody + " 神情细节：" + truncateDramaClauses(perf, 70))
+		perfClean := strings.TrimRight(truncateDramaClauses(perf, 70), "。；;，, ")
+		if perfClean != "" {
+			visualBody = strings.TrimSpace(visualBody + "。神情细节：" + perfClean)
+		}
 	}
 	if end := strings.TrimSpace(shot.EndState); end != "" {
-		visualBody = strings.TrimSpace(visualBody + " 收尾落幅在：" + end)
+		endClean := strings.TrimRight(truncateDramaClauses(end, 40), "。；;，, ")
+		if endClean != "" {
+			visualBody = strings.TrimRight(visualBody, "。；; ") + "。收尾落幅在：" + endClean
+		}
+	}
+	// 画外音/内心独白以及无台词纯动作镜，画面描述绝不留「张口说话/开口说道/唇部开合」等张嘴词（防默片张嘴对空气说话）
+	if isVoiceover || !hasDialogueInShot {
+		visualBody = dramaCleanVoiceoverVisualText(visualBody)
 	}
 
 	repairLead := ""
 	if repair != "" {
-		repairLead = "画面重点修正（仅修画面动作与质感，不改变台词内容）：" + repair + "。"
+		repairLead = "画面重点修正（仅修画面动作与质感，不改变台词内容）：" + strings.TrimRight(repair, "。；; ") + "。"
 	}
 	if staging != "" {
-		repairLead += "站位与朝向：" + truncateDramaClauses(staging, 90) + "。"
+		stagingClean := strings.TrimRight(truncateDramaClauses(staging, 90), "。；;，, ")
+		if isVoiceover || !hasDialogueInShot {
+			stagingClean = dramaCleanVoiceoverVisualText(stagingClean)
+		}
+		if stagingClean != "" {
+			repairLead += "站位与朝向：" + stagingClean + "。"
+		}
 	}
-	voiceTag := ""
-	if speakerVoiceHint != "" {
-		voiceTag = "（声线锁定：" + truncateAgentRunes(speakerVoiceHint, 36) + "）"
-	}
+	voiceTag := dramaVoiceToneTag(speakerVoiceHint)
 
 	switch family {
 	case "seedance":
@@ -660,9 +835,12 @@ func compileDramaVideoPromptWithOptions(project model.DramaProject, shot model.D
 			} else {
 				tail = append(tail, fmt.Sprintf("{%s用中文说：“%s”}", firstPricingNonEmpty(speakerName, "角色"), dialogue))
 			}
+			if voiceTag != "" {
+				tail = append(tail, strings.TrimRight(voiceTag, "）")+"，仅作说话音色参考）")
+			}
 			tail = append(tail, "其余出镜人物闭嘴倾听不抢话，环境声与动作音效贴合画面"+dramaSoundSuffix(sound)+"。")
 		} else if isTTS {
-			tail = append(tail, "原片只保留真实环境声与动作音效"+dramaSoundSuffix(sound)+"，禁止生成任何人声、旁白与口型发声。")
+			tail = append(tail, "原片只保留真实环境声与动作音效"+dramaSoundSuffix(sound)+"，禁止生成任何人声与旁白语音。")
 		} else {
 			tail = append(tail, "纯动作无对白镜，只保留自然真实的环境声与动作音效"+dramaSoundSuffix(sound)+"。")
 		}
@@ -683,7 +861,7 @@ func compileDramaVideoPromptWithOptions(project model.DramaProject, shot model.D
 			case "scene":
 				roles = append(roles, fmt.Sprintf("- @image%d: locks architecture and left-to-right layout of scene \"%s\" only; ignore its lighting and camera distance.", i+1, firstPricingNonEmpty(r.Name, r.Role)))
 			case "prop":
-				roles = append(roles, fmt.Sprintf("- @image%d: locks shape, material and color of prop \"%s\" only.", i+1, firstPricingNonEmpty(r.Name, r.Role)))
+				roles = append(roles, fmt.Sprintf("- @image%d: locks shape, blade/blunt state, material and color of prop \"%s\" only.", i+1, firstPricingNonEmpty(r.Name, r.Role)))
 			default:
 				name := firstPricingNonEmpty(r.Name, r.Role)
 				roles = append(roles, fmt.Sprintf("- @image%d: locks face, hairstyle, hair color and costume of \"%s\"（只锁外貌服装，不参考姿势构图）", i+1, name))
@@ -701,7 +879,11 @@ func compileDramaVideoPromptWithOptions(project model.DramaProject, shot model.D
 		sections = append(sections, overall)
 
 		seq := cleanDramaContinuousVisual(visualBody)
-		seq = "Begin directly from the opening keyframe pose without any jump cut. " + seq
+		if hasKF || opts.KeyframeSeparate {
+			seq = "Begin directly from the opening keyframe pose without any jump cut. " + seq
+		} else {
+			seq = "Begin directly from the described starting staging and pose. " + seq
+		}
 		if isVoiceover && speakNative {
 			seq = dramaVoiceoverRule(shot) + seq
 		}
@@ -734,45 +916,74 @@ func compileDramaVideoPromptWithOptions(project model.DramaProject, shot model.D
 
 	case "muse":
 		head := []string{}
-		if len(imgRefs) > 0 {
-			refDesc := make([]string, 0, len(imgRefs))
-			for i, r := range imgRefs {
-				refDesc = append(refDesc, fmt.Sprintf("图%d为%s", i+1, r.Role))
-			}
-			head = append(head, "参考图约束："+strings.Join(refDesc, "，")+"，严格保持人物相貌服装与场景结构一致，绝不把未出镜角色画入画面。")
-		}
-		shotSpec := fmt.Sprintf("本镜时长 %d 秒，画幅 %s，景别为%s，机位%s，全程单一连续镜头不切镜。", durationSec, firstPricingNonEmpty(project.AspectRatio, "9:16"), ss, angle)
-		if c := strings.TrimSpace(shot.CameraMove); c != "" {
-			shotSpec += "运镜：" + c + "。"
+		if hasKF {
+			head = append(head, "DIRECTOR_KF_ANCHOR_V1首帧指令：从附带的第 1 张图片（本镜开场首帧）的画面直接开始运动，保持首帧的构图、景别远近、人物位置、姿态与手持道具作为第 0 秒起点，其余附件仅作人物外观与道具细节参考。")
 		} else {
-			shotSpec += "运镜：" + motion + "。"
+			// 网关 Muse 客户端通过 DIRECTOR_REF_ONLY_V1 显式识别「纯参考图、不绑首帧」（即便用户返修备注里写了「首帧」二字也不误判）
+			head = append(head, "DIRECTOR_REF_ONLY_V1开场画面搭建说明：参考图仅用于锁定角色长相服装、道具形制与场景空间结构（立绘与设定参考图不是剧情开场画面，严禁照搬其白底背景与站姿构图），请严格按照下文景别、机位、人物站位与动作起势描述搭建剧情第 0 秒开场画面。")
 		}
+		if len(imgRefs) > 1 {
+			refDesc := make([]string, 0, len(imgRefs)-1)
+			for i := 1; i < len(imgRefs); i++ {
+				r := imgRefs[i]
+				role := r.Role
+				if r.Kind == "prop" || strings.Contains(role, "道具") {
+					role = r.Name + "道具形状材质外观参考"
+				}
+				refDesc = append(refDesc, fmt.Sprintf("图%d为%s", i+1, role))
+			}
+			if hasKF {
+				head = append(head, "外观参考说明："+strings.Join(refDesc, "，")+"，仅用来锁定人物相貌服装与道具形状，不改变第 1 张首帧图的构图与景别；画面里只出现首帧和动作描述中该出现的人物。")
+			} else {
+				head = append(head, "外观参考说明："+strings.Join(refDesc, "，")+"，仅用来锁定人物相貌服装与道具形状，不改变上述剧情开场构图与景别；画面里只出现动作描述中该出现的人物。")
+			}
+		}
+		shotSpec := fmt.Sprintf("本镜时长 %d 秒，画幅 %s，景别为%s，拍摄角度%s，全程单一连续镜头一镜到底。", durationSec, firstPricingNonEmpty(project.AspectRatio, "9:16"), ss, angle)
+		cleanMotion := cleanDramaCameraMoveText(shot.CameraMove)
+		shotSpec += "运镜：" + cleanMotion + "（运镜保持平稳单一，始终跟随同一画面主体）。"
 		head = append(head, shotSpec)
 		if lighting != "" {
-			head = append(head, "时段与光影锁定（全程严格统一，不得跳变昼夜色温）："+lighting+"。")
+			head = append(head, "时段与光影锁定（全程统一的光源方向、天气与色温，覆盖参考图默认光线）："+strings.TrimRight(lighting, "。；;，,")+"。")
+		}
+		// 动作分段时间表：无台词镜头演满全片 88%（只在最后留收势呼吸），有台词按语音时长保底
+		activeSec := float64(durationSec) * 0.88
+		if hasDialogueInShot {
+			voiceLen := float64(max(1, dramaHanOnlyCount(shot.Dialogue)))/4.4 + max(0, shot.DialogueStartSec) + 0.35
+			// 有台词镜的主动作窗口随实际语音结束点收尾（不再强拉满全片 72% 制造长静止尾）
+			activeSec = voiceLen + 0.2
+		}
+		activeSec = math.Max(1.6, math.Min(float64(durationSec)-0.3, math.Round(activeSec*10)/10))
+		if activeSec < float64(durationSec)-0.4 {
+			head = append(head, fmt.Sprintf("节奏时间表：0 至 %.1f 秒内干净利落完成下面这段核心动作并收势到位；%.1f 秒至第 %d 秒保持收势姿态，只做自然的呼吸起伏、眼神微光与发丝衣摆随风轻动，动作自然收尾结束。", activeSec, activeSec, durationSec))
+		} else {
+			head = append(head, "节奏时间表：全程匀速连贯完成核心动作并在末尾收势到位，以自然的呼吸与发丝微动收束。")
 		}
 		actionHead := repairLead
 		if isVoiceover {
 			actionHead += dramaVoiceoverRule(shot)
 		}
-		if isTTS && strings.TrimSpace(shot.Dialogue) != "" {
-			actionHead += "对白另轨制作，原片只保留拟音与环境声，禁止生成人声台词。"
+		if isTTS && hasDialogueInShot {
+			if isVoiceover {
+				actionHead += "画面中所有入画人物全程嘴唇闭合、不张嘴不做说话口型（仅自然呼吸与眼神表情），原片只需干净的环境声与动作音效。"
+			} else {
+				actionHead += "出镜说话角色的唇部自然开合贴合配音节奏，但原片不发出任何人声语音，只保留干净环境声与动作音效。"
+			}
 		} else if speakNative {
-			actionHead += fmt.Sprintf("在第 %.1f 秒开始说话，逐字说完，不得漏句或在结尾截断。", shot.DialogueStartSec)
+			actionHead += fmt.Sprintf("在第 %.1f 秒自然开口，语速适中清晰，逐字完整说完。", shot.DialogueStartSec)
 		}
-		tail := []string{"表演与物理质感：动作有起势预备、发力与惯性缓冲，衣褶发丝同步响应，空间站位稳定不瞬移。"}
+		tail := []string{"表演质感：动作一次完成，有起势、发力与惯性收势，重心与落脚真实（腾跃后正常落回地面站稳），衣褶发丝与尘土同步响应。"}
 		switch {
 		case speakNative && isVoiceover:
-			tail = append(tail, fmt.Sprintf("画外音旁白与环境声：以%s%s清晰沉稳的中文画外音旁白说出：“%s”，并融合贴合画面的真实环境音与动作拟音。", firstPricingNonEmpty(speakerName, "旁白"), voiceTag, dialogue))
+			tail = append(tail, fmt.Sprintf("画外音旁白与环境声：以%s%s清晰沉稳的中文画外音旁白说出：“%s”，配合贴合画面的真实环境音与动作拟音。", firstPricingNonEmpty(speakerName, "旁白"), voiceTag, dialogue))
 		case speakNative:
-			tail = append(tail, fmt.Sprintf("现场对白与声音：仅由出镜角色%s%s以自然气息与口型说出中文台词：“%s”，画面中其余人物闭嘴倾听不抢话；同时融合贴合场景的环境底噪与动作拟音。", firstPricingNonEmpty(speakerName, "角色"), voiceTag, dialogue))
-		case isTTS && strings.TrimSpace(shot.Dialogue) != "":
-			tail = append(tail, "现场音效：只保留贴合场景的真实环境声与动作拟音，不生成任何人声说话或旁白，无背景音乐。")
+			tail = append(tail, fmt.Sprintf("现场对白与声音：由出镜角色%s%s以自然气息与口型说出中文台词：“%s”，画面中其余人物安静倾听；配合贴合场景的环境底噪与动作拟音。", firstPricingNonEmpty(speakerName, "角色"), voiceTag, dialogue))
+		case isTTS && hasDialogueInShot:
+			tail = append(tail, "现场音效：只保留贴合场景的环境声与动作拟音（风声、脚步、衣料摩擦、器物碰撞），原片不发出任何人声语音（人声由后期配音），无背景音乐。")
 		default:
-			tail = append(tail, "现场音效：纯动作无对白镜，仅保留贴合环境的真实底噪、风声、呼吸与动作拟音，不加旁白、无背景音乐。")
+			tail = append(tail, "现场音效：纯动作无对白镜，保留贴合环境的真实底噪、风声与动作拟音，无人声对白，无背景音乐。")
 		}
 		tail = append(tail, "画风锁定："+styleShort+"。")
-		tail = append(tail, "单幅全屏流畅电影画面，无分屏、无文字、无水印、无自带字幕条、无背景音乐。")
+		tail = append(tail, "全片保持单幅流畅画面与统一画风笔触，不出现分屏拼格、屏幕文字、水印或自带字幕条，无背景音乐。")
 		return dramaJoinBudget(head, actionHead, visualBody, tail, 1100)
 
 	default:
@@ -792,9 +1003,9 @@ func compileDramaVideoPromptWithOptions(project model.DramaProject, shot model.D
 			}
 			head = append(head, "参考素材："+strings.Join(refDesc, "、")+"，严格保持人物长相服装与场景一致。")
 		}
-		head = append(head, fmt.Sprintf("本镜为%d秒、画幅%s的一镜到底连续镜头，景别%s，机位%s，运镜%s。", durationSec, firstPricingNonEmpty(project.AspectRatio, "9:16"), ss, angle, motion))
+		head = append(head, fmt.Sprintf("本镜为%d秒、画幅%s的一镜到底连续镜头，景别%s，角度%s，运镜%s。", durationSec, firstPricingNonEmpty(project.AspectRatio, "9:16"), ss, angle, motion))
 		if lighting != "" {
-			head = append(head, "时段光影："+truncateDramaClauses(lighting, 50)+"。")
+			head = append(head, "时段光影："+strings.TrimRight(truncateDramaClauses(lighting, 50), "。；;，,")+"。")
 		}
 		actionHead := repairLead
 		if isVoiceover && speakNative {
@@ -818,10 +1029,45 @@ func compileDramaVideoPromptWithOptions(project model.DramaProject, shot model.D
 }
 
 func dramaSoundSuffix(sound string) string {
-	if strings.TrimSpace(sound) == "" {
+	s := strings.TrimRight(truncateDramaClauses(sound, 35), "。；;，, ")
+	if s == "" {
 		return ""
 	}
-	return "（" + truncateDramaClauses(sound, 35) + "）"
+	return "（" + s + "）"
+}
+
+// dramaVoiceToneTag 按完整子句拼装声线参考提示，绝不把半截形容词或 [speed=] 标签截断进括号。
+func dramaVoiceToneTag(hint string) string {
+	h := strings.TrimSpace(dramaStripSpeedTag(hint))
+	if h == "" {
+		return ""
+	}
+	parts := strings.FieldsFunc(h, func(r rune) bool {
+		return r == '，' || r == ',' || r == '；' || r == ';' || r == '。' || r == '、'
+	})
+	picked := []string{}
+	total := 0
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" || containsDramaAny(p, "speed=", "朗读台词") {
+			continue
+		}
+		cost := len([]rune(p)) + 1
+		if len(picked) == 0 && len([]rune(p)) > 40 {
+			p = strings.TrimRight(string([]rune(p)[:40]), "，,、；;。 ")
+			picked = append(picked, p)
+			break
+		}
+		if total+cost > 42 {
+			continue
+		}
+		picked = append(picked, p)
+		total += cost
+	}
+	if len(picked) == 0 {
+		return ""
+	}
+	return "（音色参考：" + strings.Join(picked, "，") + "）"
 }
 
 var dramaSpeakerPrefixPattern = regexp.MustCompile(`^\s*[^：:]{1,12}[：:]\s*`)
@@ -857,39 +1103,75 @@ func cleanDramaDialogueText(raw string) string {
 }
 
 // 只在台词被识别并对齐后生成正式字幕，不用环境音长度猜测时间。
+// 切分原则：标点优先、不腰斩词组、短尾并入邻句、单条字幕控制在 18 字以内（竖屏两行排得下且不与 17 字整句冲突）。
 func dramaDialogueLines(dialogue string) []string {
 	clean := cleanDramaDialogueText(dialogue)
 	rawParts := dramaSentenceSplitPattern.Split(clean, -1)
-	chunks := make([]string, 0, len(rawParts))
+	clauses := []string{}
 	for _, p := range rawParts {
-		p = strings.TrimSpace(p)
-		if p == "" {
+		for _, sub := range strings.FieldsFunc(p, func(r rune) bool { return r == '，' || r == ',' || r == '、' || r == '：' || r == ':' }) {
+			sub = strings.TrimSpace(strings.Trim(sub, "，,、。．.！!？?；;：: \t\n"))
+			if sub != "" {
+				clauses = append(clauses, sub)
+			}
+		}
+	}
+	// 先把 <3 字的语气碎片（如「哼」「罢了」外的单双字）并入前一条或后一条，避免短闪字幕
+	merged := make([]string, 0, len(clauses))
+	for i, c := range clauses {
+		if len([]rune(c)) < 3 && len(merged) > 0 {
+			merged[len(merged)-1] += c
 			continue
 		}
-		runes := []rune(p)
-		for len(runes) > 8 {
+		if len([]rune(c)) < 3 && i+1 < len(clauses) {
+			clauses[i+1] = c + clauses[i+1]
+			continue
+		}
+		merged = append(merged, c)
+	}
+	chunks := []string{}
+	for _, c := range merged {
+		runes := []rune(c)
+		for len(runes) > 18 {
+			// 优先在助词/连词之后、且位于 [5, len-4] 的切点断句
 			cut := 0
-			for i := min(15, len(runes)-5); i >= 4; i-- {
-				if runes[i] == '，' || runes[i] == ',' || runes[i] == '、' || runes[i] == ' ' {
-					cut = i
-					break
+			lo, hi := 5, min(14, len(runes)-4)
+			bestDist := 999
+			for i := lo; i <= hi; i++ {
+				r := runes[i]
+				if r == '，' || r == '、' || r == ' ' || strings.ContainsRune("了着过的就也都并可但而却又才再", runes[i-1]) {
+					if next := i; next+1 < len(runes) {
+						d := absInt(next - len(runes)/2)
+						if d < bestDist {
+							bestDist, cut = d, next
+						}
+					}
 				}
 			}
-			if cut == 0 {
-				if len(runes) <= 22 {
-					break
-				}
-				cut = min(16, len(runes)/2)
+			if cut <= 0 {
+				cut = min(14, len(runes)/2)
 			}
-			part := strings.TrimSpace(strings.TrimRight(string(runes[:cut]), "，,、 "))
+			part := strings.TrimSpace(strings.TrimRight(string(runes[:cut]), "，,、；;：: "))
 			if part != "" {
 				chunks = append(chunks, part)
 			}
-			runes = []rune(strings.TrimLeft(string(runes[cut:]), "，,、 "))
+			runes = []rune(strings.TrimLeft(string(runes[cut:]), "，,、；;：: "))
 		}
 		if len(runes) > 0 {
-			chunks = append(chunks, strings.TrimSpace(string(runes)))
+			last := strings.TrimSpace(string(runes))
+			if len([]rune(last)) < 3 && len(chunks) > 0 && len([]rune(chunks[len(chunks)-1]+last)) <= 18 {
+				chunks[len(chunks)-1] += last
+			} else {
+				chunks = append(chunks, last)
+			}
 		}
 	}
 	return chunks
+}
+
+func absInt(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }

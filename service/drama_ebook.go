@@ -337,6 +337,12 @@ func CommitDramaBookImport(user model.AuthUser, input CommitDramaBookImportInput
 			if kind != model.DramaAssetKindCharacter && kind != model.DramaAssetKindScene && kind != model.DramaAssetKindProp {
 				kind = model.DramaAssetKindCharacter
 			}
+			cleanLock := dramaCleanVisualLock(na.LockPrompt, kind, na.Description)
+			voiceID, voiceIns := "", ""
+			if kind == model.DramaAssetKindCharacter {
+				voiceID = strings.TrimSpace(na.VoiceID)
+				voiceIns = truncateAgentRunes(strings.TrimSpace(na.VoiceInstructions), 500)
+			}
 			item := model.DramaAsset{
 				ID:                newID("dra"),
 				OrganizationID:    user.OrganizationID,
@@ -344,15 +350,23 @@ func CommitDramaBookImport(user model.AuthUser, input CommitDramaBookImportInput
 				Kind:              kind,
 				Name:              truncateAgentRunes(name, 60),
 				Description:       truncateAgentRunes(strings.TrimSpace(na.Description), 1000),
-				LockPrompt:        truncateAgentRunes(firstPricingNonEmpty(strings.TrimSpace(na.LockPrompt), strings.TrimSpace(na.Description)), 2000),
-				VoiceID:           strings.TrimSpace(na.VoiceID),
-				VoiceInstructions: truncateAgentRunes(strings.TrimSpace(na.VoiceInstructions), 500),
+				LockPrompt:        truncateAgentRunes(cleanLock, 2000),
+				VoiceID:           voiceID,
+				VoiceInstructions: voiceIns,
 				Status:            "idle",
 				CreatedAt:         timestamp,
 				UpdatedAt:         timestamp,
 			}
 			if err := repository.SaveDramaAsset(item, timestamp); err == nil {
 				seenNames[strings.ToLower(name)] = true
+			}
+		}
+		if savedAssets, listErr := repository.ListDramaAssets(user.OrganizationID, project.ID); listErr == nil {
+			cast := applyDramaVoiceCastToSlice(savedAssets, "")
+			for i := range cast {
+				if cast[i] != savedAssets[i] {
+					_ = repository.SaveDramaAsset(cast[i], timestamp)
+				}
 			}
 		}
 	}
@@ -928,7 +942,7 @@ func assembleWorkbookPlan(ctx context.Context, user model.AuthUser, textModel st
 					Kind:        kind,
 					Name:        truncateAgentRunes(name, 60),
 					Description: truncateAgentRunes(desc, 1000),
-					LockPrompt:  truncateAgentRunes(desc, 1000),
+					LockPrompt:  truncateAgentRunes(dramaCleanVisualLock(desc, kind, desc), 1000),
 				})
 			}
 
@@ -1979,101 +1993,176 @@ func deduplicateImportedChapters(chapters []DramaBookImportChapter) ([]DramaBook
 
 // enrichImportedAssetsVisualLocks 将策划表里的文字性格/弧光摘要转化为可直接定妆的纯视觉外貌锁词与配音音色提示。
 func enrichImportedAssetsVisualLocks(ctx context.Context, user model.AuthUser, textModel, bookTitle, worldSummary string, assets []DramaBookImportAsset) []DramaBookImportAsset {
-	needsEnrich := false
-	for _, a := range assets {
-		if containsAny(a.LockPrompt, "身份与定位", "性格反差", "人物弧光", "核心作用") || a.VoiceInstructions == "" {
-			needsEnrich = true
-			break
-		}
-	}
-	if !needsEnrich || len(assets) == 0 {
+	if len(assets) == 0 {
 		return assets
 	}
-	limit := min(len(assets), 24)
-	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("作品：《%s》\n", bookTitle))
-	if strings.TrimSpace(worldSummary) != "" {
-		sb.WriteString("世界观背景：" + truncateAgentRunes(worldSummary, 500) + "\n\n")
+	if strings.TrimSpace(textModel) == "" {
+		// 未配置文本模型时也要在本地清洗视觉锁词并完成声线性别/年龄分配，避免导入资产全部裸声线
+		for i := range assets {
+			cleaned := dramaCleanVisualLock(assets[i].LockPrompt, assets[i].Kind, assets[i].Description)
+			if assets[i].Kind == model.DramaAssetKindCharacter {
+				if !dramaHasVisualDetails(assets[i].LockPrompt) && cleaned != "" {
+					assets[i].LockPrompt = cleaned
+				}
+			} else if cleaned != "" {
+				assets[i].LockPrompt = cleaned
+			}
+		}
+		return applyDramaVoiceCastToImportAssets(assets)
 	}
-	sb.WriteString("待提炼视觉定妆词的设定清单：\n")
-	for i := 0; i < limit; i++ {
-		sb.WriteString(fmt.Sprintf("%d. kind=%s | name=%s | raw=%s\n", i+1, assets[i].Kind, assets[i].Name, truncateAgentRunes(assets[i].Description, 260)))
+	needIdx := []int{}
+	for i, a := range assets {
+		needLock := false
+		if a.Kind == model.DramaAssetKindCharacter {
+			needLock = !dramaHasVisualDetails(a.LockPrompt)
+		} else {
+			needLock = strings.TrimSpace(dramaCleanVisualLock(a.LockPrompt, a.Kind, a.Description)) == ""
+		}
+		if needLock || (a.Kind == model.DramaAssetKindCharacter && strings.TrimSpace(a.VoiceInstructions) == "") {
+			needIdx = append(needIdx, i)
+		}
+	}
+	if len(needIdx) == 0 {
+		return applyDramaVoiceCastToImportAssets(assets)
+	}
+	batches := [][]int{}
+	for start := 0; start < len(needIdx); start += 6 {
+		batches = append(batches, needIdx[start:min(start+6, len(needIdx))])
 	}
 
-	sys := `你是影视剧概念美术指导。请将策划表中的人物/生物/场景/道具文字设定，转化为可直接喂给生图模型的【纯视觉定妆锁词】与【角色声线提示】。
+	type enrichedItem struct {
+		LockPrompt        string
+		VoiceID           string
+		VoiceInstructions string
+	}
+	results := make([]enrichedItem, len(assets))
+	var resMu sync.Mutex
+
+	const sys = `你是影视剧概念美术总监。请把策划表中的人物/生物/场景/道具文字设定，提炼为可直接喂给生图模型的【纯视觉定妆锁词】与【固定本嗓提示】。
 
 严格规则：
-1. lockPrompt 只写肉眼可见的视觉特征，禁止出现“性格反差”“人物弧光”“喜剧担当”“早期/中期/后期”等剧情解说词！
-2. 人类角色写清：大致年龄、体型肤色、脸型眉眼、发型发色、固定服装材质与主副配色、随身标志物（如：二十岁出头精瘦古铜肤色少年，乱发以粗麻布条束顶，浓眉冷眼，穿洗得发白的灰褐粗布短打、麻绳束腰、草鞋，神情沉静倔强）。
-3. **非人动物/坐骑/灵兽（如野猪、狼、战宠）**：必须在 lockPrompt 开头写明「四足自然野兽/动物，绝不拟人化、不穿任何人类衣物、不直立行走」，只写毛色、体型、獠牙/角、伤疤与神态！
-4. 场景写清：建筑材质、空间布局与基础环境陈设，**不要把白天/黑夜/斜阳写死在场景通用锁词里**（留给具体分镜按场次时段控制光线）。
-5. 为人类角色给出稳定的 voiceId（从 alloy|echo|fable|onyx|nova|shimmer 选最贴合性别年龄的）与简洁中文 voiceInstructions（如“低沉克制、略带沙哑的年轻男声，语速偏慢”）。非人动物或场景留空。
-6. 只输出合法 JSON 对象，禁止 Markdown 代码块。
+1. lockPrompt 只写肉眼可见的视觉特征，严禁出现“身份与定位”“性格反差”“人物弧光”“核心作用”“喜剧担当”“成长弧线”等文学剧情标签！
+2. 人类角色写 55–110 字：大致年龄、体型肤色、脸型轮廓、眉眼神态特征、发型发色、固定服装材质与主配色、随身标志物。同一批里的多个角色必须在脸型、眉形、发型轮廓、年龄感或体态上**两两一眼能区分**（不能只靠换不同颜色衣服区分！）。
+3. 非人动物/坐骑/灵兽：在 lockPrompt 开头写「四足自然野兽/动物，单体外形，绝不拟人化、不穿任何人类衣物、不直立行走」，并写明单只体长/肩高与人的比例、毛色花纹、獠牙/角、伤疤（**不要写“三头/一群”数量词**，数量由具体镜头文字决定）。
+4. 道具写 30–80 字：**首句必须先写决定形状识别的硬指标**——全长/尺寸、钝头未开刃还是锋利尖头/开刃、杆身材质与缠绳颜色、锈蚀程度（例如：全长约四尺的粗重短矛，矛头是未开刃的黑铁钝圆头而非尖枪，灰黑粗麻绳缠绕深褐硬木杆）；比例要符合常理（人手持武器不超过人身比例）。
+5. 场景写 45–90 字：关键建筑结构（如方形青石擂台、四角雕纹石柱、台阶方位）、地面材质、纵深空间与固定陈设；**禁止写死晴天/烈日/浓绿树荫/黄昏/黑夜天气色温**（留给具体分镜叠光），可写地貌（山崖/庭院/擂台）本身。
+6. 人类角色给 voiceId：男角色从 alloy|echo|onyx|fable 选，女角色从 nova|coral|sage|shimmer 选（**女声绝对禁止用 alloy/echo/onyx/fable 男声**）与 voiceInstructions（只写年龄感、音域高低、嗓音厚薄/沙哑、常态语速，不写单场喜怒哀惧情绪词）。非人类角色和场景道具 voiceId/voiceInstructions 留空字符串。
+7. 只输出合法 JSON，禁止 Markdown 代码块。
+JSON 结构：{"assets":[{"name":"与输入完全一致的名称","lockPrompt":"纯视觉锁词","voiceId":"onyx","voiceInstructions":"固定本嗓特征"}]}`
 
-JSON 结构：
-{
-  "assets": [
-    {
-      "name": "原名称（必须与输入完全一致）",
-      "lockPrompt": "60–110字纯视觉定妆锁词",
-      "voiceId": "onyx",
-      "voiceInstructions": "简短稳定声线特征"
-    }
-  ]
-}`
+	_ = runBoundedParallel(ctx, 3, batches, func(bctx context.Context, batch []int) error {
+		buildPrompt := func() string {
+			var sb strings.Builder
+			sb.WriteString(fmt.Sprintf("作品：《%s》\n", bookTitle))
+			if strings.TrimSpace(worldSummary) != "" {
+				sb.WriteString("世界观背景：" + truncateAgentRunes(worldSummary, 350) + "\n")
+			}
+			sb.WriteString("待提炼视觉锁词的设定清单（只输出下列这几项的 name，不要遗漏）：\n")
+			for _, idx := range batch {
+				a := assets[idx]
+				sb.WriteString(fmt.Sprintf("- kind=%s | name=%s | 原始设定=%s\n", a.Kind, a.Name, truncateAgentRunes(firstPricingNonEmpty(a.Description, a.LockPrompt), 320)))
+			}
+			return sb.String()
+		}
+		userPrompt := buildPrompt()
 
-	enrichCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	raw, err := callDramaTextLLM(enrichCtx, user, textModel, sys, sb.String(), "drama-asset-vis:"+newID("av"))
-	if err != nil {
-		return assets
-	}
-	start, end := strings.Index(raw, "{"), strings.LastIndex(raw, "}")
-	if start < 0 || end <= start {
-		return assets
-	}
-	var parsed struct {
-		Assets []struct {
-			Name              string `json:"name"`
-			LockPrompt        string `json:"lockPrompt"`
-			VoiceID           string `json:"voiceId"`
-			VoiceInstructions string `json:"voiceInstructions"`
-		} `json:"assets"`
-	}
-	if json.Unmarshal([]byte(raw[start:end+1]), &parsed) != nil {
-		return assets
-	}
-	byName := map[string]struct {
-		lockPrompt        string
-		voiceID           string
-		voiceInstructions string
-	}{}
-	for _, item := range parsed.Assets {
-		key := strings.ToLower(strings.TrimSpace(item.Name))
-		if key != "" && strings.TrimSpace(item.LockPrompt) != "" {
-			byName[key] = struct {
-				lockPrompt        string
-				voiceID           string
-				voiceInstructions string
-			}{
-				lockPrompt:        truncateAgentRunes(strings.TrimSpace(item.LockPrompt), 1000),
-				voiceID:           strings.TrimSpace(item.VoiceID),
-				voiceInstructions: truncateAgentRunes(strings.TrimSpace(item.VoiceInstructions), 300),
+		merged := false
+		for attempt := 0; attempt < 2 && !merged; attempt++ {
+			bctx2, cancel := context.WithTimeout(bctx, 95*time.Second)
+			raw, err := callDramaTextLLM(bctx2, user, textModel, sys, userPrompt, "drama-asset-vis:"+newID("av"))
+			cancel()
+			if err != nil {
+				logWorkerError("drama_ebook", "visual_lock_enrich_call_failed", err, "attempt", attempt+1)
+				continue
+			}
+			var parsed struct {
+				Assets []struct {
+					Name              string `json:"name"`
+					LockPrompt        string `json:"lockPrompt"`
+					VoiceID           string `json:"voiceId"`
+					VoiceInstructions string `json:"voiceInstructions"`
+				} `json:"assets"`
+			}
+			start, end := strings.Index(raw, "{"), strings.LastIndex(raw, "}")
+			if start < 0 || end <= start || json.Unmarshal([]byte(raw[start:end+1]), &parsed) != nil {
+				logWorkerError("drama_ebook", "visual_lock_enrich_json_failed", nil, "attempt", attempt+1)
+				continue
+			}
+			byName := map[string]struct {
+				lock, voice, ins string
+			}{}
+			for _, item := range parsed.Assets {
+				byName[strings.ToLower(strings.TrimSpace(item.Name))] = struct{ lock, voice, ins string }{
+					strings.TrimSpace(item.LockPrompt), strings.TrimSpace(item.VoiceID), strings.TrimSpace(item.VoiceInstructions),
+				}
+			}
+			resMu.Lock()
+			matchedAny := false
+			for _, idx := range batch {
+				v, ok := byName[strings.ToLower(strings.TrimSpace(assets[idx].Name))]
+				if !ok {
+					continue
+				}
+				cleaned := dramaCleanVisualLock(v.lock, assets[idx].Kind, assets[idx].Description)
+				if assets[idx].Kind == model.DramaAssetKindCharacter {
+					if dramaHasVisualDetails(cleaned) {
+						results[idx].LockPrompt = truncateAgentRunes(cleaned, 900)
+						matchedAny = true
+					}
+					if v.voice != "" {
+						results[idx].VoiceID = v.voice
+					}
+					if v.ins != "" {
+						results[idx].VoiceInstructions = truncateAgentRunes(v.ins, 300)
+						matchedAny = true
+					}
+				} else if cleaned != "" {
+					results[idx].LockPrompt = truncateAgentRunes(cleaned, 900)
+					matchedAny = true
+				}
+			}
+			resMu.Unlock()
+			if matchedAny {
+				merged = true
 			}
 		}
-	}
+		return nil
+	})
+
 	for i := range assets {
-		if v, ok := byName[strings.ToLower(strings.TrimSpace(assets[i].Name))]; ok {
-			assets[i].LockPrompt = v.lockPrompt
-			if assets[i].Kind == model.DramaAssetKindCharacter {
-				if v.voiceID != "" {
-					assets[i].VoiceID = v.voiceID
-				}
-				if v.voiceInstructions != "" {
-					assets[i].VoiceInstructions = v.voiceInstructions
-				}
+		if results[i].LockPrompt != "" {
+			assets[i].LockPrompt = results[i].LockPrompt
+		}
+		if assets[i].Kind == model.DramaAssetKindCharacter {
+			if results[i].VoiceID != "" {
+				assets[i].VoiceID = results[i].VoiceID
+			}
+			if results[i].VoiceInstructions != "" {
+				assets[i].VoiceInstructions = results[i].VoiceInstructions
+			}
+		} else {
+			assets[i].VoiceID = ""
+			assets[i].VoiceInstructions = ""
+		}
+		if strings.TrimSpace(assets[i].LockPrompt) == "" || (assets[i].Kind == model.DramaAssetKindCharacter && !dramaHasVisualDetails(assets[i].LockPrompt)) {
+			if localClean := dramaCleanVisualLock(assets[i].Description, assets[i].Kind, assets[i].Description); localClean != "" {
+				assets[i].LockPrompt = localClean
 			}
 		}
 	}
-	return assets
+	return applyDramaVoiceCastToImportAssets(assets)
+}
+
+func applyDramaVoiceCastToImportAssets(items []DramaBookImportAsset) []DramaBookImportAsset {
+	modelsList := make([]model.DramaAsset, len(items))
+	for i, a := range items {
+		modelsList[i] = model.DramaAsset{ID: a.Name, Name: a.Name, Kind: a.Kind, Description: a.Description, LockPrompt: a.LockPrompt, VoiceID: a.VoiceID, VoiceInstructions: a.VoiceInstructions}
+	}
+	cast := applyDramaVoiceCastToSlice(modelsList, "")
+	out := append([]DramaBookImportAsset(nil), items...)
+	for i := range out {
+		out[i].VoiceID = cast[i].VoiceID
+		out[i].VoiceInstructions = cast[i].VoiceInstructions
+	}
+	return out
 }

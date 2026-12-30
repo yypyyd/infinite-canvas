@@ -8,7 +8,6 @@ import (
 	"math"
 	"os/exec"
 	"time"
-	"unicode/utf8"
 
 	"github.com/yypyyd/infinite-canvas/model"
 )
@@ -79,6 +78,7 @@ func inspectDramaSpeech(ctx context.Context, project model.DramaProject, shot *m
 		shot.Subtitles = nil
 	}
 	offset := 0.0
+	voiceLimit := duration
 	tts := firstPricingNonEmpty(shot.AudioMode, project.VoiceMode) == "tts"
 	if tts {
 		if shot.AudioStorageKey == "" {
@@ -89,18 +89,12 @@ func inspectDramaSpeech(ctx context.Context, project model.DramaProject, shot *m
 			return agentUnavailableInspection("独立配音文件不可读")
 		}
 		offset = shot.DialogueStartSec
+		voiceLimit = math.Min(duration, offset+voiceDuration)
 		if offset+voiceDuration > duration+0.05 {
 			return dramaSpeechProblem("配音超出镜头时长，请缩短台词或提前配音")
 		}
-		if shot.DialogueMode == "voiceover" && hasAudio {
-			background, err := recognizeDramaSpeech(ctx, source, nil)
-			if err != nil {
-				return agentUnavailableInspection(dramaErrMessage(err))
-			}
-			if utf8.RuneCountInString(background.Text) >= 3 {
-				return dramaSpeechProblem("旁白底片中仍有人声，叠加配音会串声，请复核原片")
-			}
-		}
+		// TTS 镜头成片只使用独立配音轨（导出默认静音原片），不再用 ASR 扫描无意义的环境音底轨：
+		// 风声/衣料摩擦/配乐极易触发 ASR 幻听出 3 个以上汉字，误判「旁白底片仍有人声」造成无限重拍与门禁卡死。
 		source = voice
 	} else if !hasAudio {
 		return dramaNativeSpeechRetry(*shot, "分镜有台词但原片没有音轨")
@@ -121,8 +115,21 @@ func inspectDramaSpeech(ctx context.Context, project model.DramaProject, shot *m
 	var aligned []model.DramaSubtitleLine
 	start, end := dramaClipBounds(*shot, duration)
 	if shot.TrimAuto && !shot.ManualSubtitles && len(result.Cues) > 0 {
-		// 自动出点优先保证台词完整：若实际语音超出规划出点，在素材总长内自动放宽出点（手动裁切 TrimAuto=false 不干涉）。
-		lastSpeechEnd := offset + result.Cues[len(result.Cues)-1].End
+		// 自动裁切对称保护起点与终点：语音起点提前则入点前拉、结尾超规划则出点后延（手动裁切 TrimAuto=false 不干涉，且不再把 TrimAuto 关掉）。
+		firstSpeechStart := math.Max(0, offset+result.Cues[0].Start)
+		lastSpeechEnd := math.Min(voiceLimit, offset+result.Cues[len(result.Cues)-1].End)
+		if firstSpeechStart < start+0.12 {
+			newStart := math.Max(0, math.Round((firstSpeechStart-0.12)*100)/100)
+			if newStart < start {
+				start = newStart
+				if start <= 0.001 {
+					shot.TrimStartSec = nil
+				} else {
+					s := start
+					shot.TrimStartSec = &s
+				}
+			}
+		}
 		needEnd := math.Min(duration, lastSpeechEnd+0.25)
 		if needEnd > end+0.01 {
 			end = needEnd
@@ -130,12 +137,21 @@ func inspectDramaSpeech(ctx context.Context, project model.DramaProject, shot *m
 		}
 	}
 	for i, c := range result.Cues {
-		a := math.Round((offset+c.Start)*100) / 100
-		b := math.Min(duration, math.Round((offset+c.End)*100)/100)
-		if a < start || a >= end || b <= a || b > end+0.1 {
+		a := math.Max(0, math.Round((offset+c.Start)*100)/100)
+		b := math.Min(voiceLimit, math.Round((offset+c.End)*100)/100)
+		if a >= start && a < start+0.06 {
+			a = start
+		}
+		if b > end && b <= end+0.15 {
+			b = end
+		}
+		if b <= a {
+			b = math.Min(voiceLimit, math.Round((a+0.25)*100)/100)
+		}
+		if a < start-0.01 || a >= end || b <= a || b > end+0.1 {
 			return dramaSpeechProblem("当前裁切区间可能截断对白，请调整裁切点")
 		}
-		aligned = append(aligned, model.DramaSubtitleLine{Text: lines[i], StartSec: a, EndSec: min(b, end)})
+		aligned = append(aligned, model.DramaSubtitleLine{Text: lines[i], StartSec: a, EndSec: math.Max(a+0.15, min(b, end))})
 	}
 	if !shot.ManualSubtitles {
 		shot.Subtitles = aligned

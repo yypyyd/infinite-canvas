@@ -937,7 +937,7 @@ func applyDramaVoiceCastToSlice(assets []model.DramaAsset, fallbackVoice string)
 			}
 			return true
 		}
-		if existing, ok := dramaParseSpeedTag(out[i].VoiceInstructions); ok && existing >= bandLo-0.005 && existing <= bandHi+0.005 && freeOfUsed(existing, 0.05) {
+		if existing, ok := dramaParseSpeedTag(out[i].VoiceInstructions); ok && existing >= bandLo-0.005 && existing <= bandHi+0.005 && freeOfUsed(existing, 0.095) {
 			usedSpeeds[fam] = append(usedSpeeds[fam], existing)
 			cleanIns := dramaStripSpeedTag(out[i].VoiceInstructions)
 			if dramaIsGenericVoiceInstructions(cleanIns) {
@@ -973,23 +973,31 @@ func applyDramaVoiceCastToSlice(assets []model.DramaAsset, fallbackVoice string)
 				}
 			}
 		} else {
-			// 同底层音色族第 2+ 个角色（上游如 CosyVoice2 只吃 speed）：在自身语义区间内挑与已用值最远的语速点，听感上尽量拉开两人差异
-			bestDist := -1.0
-			bestBaseGap := math.MaxFloat64
-			for _, cand := range grid {
-				if !freeOfUsed(cand, 0.055) {
-					continue
+			// 同底层音色族第 2+ 个角色（上游如 CosyVoice2 只吃 speed）：优先保持 ≥0.10 语速差拉开听感，语义区间过窄放不下时再退到 0.06
+			pickWithGap := func(minGap float64) float64 {
+				best := 0.0
+				bestDist := -1.0
+				bestBaseGap := math.MaxFloat64
+				for _, cand := range grid {
+					if !freeOfUsed(cand, minGap) {
+						continue
+					}
+					minD := math.MaxFloat64
+					for _, u := range usedSpeeds[fam] {
+						minD = math.Min(minD, math.Abs(u-cand))
+					}
+					baseGap := math.Abs(cand - base)
+					if minD > bestDist+1e-9 || (math.Abs(minD-bestDist) < 1e-9 && baseGap < bestBaseGap) {
+						bestDist = minD
+						bestBaseGap = baseGap
+						best = cand
+					}
 				}
-				minD := math.MaxFloat64
-				for _, u := range usedSpeeds[fam] {
-					minD = math.Min(minD, math.Abs(u-cand))
-				}
-				baseGap := math.Abs(cand - base)
-				if minD > bestDist+1e-9 || (math.Abs(minD-bestDist) < 1e-9 && baseGap < bestBaseGap) {
-					bestDist = minD
-					bestBaseGap = baseGap
-					pick = cand
-				}
+				return best
+			}
+			pick = pickWithGap(0.10)
+			if pick == 0 {
+				pick = pickWithGap(0.06)
 			}
 		}
 		if pick == 0 {

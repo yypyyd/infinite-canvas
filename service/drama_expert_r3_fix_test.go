@@ -433,3 +433,111 @@ func TestDramaR3FullRunDetEndToEnd(t *testing.T) {
 		})
 	}
 }
+
+func TestDramaR4OffscreenVoicePromptAndSpeakerCleaned(t *testing.T) {
+	hanOf := func(v string) string {
+		return strings.Map(func(r rune) rune {
+			if isHanRune(r) {
+				return r
+			}
+			return -1
+		}, v)
+	}
+	script := "【场景：演武场·晴昼】\n[执事]：“十号一号，陆莽对韩厉！”\n[沈清河]：“小心他的剑。”\n[韩厉]：“念名字你也敢站上来？”"
+	isKnown := func(n string) bool { return n == "执事" || n == "沈清河" || n == "韩厉" || n == "陆莽" }
+	p := dramaScriptPlan{
+		Shots: []dramaScriptShot{
+			{
+				Title: "唱名", SceneName: "演武场", CharacterNames: []string{"执事", "陆莽", "韩厉"},
+				SpeakerName: "执事", DialogueMode: "onscreen", Dialogue: "十号一号，陆莽对韩厉！",
+				DialogueStartSec: 0.4, DurationSec: 4, ShotSize: "全景",
+				// 故意把背景高台上的执事写进 kf（inKP=true），看 vp 明写「场外唱名声+全场闭口」时能否仍判为画外 VO
+				KeyframePrompt: "擂台石台全景，高台边站着执事，擂台中央陆莽与韩厉相对而立",
+				VisualPrompt:   "场外执事的唱名声传遍擂台，两名对手始终闭口对视，陆莽双脚稳稳踩住地面，韩厉长剑斜指。",
+			},
+			{
+				Title: "提醒", SceneName: "演武场", CharacterNames: []string{"沈清河"},
+				SpeakerName: "沈清河", DialogueMode: "onscreen", Dialogue: "小心他的剑。",
+				DialogueStartSec: 0.4, DurationSec: 3, ShotSize: "近景",
+				KeyframePrompt: "沈清河侧脸居画面主体，眉头微蹙",
+				VisualPrompt:   "沈清河压低声音开口提醒，眼神看向擂台左侧，唇形贴合台词。",
+			},
+			{
+				Title: "嘲讽", SceneName: "演武场", CharacterNames: []string{"韩厉", "陆莽"},
+				SpeakerName: "韩厉", DialogueMode: "voiceover", Dialogue: "念名字你也敢站上来？",
+				DialogueStartSec: 0.4, DurationSec: 4, ShotSize: "中近景",
+				// 普通开口台词被 LLM 标成 voiceover，且韩厉只出现在 CharacterNames（kf/vp 实际只拍陆莽反应）→ 韩厉不应硬塞进画面出镜
+				KeyframePrompt: "陆莽站在擂台中央，面色沉静，肩部以上特写",
+				VisualPrompt:   "陆莽眼皮微抬看向对面，表情冷定，嘴唇紧闭不出声，山风拂动衣角。",
+			},
+		},
+	}
+	alignDramaVerbatimScriptLines(&p, script, isKnown, "fast")
+	if len(p.Shots) < 3 {
+		t.Fatalf("expected >=3 shots, got %d", len(p.Shots))
+	}
+	// 1. 执事唱名：必须画外 VO，CharacterNames / kf / vp 都不得含执事或唱名声文字，但 SpeakerName 与 Dialogue 保留
+	foundAnnouncer := false
+	foundHanReactionVO := false
+	for _, s := range p.Shots {
+		if strings.Contains(s.Dialogue, "十号一号") {
+			if strings.HasPrefix(hanOf(s.Dialogue), "十号一号") {
+				foundAnnouncer = true
+				if s.DialogueMode != "voiceover" {
+					t.Fatalf("offscreen announcer with kf mention should be voiceover, got %s: %+v", s.DialogueMode, s)
+				}
+				if slices.Contains(s.CharacterNames, "执事") {
+					t.Fatalf("offscreen announcer 执事 must not be in CharacterNames: %v", s.CharacterNames)
+				}
+				if strings.Contains(s.KeyframePrompt, "执事") || strings.Contains(s.VisualPrompt, "执事") || strings.Contains(s.VisualPrompt, "唱名声") {
+					t.Fatalf("sound-only announcer or offscreen speaker leaked into visual prompts: kf=%q vp=%q", s.KeyframePrompt, s.VisualPrompt)
+				}
+				if s.SpeakerName != "执事" || !strings.Contains(s.VisualPrompt, "唇") && !strings.Contains(s.VisualPrompt, "闭口") {
+					t.Fatalf("announcer voice speaker or closed-lip guard missing: %+v", s)
+				}
+			}
+		}
+		if strings.Contains(s.Dialogue, "念名字你也敢站上来") {
+			if s.DialogueMode == "voiceover" && slices.Contains(s.CharacterNames, "韩厉") {
+				t.Fatalf("spoken VO shot without visual depiction of 韩厉 must not claim 韩厉 on frame: %+v", s)
+			}
+			if s.DialogueMode == "voiceover" {
+				foundHanReactionVO = true
+				if !slices.Contains(s.CharacterNames, "陆莽") {
+					t.Fatalf("visible reactor 陆莽 should stay in CharacterNames for reaction VO: %v", s.CharacterNames)
+				}
+			}
+		}
+	}
+	if !foundAnnouncer {
+		t.Fatalf("announcer line missing after alignment: %+v", p.Shots)
+	}
+	_ = foundHanReactionVO
+	// 第二句沈清河正常开口，不能被误伤成 voiceover
+	for _, s := range p.Shots {
+		if strings.Contains(s.Dialogue, "小心他的剑") && strings.Contains(s.Dialogue, "剑") && hanOf(s.Dialogue) == "小心他的剑" {
+			if s.DialogueMode != "onscreen" {
+				t.Fatalf("normal spoken line must remain onscreen, got %s", s.DialogueMode)
+			}
+		}
+	}
+}
+
+func TestDramaR4SameFamilySpeedSpacing(t *testing.T) {
+	assets := []model.DramaAsset{
+		{ID: "c1", Kind: model.DramaAssetKindCharacter, Name: "沈清河", Description: "清冷青年男子剑修", Locked: true, VoiceID: "alloy", VoiceInstructions: "[speed=1.06] 青年男子声线清冷"},
+		{ID: "c2", Kind: model.DramaAssetKindCharacter, Name: "执事", Description: "威严中年男子执事", Locked: true, VoiceID: "alloy", VoiceInstructions: "[speed=0.98] 中年男子声线庄重"},
+	}
+	out := applyDramaVoiceCastToSlice(assets, "alloy")
+	s1, ok1 := dramaParseSpeedTag(out[0].VoiceInstructions)
+	s2, ok2 := dramaParseSpeedTag(out[1].VoiceInstructions)
+	if !ok1 || !ok2 {
+		t.Fatalf("missing speed tags: %+v", out)
+	}
+	if math.Abs(s1-s2) < 0.095 {
+		t.Fatalf("same-family locked speeds too close: s1=%.2f s2=%.2f (tags: %q / %q)", s1, s2, out[0].VoiceInstructions, out[1].VoiceInstructions)
+	}
+	if out[0].VoiceID != "alloy" || out[1].VoiceID != "alloy" {
+		t.Fatalf("locked VoiceID must be preserved: %q %q", out[0].VoiceID, out[1].VoiceID)
+	}
+}

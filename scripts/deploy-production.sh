@@ -35,9 +35,31 @@ if [[ -n "${GHCR_READ_TOKEN:-}" ]]; then
   printf '%s' "$GHCR_READ_TOKEN" | docker login ghcr.io -u "${GHCR_USERNAME:-yypyyd}" --password-stdin >/dev/null
 fi
 
+# Prevent host disk exhaustion from unbounded container JSON logs and dangling build/pull leftovers.
+# Only touches docker housekeeping objects and deploy-user temp files; never touches DATA_DIR or ENV_FILE.
+# Protects co-hosted services (e.g. New API middleware rejecting requests above 95% disk usage).
+LOG_OPTS=(--log-opt "max-size=${LOG_MAX_SIZE:-50m}" --log-opt "max-file=${LOG_MAX_FILE:-3}")
+echo "disk usage before pre-pull cleanup: $(df -h / | awk 'NR==2 {print $5" used, "$4" avail"}')"
+docker system df 2>/dev/null || true
+docker container prune -f --filter "until=24h" >/dev/null 2>&1 || true
+docker image prune -f >/dev/null 2>&1 || true
+docker builder prune -af --filter "until=24h" >/dev/null 2>&1 || true
+find /tmp -maxdepth 1 -user "$(id -un)" -mtime +2 -name 'infinite-canvas*' -exec rm -rf {} + 2>/dev/null || true
+root_used_pct="$(df -P / | awk 'NR==2 {gsub(/%/, "", $5); print $5}' || echo 0)"
+if [[ "${root_used_pct:-0}" =~ ^[0-9]+$ ]] && (( root_used_pct >= 85 )); then
+  if [[ "$(id -u)" == "0" ]]; then
+    find /var/lib/docker/containers -name '*-json.log' -size +100M -exec truncate -s 0 {} + 2>/dev/null || true
+    if command -v journalctl >/dev/null 2>&1; then journalctl --vacuum-size=200M >/dev/null 2>&1 || true; fi
+  elif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+    sudo -n find /var/lib/docker/containers -name '*-json.log' -size +100M -exec truncate -s 0 {} + 2>/dev/null || true
+    sudo -n journalctl --vacuum-size=200M >/dev/null 2>&1 || true
+  fi
+fi
+echo "disk usage after pre-pull cleanup: $(df -h / | awk 'NR==2 {print $5" used, "$4" avail"}')"
+
 echo "pull $IMAGE"
 for attempt in 1 2 3; do
-  if timeout 90 docker pull "$IMAGE"; then
+  if timeout 240 docker pull "$IMAGE"; then
     break
   else
     code=$?
@@ -121,6 +143,7 @@ start_worker() {
   if ! docker run -d \
     --name "$name" \
     --restart unless-stopped \
+    "${LOG_OPTS[@]}" \
     --health-cmd "grep -qx '${binary##*/}' /proc/1/comm" \
     --health-interval 10s \
     --health-timeout 3s \
@@ -152,6 +175,7 @@ start_worker() {
 if ! docker run -d \
   --name "$LIVE_NAME" \
   --restart unless-stopped \
+  "${LOG_OPTS[@]}" \
   --env-file "$ENV_FILE" \
   -e PORT=3000 \
   -v "$DATA_DIR:/app/data" \

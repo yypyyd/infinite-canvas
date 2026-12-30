@@ -2176,7 +2176,7 @@ JSON 结构：
 		fillMissingDramaScriptLines(p, ep.Script, isKnownChar, paceStyle, allowOnscreen)
 		normalizePlanDurations(p)
 		for i := range p.Shots {
-			if i == 0 || !dramaSceneKeyCompatible(p.Shots[i-1].SceneName, p.Shots[i].SceneName) {
+			if i == 0 || !dramaContinueShotTailCompatible(&p.Shots[i-1], &p.Shots[i]) {
 				p.Shots[i].ContinueFromPrev = false
 			}
 		}

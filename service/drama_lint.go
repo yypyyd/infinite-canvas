@@ -1242,7 +1242,7 @@ func dramaSplitVisualClausesForGroups(vp string, groupHan []int) []string {
 }
 
 func dramaAssetAvoidsOnscreenText(lock, desc string) bool {
-	return containsDramaAny(lock+" "+desc, "无需正面出镜", "无需出镜", "本集无需", "不出镜", "不露面", "不露脸", "仅画外音", "只画外音", "只闻其声", "只出声不出镜")
+	return containsDramaAny(lock+" "+desc, "无需正面出镜", "无需出镜", "本集无需", "不出镜", "不露面", "不露脸", "仅画外音", "只画外音", "只闻其声", "只出声不出镜", "本集仅出声", "本集只出声", "仅出声不出镜", "本集仅出画外音", "仅闻其声", "本集不登场", "本集不出场", "全程画外", "始终在场外")
 }
 
 func fillMissingDramaScriptLines(p *dramaScriptPlan, script string, isKnownChar func(string) bool, paceStyle string, allowOnscreen ...func(string) bool) {

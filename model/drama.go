@@ -57,6 +57,7 @@ type DramaProject struct {
 	StylePrompt     string `json:"stylePrompt" gorm:"type:text"`
 	WorldSummary    string `json:"worldSummary" gorm:"type:text"`
 	VoiceMode       string `json:"voiceMode"`
+	PaceStyle       string `json:"paceStyle"` // standard | fast
 	TextModel       string `json:"textModel"`
 	ImageModel      string `json:"imageModel"`
 	VideoModel      string `json:"videoModel"`
@@ -175,8 +176,16 @@ type DramaShot struct {
 	DialogueMode          string              `json:"dialogueMode"` // onscreen | voiceover
 	DialogueStartSec      float64             `json:"dialogueStartSec"`
 	EndState              string              `json:"endState" gorm:"type:text"`
+	ShotSize              string              `json:"shotSize"`
+	CameraAngle           string              `json:"cameraAngle"`
+	Staging               string              `json:"staging" gorm:"type:text"`
+	Performance           string              `json:"performance" gorm:"type:text"`
+	SoundDesign           string              `json:"soundDesign" gorm:"type:text"`
+	BeatTag               string              `json:"beatTag"`
 	ContinueFromPrev      bool                `json:"continueFromPrev"`
-	DurationSec           int                 `json:"durationSec"`
+	DurationSec           int                 `json:"durationSec"`        // 成片剪辑目标时长（秒）；模型请求秒数另按档位向上吸附
+	TrimAuto              bool                `json:"trimAuto"`           // 按成片时长自动出点，且遇实际台词语音自动保护不截断
+	TailFrameSourceKey    string              `json:"tailFrameSourceKey"` // 首帧来源的前镜视频 key（避免前镜换版后沿用旧尾帧）
 	CameraMove            string              `json:"cameraMove"`
 	LightingNote          string              `json:"lightingNote"`
 	KeyframePrompt        string              `json:"keyframePrompt" gorm:"type:text"`

@@ -1,11 +1,11 @@
 ### 当前视频模型专属配方：Kling 4.0
-- **语言与素材编号**：画面描写用**英文**，角色台词保留原语种放双引号内；参考图/视频按传入顺序严格写 `@Image1`、`@Image2`、`@Video1`，**不混用 `@图片1`**。
-- **推荐四段结构**（无参考素材时省去 `[Asset Roles]`）：
-  - `[Asset Roles]` 逐一说明每个 `@ImageN` 的职责（首帧构图、角色脸与服装、场景布局）并指出不要带入的无关元素。
-  - `[Overall Settings]` 写明画幅、单镜或多镜总时长、画风媒介、光线、景别运镜；**不需要自带字幕和配乐时必须写 `No subtitles, no background music.`**（Kling 4.0 默认会自己乱加字幕和 BGM！）。
-  - `[Sequence of Events]` 按时间轴铺满镜长：`0–2 s: ... 2–4 s: ... 4 s–end: ...`。
-  - `[Audio]` 写明谁用什么语种与语气说原语种台词、环境声与动作音效（同框不说话的角色写 `listens silently with lips closed`）。
+- **语言与素材编号**：画面描写用**英文**，角色台词保留中文原句放双引号内；参考图（`input_reference`）按传入顺序严格写**全小写** `@image1`、`@image2`（上游网关只识别并替换小写 `@imageN`，写成 `@Image1` 或 `@图片1` 会原样残留、无法绑定参考图！）。独立首帧/关键帧走 `keyframes` 字段时不占 `@imageN` 编号，在 `[Asset Roles]` 用自然语言写明 `Opening keyframe (first_frame input)`；参考视频不占 `@image` 编号，用自然语言说明 `reference video` 的用途。
+- **单镜连续推荐结构**（无参考素材时省去 `[Asset Roles]`）：
+  - `[Asset Roles]` 用英文逐一说明每个 `@imageN` 的职责边界：哪张只锁角色外貌服装（不照搬白底站姿、不锁姿势构图）、哪张只锁场景空间材质或道具形态；独立首帧注明锁定开场构图与人物起始位置。
+  - `[Overall Settings]` 写明画幅、`One continuous N-second shot, no internal cuts`、画风媒介（材质/线条/光影基调）、景别与机位光线；固定末尾写 `no background music, no subtitles, no on-screen text.`（Kling 4.0 默认会自己乱加字幕和 BGM！）。
+  - `[Sequence of Events]` 用**因果连接的自然动作链**铺满单镜（不用 `0–2 s:` 硬时间码切段，也不写“切到/cut to/反打”等切镜指令）：以起始静态姿态与构图作开端，按「原因动作 → 表情/视线/重心变化 → 主体推进 → 结果状态」一路连续推进到收尾定格，首尾动作因果连贯。
+  - `[Audio]` 写明中文原台词（双引号完整保留，不翻译不改写）与发声角色；同框不说话的角色写 `listens silently with lips closed`；内心独白/画外音写明该角色唇动闭合或不在画面内，其他人物不张嘴；补简短环境声与动作音效，末尾再次强调 `no background music, no voiceover other than the specified lines`（无台词纯画面镜头写明 `natural ambient sound and action foley only, no human speech`）。
 - **关键实测防坑**：
-  - Kling 4.0 默认开启智能分镜：**单镜必须写 `one continuous N-second shot`**，防止模型中途自行硬切。
-  - 多镜合生时在 `[Overall Settings]` 写 `hard cuts at 3.0 and 6.0 seconds`，在 `[Sequence of Events]` 写 `SHOT 1 — 0.0–3.0s:` 逐镜衔接。
-  - 传入分镜故事板图时必须写明输出全屏连续成片画面、不要出现宫格分割线或批注文字。
+  - Kling 4.0 默认开启智能分镜：**漫剧单镜必须写 `one continuous N-second shot, no internal cuts`**，防止模型中途自行硬切导致人脸跳变；一镜只推进一个核心动作或情绪转折。
+  - 仅当用户**明确要多镜合生**一个故事板长视频时，才写 `hard cuts at ...` 与 `SHOT 1 — ...`；日常拆镜分镜均为独立单镜，严禁在单镜内写多镜硬切秒点。
+  - 传入分镜故事板图时必须写明输出全屏连续成片画面、不要出现宫格分割线、设定板边框或批注文字。

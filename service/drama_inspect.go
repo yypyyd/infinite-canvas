@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -53,7 +54,8 @@ func dramaInspectionBasis(p model.DramaProject, s model.DramaShot, prev *model.D
 	fields := []any{p.VoiceMode, p.StylePrompt, s.SelectedTakeID, s.VideoStorageKey, s.AudioStorageKey, s.AudioMode,
 		s.Dialogue, s.DialogueMode, s.DialogueStartSec, s.SpeakerAssetID, s.SceneAssetID, s.ContinueFromPrev,
 		strings.Join(s.CharacterAssetIDs, ","), strings.Join(s.PropAssetIDs, ","), s.KeyframePrompt, s.VisualPrompt,
-		s.CameraMove, s.LightingNote, s.EndState, s.TrimStartSec, s.TrimEndSec, s.ManualSubtitles}
+		s.CameraMove, s.LightingNote, s.EndState, s.TrimStartSec, s.TrimEndSec, s.ManualSubtitles,
+		s.ShotSize, s.CameraAngle, s.Staging, s.Performance, s.SoundDesign}
 	if s.ManualSubtitles {
 		fields = append(fields, s.Subtitles)
 	}
@@ -118,21 +120,20 @@ func dramaFlashEnd(gray []byte) float64 {
 func inspectDramaFrames(ctx context.Context, source string, s *model.DramaShot, prev *model.DramaShot, duration float64) ([]string, string, error) {
 	var frames []string
 	desc := ""
-	if prev != nil {
-		if prev.VideoStorageKey == "" {
-			return nil, "", safeMessageError{message: "同场前镜尚未拍完，无法核对衔接"}
-		}
+	if prev != nil && prev.VideoStorageKey != "" {
 		src, dur, _, err := agentVideoSourceAndDuration(ctx, s.OrganizationID, prev.VideoStorageKey)
-		if err != nil {
-			return nil, "", safeMessageError{message: "前镜素材读取失败"}
+		if err == nil {
+			_, end := dramaClipBounds(*prev, dur)
+			last, frameErr := inspectionFrame(ctx, src, max(0, end-0.09))
+			if frameErr == nil {
+				frames = append(frames, last)
+				if s.ContinueFromPrev {
+					desc = "第一张是前镜真实尾帧（本镜开启尾帧接力 continueFromPrev=true，属同机位连续动作）：本镜起始姿态、人物位置、手持道具与画面方向应与第一张自然无缝承接，明显跳变需指出。随后才是本镜抽帧。前镜收尾状态：" + prev.EndState + "。"
+				} else {
+					desc = "第一张仅为同场前一镜收尾参考（本镜是硬切/正反打或推进了时间，continueFromPrev=false，绝非尾帧接力）：绝不要求本镜首帧姿态、景别或构图与第一张相同！只用它核对角色服装发型、道具归属、场景陈设左右方位与时段光影是否连戏。随后才是本镜抽帧。前镜收尾状态：" + prev.EndState + "。"
+				}
+			}
 		}
-		_, end := dramaClipBounds(*prev, dur)
-		last, err := inspectionFrame(ctx, src, max(0, end-0.09))
-		if err != nil {
-			return nil, "", err
-		}
-		frames = append(frames, last)
-		desc = "第一张仅为同场前镜的实际收尾，随后才是本镜。核对前后人物位置、姿态、手持道具和动作因果，允许换机位；无过渡瞬移、姿态重置或道具突变需返工。前镜计划收尾：" + prev.EndState + "。"
 	}
 	start, end := dramaClipBounds(*s, duration)
 	var times []string
@@ -178,7 +179,9 @@ func inspectDramaMedia(ctx context.Context, user model.AuthUser, p model.DramaPr
 	if err != nil {
 		return agentUnavailableInspection(dramaErrMessage(err))
 	}
-	criteria := fmt.Sprintf("分镜：%s\n起幅：%s\n动作：%s\n收尾：%s\n风格与光影：%s %s\n核对多格分屏、人物复制、多余头脸、武器形态、意外闪帧、动作缺失与顺序。不得从静帧猜测声音。", s.Title, s.KeyframePrompt, s.VisualPrompt, s.EndState, p.StylePrompt, s.LightingNote)
+	criteria := fmt.Sprintf("分镜：%s\n景别要求：%s（%s）\n机位与运镜：%s %s\n站位朝向：%s\n起幅：%s\n动作：%s\n微表情：%s\n收尾：%s\n画风与光影：%s %s\n重点核对：多格分屏或设定板拼贴、人物分身/多余头脸、五官脸型或发型服装严重偏离、把仅画外音的人物画进画面、景别被严重拉远偏离要求、武器道具形态突变、意外闪帧、动作缺失与顺序颠倒、画风跑偏成真人实拍或无关媒介。不得从静帧猜测声音。若需返工，revisedPrompt 只写对画面构图、站位、动作、道具与光影的具体修正短句，严禁写入台词原文、引号对白或配音发声说明。",
+		s.Title, firstPricingNonEmpty(s.ShotSize, "按起幅描述"), dramaFramingCutline(dramaEffectiveShotSize(*s)), s.CameraAngle, s.CameraMove,
+		firstPricingNonEmpty(s.Staging, "按动作描述"), s.KeyframePrompt, s.VisualPrompt, s.Performance, s.EndState, dramaVideoStyleShort(p), s.LightingNote)
 	if s.DialogueMode == "voiceover" {
 		criteria += "\n" + dramaVoiceoverRule(*s)
 	}
@@ -217,10 +220,12 @@ func inspectDramaMedia(ctx context.Context, user model.AuthUser, p model.DramaPr
 		} else {
 			start, end = max(start, *inspection.TrimStartSec), min(end, *inspection.TrimEndSec)
 		}
+		start, end = min(start, duration-0.5), min(end, duration)
 		if end <= start+0.4 {
 			return agentUnavailableInspection("建议裁切与现有时间范围冲突，请复核")
 		}
 		s.TrimStartSec, s.TrimEndSec = &start, &end
+		s.TrimAuto = false
 	}
 	if inspection.Status == "passed" {
 		inspection.Verdict = "keep"
@@ -285,4 +290,81 @@ func InspectDramaShot(ctx context.Context, user model.AuthUser, shotID string) (
 		return s, inspection, safeMessageError{message: "镜头已更新，已丢弃过期质检结果，请复检当前版本"}
 	}
 	return s, inspection, nil
+}
+
+// dramaImageInspectFrame 把任意工作区图片编码为质检用 JPEG data URL。
+func dramaImageInspectFrame(ctx context.Context, organizationID, storageKey string) (string, error) {
+	src, err := agentMediaReadableSource(organizationID, storageKey)
+	if err != nil {
+		return "", err
+	}
+	frame, err := exec.CommandContext(ctx, ffmpegBinary(), "-v", "error", "-threads", "1", "-i", src,
+		"-frames:v", "1", "-vf", "scale='min(768,iw)':-2", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "pipe:1").Output()
+	if err != nil || len(frame) == 0 {
+		return "", err
+	}
+	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(frame), nil
+}
+
+// inspectDramaKeyframe 首帧生成后的开拍前视觉验收（只返回修正要点，绝不写入 shot.InspectStatus 视频质检字段）。
+// 返回 pass=true 表示可开拍；视觉服务不可用时放行，避免验收故障阻塞出片。
+func inspectDramaKeyframe(ctx context.Context, user model.AuthUser, p model.DramaProject, s model.DramaShot, assets map[string]model.DramaAsset, models resolvedDramaModels) (bool, string) {
+	if models.VisionModel == "" || strings.TrimSpace(s.KeyframeStorageKey) == "" {
+		return true, ""
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	kfImg, err := dramaImageInspectFrame(checkCtx, s.OrganizationID, s.KeyframeStorageKey)
+	if err != nil {
+		return true, ""
+	}
+	images := []string{kfImg}
+	orderDesc := []string{"第1张是待验收的分镜首帧图"}
+	seen := map[string]bool{s.KeyframeStorageKey: true}
+	for _, cid := range s.CharacterAssetIDs {
+		if len(images) >= 4 {
+			break
+		}
+		c, ok := assets[cid]
+		if !ok || c.ImageStorageKey == "" || seen[c.ImageStorageKey] {
+			continue
+		}
+		img, imgErr := dramaImageInspectFrame(checkCtx, s.OrganizationID, c.ImageStorageKey)
+		if imgErr != nil {
+			continue
+		}
+		seen[c.ImageStorageKey] = true
+		images = append(images, img)
+		orderDesc = append(orderDesc, fmt.Sprintf("第%d张是角色「%s」的定妆母图", len(images), c.Name))
+	}
+	ss := dramaEffectiveShotSize(s)
+	criteria := fmt.Sprintf("首帧规划：景别=%s（%s）；机位=%s；站位=%s；起幅动作=%s；画风=%s；光影=%s。\n核对四点硬伤：1) 景别与构图：严禁多格分屏/三视图设定板拼贴；要求特写/近景时人物面部必须足够大且清晰，不能被拉成全景远景小人；2) 身份一致：入画角色与对应定妆母图是否明显同一人（脸型发型发色、服装主色款式不跑偏、性别年龄不串）；3) 人物数量与结构：有无多余清晰人物闯入（尤其画外音说话人）、多头多手等重度畸形；4) 画风与文字：是否跑偏成实拍照片或无关画风，有无乱码大字水印。",
+		ss, dramaFramingCutline(ss), firstPricingNonEmpty(s.CameraAngle, "平视"), s.Staging, s.KeyframePrompt, dramaVideoStyleShort(p), s.LightingNote)
+	if s.SpeakerAssetID != "" && !slices.Contains(s.CharacterAssetIDs, s.SpeakerAssetID) {
+		criteria += "\n特别注意：本镜为画外音旁白，说话人绝不应出现在画面中。"
+	}
+	criteria += "\n宽松项（不算硬伤，必须放过）：姿态与文字描述略有出入但自然合理、局部背景陈设发挥、色温轻微冷暖差异、笔触细节差异。"
+	sourceDesc := strings.Join(orderDesc, "；") + "。请按图片顺序核对首帧与定妆母图。"
+	for _, id := range []string{models.VisionModel, models.VisionFallbackModel} {
+		if id == "" || checkCtx.Err() != nil {
+			break
+		}
+		inspection := requestVisualInspection(checkCtx, user, id, dramaInspectionID(s.ID)+":kf:"+newID("i"), criteria, sourceDesc, false, 0, images)
+		if inspection.Status == "unavailable" {
+			continue
+		}
+		if inspection.Status == "passed" {
+			return true, ""
+		}
+		notes := append([]string{}, inspection.Issues...)
+		if len(notes) == 0 && inspection.Summary != "" {
+			notes = append(notes, inspection.Summary)
+		}
+		note := dramaVisualOnlyRepairNote(strings.Join(notes, "；"))
+		if note == "" {
+			return true, ""
+		}
+		return false, note
+	}
+	return true, ""
 }

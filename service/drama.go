@@ -26,6 +26,7 @@ type SaveDramaProjectInput struct {
 	StylePrompt     string `json:"stylePrompt"`
 	WorldSummary    string `json:"worldSummary"`
 	VoiceMode       string `json:"voiceMode"`
+	PaceStyle       string `json:"paceStyle"`
 	TextModel       string `json:"textModel"`
 	ImageModel      string `json:"imageModel"`
 	VideoModel      string `json:"videoModel"`
@@ -65,6 +66,12 @@ type SaveDramaShotInput struct {
 	DialogueMode       *string                    `json:"dialogueMode"`
 	DialogueStartSec   *float64                   `json:"dialogueStartSec"`
 	EndState           *string                    `json:"endState"`
+	ShotSize           *string                    `json:"shotSize"`
+	CameraAngle        *string                    `json:"cameraAngle"`
+	Staging            *string                    `json:"staging"`
+	Performance        *string                    `json:"performance"`
+	SoundDesign        *string                    `json:"soundDesign"`
+	BeatTag            *string                    `json:"beatTag"`
 	ManualSubtitles    *bool                      `json:"manualSubtitles"`
 	ContinueFromPrev   *bool                      `json:"continueFromPrev"`
 	DurationSec        *int                       `json:"durationSec"`
@@ -79,6 +86,7 @@ type SaveDramaShotInput struct {
 	AudioStorageKey    *string                    `json:"audioStorageKey"`
 	TrimStartSec       *float64                   `json:"trimStartSec"`
 	TrimEndSec         *float64                   `json:"trimEndSec"`
+	TrimAuto           *bool                      `json:"trimAuto"`
 	ClearTrim          bool                       `json:"clearTrim"`
 	Subtitles          *[]model.DramaSubtitleLine `json:"subtitles"`
 	Locked             *bool                      `json:"locked"`
@@ -150,6 +158,7 @@ func CreateDramaProject(user model.AuthUser, input SaveDramaProjectInput) (model
 		StylePrompt:     truncateAgentRunes(stylePrompt, 2000),
 		WorldSummary:    truncateAgentRunes(strings.TrimSpace(input.WorldSummary), 4000),
 		VoiceMode:       voiceMode,
+		PaceStyle:       normalizeDramaPaceStyle(input.PaceStyle),
 		TextModel:       strings.TrimSpace(input.TextModel),
 		ImageModel:      strings.TrimSpace(input.ImageModel),
 		VideoModel:      strings.TrimSpace(input.VideoModel),
@@ -210,6 +219,9 @@ func UpdateDramaProject(user model.AuthUser, projectID string, input SaveDramaPr
 	project.WorldSummary = truncateAgentRunes(strings.TrimSpace(input.WorldSummary), 4000)
 	if input.VoiceMode != "" {
 		project.VoiceMode = normalizeDramaVoiceMode(input.VoiceMode)
+	}
+	if input.PaceStyle != "" {
+		project.PaceStyle = normalizeDramaPaceStyle(input.PaceStyle)
 	}
 	project.TextModel = strings.TrimSpace(input.TextModel)
 	project.ImageModel = strings.TrimSpace(input.ImageModel)
@@ -456,7 +468,7 @@ func CreateDramaShot(user model.AuthUser, episodeID string, input SaveDramaShotI
 		Title:             fmt.Sprintf("镜 %d", nextOrder),
 		CharacterAssetIDs: []string{},
 		PropAssetIDs:      []string{},
-		DurationSec:       10,
+		DurationSec:       4,
 		Subtitles:         []model.DramaSubtitleLine{},
 		Status:            "pending",
 		Takes:             []model.DramaShotTake{},
@@ -523,8 +535,34 @@ func applyDramaShotPatch(shot *model.DramaShot, input SaveDramaShotInput) {
 	if input.EndState != nil {
 		shot.EndState = truncateAgentRunes(strings.TrimSpace(*input.EndState), 400)
 	}
+	if input.ShotSize != nil {
+		shot.ShotSize = truncateAgentRunes(strings.TrimSpace(*input.ShotSize), 40)
+	}
+	if input.CameraAngle != nil {
+		shot.CameraAngle = truncateAgentRunes(strings.TrimSpace(*input.CameraAngle), 60)
+	}
+	if input.Staging != nil {
+		shot.Staging = truncateAgentRunes(strings.TrimSpace(*input.Staging), 600)
+	}
+	if input.Performance != nil {
+		shot.Performance = truncateAgentRunes(strings.TrimSpace(*input.Performance), 600)
+	}
+	if input.SoundDesign != nil {
+		shot.SoundDesign = truncateAgentRunes(strings.TrimSpace(*input.SoundDesign), 300)
+	}
+	if input.BeatTag != nil {
+		shot.BeatTag = truncateAgentRunes(strings.TrimSpace(*input.BeatTag), 40)
+	}
 	if input.DurationSec != nil && *input.DurationSec > 0 {
-		shot.DurationSec = min(max(*input.DurationSec, 3), 30)
+		shot.DurationSec = min(max(*input.DurationSec, 2), 30)
+		if shot.VideoStorageKey != "" {
+			start, end := dramaClipBounds(*shot, float64(shot.VideoDurationMS)/1000)
+			plannedEnd := min(end, start+float64(shot.DurationSec))
+			if plannedEnd > start+0.25 {
+				shot.TrimEndSec = &plannedEnd
+			}
+			shot.TrimAuto = false
+		}
 	}
 	if input.CameraMove != nil {
 		shot.CameraMove = truncateAgentRunes(strings.TrimSpace(*input.CameraMove), 120)
@@ -553,6 +591,7 @@ func applyDramaShotPatch(shot *model.DramaShot, input SaveDramaShotInput) {
 	}
 	if input.KeyframeStorageKey != nil {
 		shot.KeyframeStorageKey = strings.TrimSpace(*input.KeyframeStorageKey)
+		shot.TailFrameSourceKey = ""
 	}
 	if input.AudioStorageKey != nil {
 		shot.AudioStorageKey = strings.TrimSpace(*input.AudioStorageKey)
@@ -560,14 +599,28 @@ func applyDramaShotPatch(shot *model.DramaShot, input SaveDramaShotInput) {
 	if input.ClearTrim {
 		shot.TrimStartSec = nil
 		shot.TrimEndSec = nil
+		shot.TrimAuto = false
 	} else {
 		if input.TrimStartSec != nil {
 			v := max(0.0, *input.TrimStartSec)
 			shot.TrimStartSec = &v
+			shot.TrimAuto = false
 		}
 		if input.TrimEndSec != nil {
 			v := max(0.0, *input.TrimEndSec)
 			shot.TrimEndSec = &v
+			shot.TrimAuto = false
+		}
+	}
+	if input.TrimAuto != nil {
+		shot.TrimAuto = *input.TrimAuto
+		if shot.TrimAuto {
+			shot.TrimStartSec = nil
+			planned := float64(dramaPlannedShotDuration(shot.DurationSec, shot.Dialogue, shot.DialogueStartSec, "standard"))
+			if rawDur := float64(shot.VideoDurationMS) / 1000; rawDur > 0 {
+				planned = min(planned, rawDur)
+			}
+			shot.TrimEndSec = &planned
 		}
 	}
 	if input.Subtitles != nil {
@@ -1110,7 +1163,7 @@ func StartManualDramaShotKeyframe(user model.AuthUser, shotID string) (model.Dra
 	return shot, nil
 }
 
-func GenerateDramaShotKeyframe(ctx context.Context, user model.AuthUser, shotID, source, requestID string) (model.DramaShot, error) {
+func GenerateDramaShotKeyframe(ctx context.Context, user model.AuthUser, shotID, source, requestID string, repairNotes ...string) (model.DramaShot, error) {
 	if err := RequireOrganizationWrite(user); err != nil {
 		return model.DramaShot{}, err
 	}
@@ -1142,15 +1195,15 @@ func GenerateDramaShotKeyframe(ctx context.Context, user model.AuthUser, shotID,
 
 	def, known := agentModelDefinition(models.Settings.ModelChannel.Models, models.ImageModel)
 	maxRefs := 4
-	if known && def.MaxReferenceImages > 0 {
+	if known && def.MaxReferenceImages >= 0 {
 		maxRefs = def.MaxReferenceImages
 	}
-	refs := collectDramaShotImageRefs(shot, assetsMap, false, maxRefs)
+	refs := selectDramaKeyframeImageRefs(shot, assetsMap, maxRefs)
 	refKeys := make([]string, len(refs))
 	for i, r := range refs {
 		refKeys[i] = r.StorageKey
 	}
-	prompt := compileDramaKeyframePrompt(project, shot, assetsMap, refs)
+	prompt := compileDramaKeyframePrompt(project, shot, assetsMap, refs, repairNotes...)
 	spec, err := buildDramaImageSpec(models.Settings, models.ImageModel, prompt, project.AspectRatio, refKeys)
 	if err != nil {
 		shot.Status = "failed"
@@ -1181,6 +1234,7 @@ func GenerateDramaShotKeyframe(ctx context.Context, user model.AuthUser, shotID,
 func finalizeDramaShotKeyframe(organizationID string, shot model.DramaShot, imageModel, prompt, source, taskID, storageKey string) (model.DramaShot, error) {
 	timestamp := now()
 	shot.KeyframeStorageKey = storageKey
+	shot.TailFrameSourceKey = ""
 	if shot.VideoStorageKey != "" {
 		shot.Status = "ready"
 	} else {
@@ -1342,6 +1396,7 @@ func setDramaTailFrame(ctx context.Context, user model.AuthUser, shot *model.Dra
 		return safeMessageError{message: "无法提取前镜的有效尾帧"}
 	}
 	shot.KeyframeStorageKey = img.StorageKey
+	shot.TailFrameSourceKey = prev.VideoStorageKey
 	shot.UpdatedAt = now()
 	return repository.SaveDramaShot(*shot, shot.UpdatedAt)
 }
@@ -1375,7 +1430,7 @@ func GenerateDramaShotVideo(ctx context.Context, user model.AuthUser, shotID, so
 	}
 	defer beginDramaActiveJob("vid:"+shot.ID, requestID)()
 
-	if shot.ContinueFromPrev && shot.KeyframeStorageKey == "" {
+	if shot.ContinueFromPrev {
 		shots, listErr := repository.ListDramaShots(user.OrganizationID, shot.EpisodeID)
 		if listErr != nil {
 			return shot, listErr
@@ -1384,11 +1439,16 @@ func GenerateDramaShotVideo(ctx context.Context, user model.AuthUser, shotID, so
 		if i <= 0 || shots[i-1].VideoStorageKey == "" {
 			return shot, safeMessageError{message: "接力镜头缺少前镜视频"}
 		}
-		if !dramaCheckPassed(project, shots, i-1) {
-			return shot, safeMessageError{message: "请先对接力的上一镜完成质检"}
-		}
-		if err := setDramaTailFrame(ctx, user, &shot, shots[i-1]); err != nil {
-			return shot, err
+		prev := shots[i-1]
+		// 跨场景不强行尾帧接力；尾帧来自前镜当前真实成片：前镜未质检通过不阻断接缝，前镜换版自动重抽，手传首帧不覆盖。
+		if shot.SceneAssetID == "" || prev.SceneAssetID == "" || shot.SceneAssetID == prev.SceneAssetID {
+			needTail := shot.KeyframeStorageKey == "" ||
+				(shot.TailFrameSourceKey != "" && shot.TailFrameSourceKey != prev.VideoStorageKey)
+			if needTail {
+				if err := setDramaTailFrame(ctx, user, &shot, prev); err != nil {
+					return shot, err
+				}
+			}
 		}
 	}
 
@@ -1403,20 +1463,50 @@ func GenerateDramaShotVideo(ctx context.Context, user model.AuthUser, shotID, so
 	if known && def.MaxReferenceImages >= 0 {
 		maxImg = def.MaxReferenceImages
 	}
-	imgRefs := collectDramaShotImageRefs(shot, assetsMap, true, maxImg)
+	maxMedia := 0
+	if known && def.MaxReferenceMedia > 0 {
+		maxMedia = def.MaxReferenceMedia
+	}
 
 	audioMode := firstPricingNonEmpty(shot.AudioMode, project.VoiceMode, "native")
 	generateAudio := (audioMode == "native" || shot.DialogueMode == "voiceover" || shot.Dialogue == "") && (!known || def.SupportsAudioOutput)
+	if familyKlingForceAudio(videoModel, known, def) {
+		generateAudio = true // Adobe Kling 上游强制 generateAudio=true，编译器按 promptShot.AudioMode 禁多余台词
+	}
 
-	// Attach speaker reference audio for Seedance 2.0 native voice locking if supported!
-	audioRefs := []dramaRefEntry{}
-	if generateAudio && audioMode == "native" && known && def.MaxReferenceAudios > 0 {
-		speakerID := shot.SpeakerAssetID
-		if speakerID == "" && shot.DialogueMode != "voiceover" && len(shot.CharacterAssetIDs) > 0 {
-			speakerID = shot.CharacterAssetIDs[0]
+	resolution := firstPricingNonEmpty(project.Resolution, "720p")
+	if len(def.ResolutionTiers) > 0 {
+		resolution = agentSupportedValue(def.ResolutionTiers, agentVideoResolution(resolution))
+	}
+	seconds := dramaModelSecondsForShot(def, known, max(shot.DurationSec, 2), shot.Dialogue, shot.DialogueStartSec)
+
+	// 只有目标渠道本身支持独立 keyframes（与 handler 的 ValidateVideoReferenceInputs 完全同一准入函数）才分离首帧。
+	keyframeSeparate := def.ReferenceMode == "mixed" && videoModelBaseName(videoModel) == "kling-4.0" && shot.KeyframeStorageKey != "" && maxImg > 0
+	if keyframeSeparate {
+		selReq := NormalizePricingRequest(PricingRequest{
+			Model: videoModel, Modality: "video", Operation: "generation", DurationSeconds: seconds,
+			Resolution: resolution, ResolutionTier: resolution, ReferenceImages: maxImg, GenerateAudio: generateAudio,
+		})
+		sel, selErr := SelectModelChannel(selReq)
+		if selErr != nil || ValidateVideoReferenceInputs(sel, "", 1) != nil {
+			keyframeSeparate = false
 		}
-		if sp, ok := assetsMap[speakerID]; ok && sp.RefAudioStorageKey != "" {
-			audioRefs = append(audioRefs, dramaRefEntry{StorageKey: sp.RefAudioStorageKey, Role: "角色参考音色", Name: sp.Name})
+	}
+	keyframeFiles, imgRefs := planDramaVideoReferences(shot, assetsMap, def.ReferenceMode, keyframeSeparate, maxImg, maxMedia)
+
+	// 仅在原生发声台词时才挂说话人音色小样（仅限支持 @音频N 的 Seedance），且遵守媒体总预算。
+	audioRefs := []dramaRefEntry{}
+	speakNative := generateAudio && audioMode == "native" && cleanDramaDialogueText(shot.Dialogue) != ""
+	if speakNative && dramaVideoModelFamily(videoModel) == "seedance" && def.ReferenceMode != "frame" && known && def.MaxReferenceAudios > 0 {
+		mediaOK := maxMedia == 0 || len(keyframeFiles)+len(imgRefs)+1 <= maxMedia
+		if mediaOK {
+			speakerID := shot.SpeakerAssetID
+			if speakerID == "" && shot.DialogueMode != "voiceover" && len(shot.CharacterAssetIDs) > 0 {
+				speakerID = shot.CharacterAssetIDs[0]
+			}
+			if sp, ok := assetsMap[speakerID]; ok && sp.RefAudioStorageKey != "" {
+				audioRefs = append(audioRefs, dramaRefEntry{StorageKey: sp.RefAudioStorageKey, Role: "角色参考音色", Name: sp.Name})
+			}
 		}
 	}
 
@@ -1424,29 +1514,18 @@ func GenerateDramaShotVideo(ctx context.Context, user model.AuthUser, shotID, so
 	if len(def.AspectRatios) > 0 {
 		ratio = agentSupportedValue(def.AspectRatios, agentVideoRatio(ratio))
 	}
-	resolution := firstPricingNonEmpty(project.Resolution, "720p")
-	if len(def.ResolutionTiers) > 0 {
-		resolution = agentSupportedValue(def.ResolutionTiers, agentVideoResolution(resolution))
-	}
-	seconds := dramaSnapDuration(def, shot.DurationSec)
 
-	promptShot := shot
-	if strings.TrimSpace(overridePrompt) != "" {
-		promptShot.VisualPrompt = "返工修正（仅修画面，台词和发声时点以本镜原要求为准）：" + overridePrompt
-	}
-	compiledPrompt := compileDramaVideoPrompt(project, promptShot, videoModel, assetsMap, imgRefs, audioRefs, seconds, generateAudio)
+	compiledPrompt := compileDramaVideoPromptWithOptions(project, shot, videoModel, assetsMap, imgRefs, audioRefs, seconds, generateAudio, dramaVideoPromptOptions{
+		KeyframeSeparate: keyframeSeparate,
+		RepairNote:       strings.TrimSpace(overridePrompt),
+	})
 
-	files := make([]agentMediaFile, 0, len(imgRefs)+len(audioRefs))
-	if def.ReferenceMode == "mixed" && len(imgRefs) > 0 && shot.KeyframeStorageKey != "" && imgRefs[0].StorageKey == shot.KeyframeStorageKey {
-		// Kling 4.0 mixed mode: keyframe goes to keyframes, character/scene mothers go to input_reference
-		files = append(files, agentMediaFile{Field: "keyframes", StorageKey: imgRefs[0].StorageKey, Limit: agentReferenceImageBytes})
-		for _, r := range imgRefs[1:] {
-			files = append(files, agentMediaFile{Field: "input_reference", StorageKey: r.StorageKey, Limit: agentReferenceImageBytes})
-		}
-	} else {
-		for _, r := range imgRefs {
-			files = append(files, agentMediaFile{Field: "input_reference", StorageKey: r.StorageKey, Limit: agentReferenceImageBytes})
-		}
+	files := make([]agentMediaFile, 0, len(keyframeFiles)+len(imgRefs)+len(audioRefs))
+	for _, k := range keyframeFiles {
+		files = append(files, agentMediaFile{Field: "keyframes", StorageKey: k, Limit: agentReferenceImageBytes})
+	}
+	for _, r := range imgRefs {
+		files = append(files, agentMediaFile{Field: "input_reference", StorageKey: r.StorageKey, Limit: agentReferenceImageBytes})
 	}
 	for _, r := range audioRefs {
 		files = append(files, agentMediaFile{Field: "reference_audios", StorageKey: r.StorageKey, Limit: agentReferenceAudioBytes})
@@ -1509,8 +1588,21 @@ func finalizeDramaShotVideo(ctx context.Context, organizationID string, shot mod
 	}
 	shot.VideoStorageKey = storageKey
 	shot.VideoDurationMS = durationMS
+	// 新拍素材默认按导演规划的成片秒数自动出点（TrimAuto），语音对时会在不截断台词前提下微调出点。
 	shot.TrimStartSec = nil
-	shot.TrimEndSec = nil
+	rawDur := float64(durationMS) / 1000.0
+	planned := float64(shot.DurationSec)
+	if planned <= 0 {
+		planned = float64(fallbackSec)
+	}
+	autoEnd := min(planned, rawDur)
+	if autoEnd >= 0.4 && rawDur > 0 {
+		shot.TrimEndSec = &autoEnd
+		shot.TrimAuto = true
+	} else {
+		shot.TrimEndSec = nil
+		shot.TrimAuto = false
+	}
 	shot.Status = "ready"
 	shot.ActiveRequestID = ""
 	shot.ErrorMessage = ""
@@ -1804,26 +1896,38 @@ func ParseDramaEpisodeScript(ctx context.Context, user model.AuthUser, episodeID
 	// Gather previous episodes' summaries for cross-episode continuity
 	prevSummaries := []string{}
 	prevEnding := ""
+	prevEpID := ""
 	for _, item := range episodes {
 		if item.EpisodeNo+1 == ep.EpisodeNo {
 			runes := []rune(item.Script)
 			prevEnding = string(runes[max(0, len(runes)-280):])
+			prevEpID = item.ID
+			if strings.TrimSpace(item.HookNote) != "" {
+				prevEnding += "\n上集结尾钩子：" + truncateAgentRunes(item.HookNote, 100)
+			}
 		}
 		if item.EpisodeNo < ep.EpisodeNo && strings.TrimSpace(item.Summary) != "" {
 			prevSummaries = append(prevSummaries, fmt.Sprintf("第%d集(%s)：%s", item.EpisodeNo, item.Title, item.Summary))
+		}
+	}
+	if prevEpID != "" {
+		if prevShots, listErr := repository.ListDramaShots(user.OrganizationID, prevEpID); listErr == nil && len(prevShots) > 0 {
+			ends := []string{}
+			for i := max(0, len(prevShots)-3); i < len(prevShots); i++ {
+				if es := strings.TrimSpace(prevShots[i].EndState); es != "" {
+					ends = append(ends, es)
+				}
+			}
+			if len(ends) > 0 {
+				prevEnding += "\n上集末尾几镜实际收尾状态（本集开场必须从此人物位置、姿态与持物状态自然承接）：" + strings.Join(ends, " → ")
+			}
 		}
 	}
 	existingAssetLines := []string{}
 	for _, a := range assets {
 		existingAssetLines = append(existingAssetLines, fmt.Sprintf("- kind=%s | name=%s | lock=%s | voice=%s", a.Kind, a.Name, truncateAgentRunes(firstPricingNonEmpty(a.LockPrompt, a.Description), 80), truncateAgentRunes(a.VoiceInstructions, 40)))
 	}
-	vidDef, _ := agentModelDefinition(models.Settings.ModelChannel.Models, models.VideoModel)
-	minDur, maxDur := dramaModelDurationRange(vidDef)
-	recLo := max(minDur, 6)
-	recHi := min(maxDur, 10)
-	if recLo > recHi {
-		recLo, recHi = minDur, maxDur
-	}
+	vidDef, vidKnown := agentModelDefinition(models.Settings.ModelChannel.Models, models.VideoModel)
 
 	durOptions := ""
 	if len(vidDef.Durations) > 0 {
@@ -1831,9 +1935,14 @@ func ParseDramaEpisodeScript(ctx context.Context, user model.AuthUser, episodeID
 		for _, d := range vidDef.Durations {
 			parts = append(parts, fmt.Sprintf("%ds", d))
 		}
-		durOptions = fmt.Sprintf("（当前视频模型可选档位：%s）", strings.Join(parts, "、"))
+		durOptions = "（上游原片生成档位为 " + strings.Join(parts, "、") + "，但无需受其限制——系统会自动选档位拍摄并在后期裁到 durationSec）"
 	}
-	durRule := fmt.Sprintf("2. 【爆款漫剧快节奏单镜规划（严禁 16–24 秒大乱炖长镜）】：一集拆成 6–9 个紧凑分镜（优先精炼不凑镜，关键转场或反应确需独立镜头时才增加），每镜时长控制在 **%d–%d 秒**（严格落在模型允许区间 %d–%d 秒内%s，单人连贯高潮动作最多 12 秒）。**硬铁律：一镜只演 1 个清晰动作/情绪节拍，一镜最多只安排 1 位说话人！**绝不把甲乙两人的来回对话或跨机位走位硬塞进同一镜（会导致反派替主角念台词、人物动作张冠李戴）；禁止出现超过 3 秒无信息推进的纯喘气/发呆空镜。", recLo, recHi, minDur, maxDur, durOptions)
+	paceStyle := normalizeDramaPaceStyle(project.PaceStyle)
+	shotCountRange, durRange, durFocus := "14–22 个", "3–7", "常规对白 3–5 秒、反应/插入 2–3 秒、高潮完整动作最多 8–10 秒"
+	if paceStyle == "fast" {
+		shotCountRange, durRange, durFocus = "16–26 个", "2–5", "特写反应/道具插入 2–3 秒、短台词交锋 3–4 秒、动作爆点 3–5 秒"
+	}
+	durRule := fmt.Sprintf("2. 【成片剪辑时长规划（durationSec 是成片秒数，严禁按模型最低档位拖长节奏）】：本集拆成 %s 紧凑分镜（当前节奏档位：%s），每镜成片剪辑时长 durationSec 主要在 **%s 秒**区间（整数），具体分配：%s。%s **关键铁律：严禁因为上游模型最低生成 5 秒就把反应特写也写成 5 秒！2–3 秒的特写、眼神、道具插入镜是快节奏漫剧的灵魂。**一镜只演 1 个清晰动作或情绪节拍，一镜最多只安排 1 位开口说话人！绝不把两人来回对话塞进同一镜；遇到以下六种叙事边界优先切镜：①说话人转换 ②情绪爆点/反转揭示 ③关键动作完成 ④换场景/时间跳跃 ⑤人物进出画面 ⑥关键道具或证据强调。连续对话超过两镜必须穿插动作细节或环境插入镜打破站桩感。", shotCountRange, paceStyle, durRange, durFocus, durOptions)
 
 	sysPrompt := `你是爆款全 AI 动态漫剧总导演与分镜统筹师。你的首要任务是让**没读过原著的陌生观众每一秒都看得懂前因后果、人物不错位、台词不串声、光影不跳戏**。
 
@@ -1843,25 +1952,35 @@ func ParseDramaEpisodeScript(ctx context.Context, user model.AuthUser, episodeID
    - 人类角色 lockPrompt 只写肉眼可见的年龄、五官、发型、固定服饰材质配色；非人动物/坐骑/灵兽必须在 lockPrompt 开头写明「四足自然动物/野兽，绝不拟人化、不穿人类衣物」；场景 lockPrompt 只写建筑结构陈设，**禁止写死白天/黑夜/斜阳**；
    - **关键道具防消失**：如果主角在本场戏拿着标志性武器/道具（如钝铁短矛），每个他持械出镜的分镜都必须在 propNames 里绑定该道具，避免前 3 镜空手、最后一镜凭空掏出武器！
 ` + durRule + `
-3. 【严格区分「出镜对白」与「画外音旁白」+ 杜绝画外音人物闯入闪回】：
+3. 【严格区分「出镜对白」与「画外音旁白」+ 杜绝画外音人物闯入画面】：
    - 每镜必须填 dialogueMode："onscreen"（画面中角色开口说话）或 "voiceover"（画外音/内心独白/闪回解说，画面中人物不张嘴）。
-   - 人物自己在画面内的心声也使用 voiceover，此时必须保留该人物出镜，表演不对口型。
-   - **当镜头是闪回/空镜/野兽画面配主角画外音时，characterNames 只填真正在该画面里出现的人或动物，绝不要把仅负责旁白画外音的主角填进 characterNames！**（只把主角填在 speakerName，把 dialogueMode 设为 "voiceover"）。
-   - **善用开场独白与转场旁白**：如果第 1 镜或闪回镜需要交代前因后果，务必在对应分镜的 dialogue 写上精炼旁白（dialogueMode="voiceover"），绝不拍没头没脑的无声哑剧！
-4. 【静帧与动镜严格分离（彻底消灭多格漫画分屏）】：
-   - keyframePrompt 只写**第 0 秒定格的那一帧单幅静态画面**（单一机位、单一景别、单一瞬间，40–70 字紧凑描写），**绝不能出现「先特写再上摇再后拉大远景」「随后」「接着切换」等时间顺序或运镜变化词**！
-   - visualPrompt 才写从 t=0 首帧开始在这 6–10 秒内发生的连续动作与神情推进（50–85 字紧凑描写），不要在一镜里塞进 2 个以上空间机位。
-5. 【同场时段与物理光影绝对锁定（lightingNote）】：
+   - 人物自己在画面内的心声使用 voiceover，此时必须保留该人物在 characterNames 内出镜，表演不对口型。
+   - **当镜头是闪回/空镜/他人特写配主角画外音时，characterNames 只填真正在该画面里出现的人或动物，绝不要把仅负责旁白画外音的主角填进 characterNames！**（只把主角填在 speakerName，把 dialogueMode 设为 "voiceover"）。
+   - **善用开场独白与转场旁白**：如果第 1 镜或闪回镜需要交代前因后果，在对应分镜写精炼旁白（dialogueMode="voiceover"），绝不拍没头没脑的哑剧。
+4. 【景别跨档、轴线朝向与镜头工艺字段（全部必填）】：
+   - shotSize 必填，只能是：大特写 / 特写 / 近景 / 中近景 / 中景 / 全景 / 远景。相邻两镜拍同一主体时景别至少跨一档（如中景→近景或特写），严禁连续两个几乎一样的近景怼脸；开场关系用中景/全景，冲突升级用近景，反转与情绪爆点用特写/大特写。
+   - cameraAngle 只写静态机位（如：平视、低机位微仰、高机位俯视、侧面、过肩），不要写推拉摇移；运镜单独写 cameraMove（全镜只用一种克制运镜，如：固定、缓推、轻微横移，10字以内）。
+   - staging 写 20–45 字精确空间站位：**胸口身体朝向与头转向分开写**，视线落点、画面左右位置与关键手持物（如“沈知夏位于画面左侧三分线，胸口朝右，头转向右前方门口，右手按在门框上”）。同场对话严守屏幕方向（A在左看右、B在右看左），严禁越轴乱跳。
+   - performance 写 15–35 字可见的微表情与肌肉状态（眼神聚焦处、眉心、下颌、嘴角、指节力度），禁写“他很伤心/内心复杂”这类抽象心理词。
+   - soundDesign 写 10–25 字具体环境底噪与动作音效（如“暴雨拍窗、剑刃出鞘嗡鸣”），**严禁写任何背景音乐/配乐**。
+   - beatTag 写 4–8 字叙事节拍标签（如：开场钩子、冲突升级、反转揭示、情绪爆点、动作打击、反应特写、悬念收尾）。
+5. 【首帧五步与动镜严格分离（彻底消灭多格漫画与姿态崩坏）】：
+   - keyframePrompt 只写**第 0 秒定格的那一帧单幅静态画面**（40–75 字）：切线内的身体范围、四肢关节姿态、胸口与头朝向、视线落点、手持物位置与静态神情；**严禁出现「先…随后…接着…然后」、运镜过程、秒数、「反打/轴线」调度黑话、最终结果（EndState 交给 endState 字段），画外音人物绝不写进 keyframePrompt**。
+   - visualPrompt 写从这 2–8 秒成片时间内发生的**单一连续动作因果链 + 物理环境反馈**（45–85 字，衣摆尘土/雨雪/烛火等自然响应），按因果先后流畅衔接，**严禁写「0-2秒」时间码或「切到/切换镜头/反打」字样**。
+   - 避免一镜内复杂多人精细道具交接或重度近身遮挡缠斗：改成“递出/挥拳特写 → 接住/受击反应”两镜拆开拍，成功率更高、更炸。
+6. 【同场时段与物理光影绝对锁定（lightingNote）】：
    - 同一场戏（同一时间同一地点）的所有相邻分镜，**lightingNote 必须保持完全一致的时段、天气与主光源色温**（例如全部写「黎明前冷青蓝阴天微光，湿泥地面反冷光，无直射暖阳」），严禁前 3 镜阴冷黑夜、第 5 镜突然变大晴天金黄斜阳！
-6. 【严格收紧尾帧接力（continueFromPrev）边界】：
+7. 【严格收紧尾帧接力（continueFromPrev）边界】：
    - **仅当本镜与上一镜在同一场景 + 同一机位侧/轴线 + 紧接连续动作**时，才把 continueFromPrev 设为 true；
-   - 每镜写明 endState，下一镜开头必须延续前镜结束时的人物距离、姿态、手中道具和损伤。变换机位也要延续状态，跨越动作需补特写或过渡。主动作与旁观者反应分拍。
-   - 只要**切换了说话人正反打机位、越过篱笆/门墙、大跨度切换景别、或切入闪回/换场景**，必须把 continueFromPrev 设为 **false**（靠共享场景母图 + 统一 lightingNote + 角色定妆图自然正反打剪辑，绝不硬拿前镜尾帧生拼）。
-7. 【台词短促纯粹、一镜一人】：
-   - dialogue 只写一位说话人的纯台词，dialogueStartSec 为镜内实际开口时间。按扣除开头动作后的剩余时间每秒约 3–4 个汉字。决定性独白必须说完才发力。不要压缩掉求助动机、关键意象、唱名或时空转换的说明。
-   - 若已有说话人缺声线，在 newAssets 填同名角色补声线，保留已有外观。只给真正发声的人物填写声线。
+   - 每镜写明 endState（12–28字，最后可见的人物位置、朝向、姿态与持物状态），变换机位也要延续服装、道具与损伤，跨动作需补特写或过渡。
+   - 只要**切换了说话人正反打机位、大跨度切换景别、或切入闪回/换场景**，必须把 continueFromPrev 设为 **false**（靠共享场景母图 + 统一 lightingNote + 角色定妆图自然正反打，绝不硬拿前镜尾帧生拼）。
+8. 【爆款台词密度、口型与固定声线】：
+   - dialogue 只写一位说话人的纯台词，**单镜台词以 4–22 字短促有力金句为主，全集合计台词+旁白控制在 130–240 字左右（适配 60–80 秒紧凑成片，严禁全片连篇纯对话站桩）**。
+   - dialogueStartSec 一般写 0.3–0.8（起势后立刻开口，绝不让观众干等 2–3 秒）；**durationSec 必须大于等于 dialogueStartSec + 台词汉字数/4.5**（保证台词从容说完不截尾，8 字以内台词配 3 秒镜即可）。
+   - **结尾最后一镜必须是强悬念钩子**（致命危机逼近、秘密揭晓一半、震惊反转特写），beatTag 写“悬念收尾”，endState 写清钩子定格姿态。
+   - 若已有说话人缺声线，在 newAssets 补同名角色 voiceInstructions：**只写固定本嗓音色（年龄感、音域高低、嗓音厚薄/沙哑、常态语速），严禁写“愤怒咆哮/悲伤颤抖/冷酷嘲讽”等单场情绪词**。
    - 视觉审核安全：打斗与野兽冲突用动作冲击力、尘雪飞溅、神情压迫表现，避免血淋淋、撕咬流血、裸露上身等易触发审核拒单的直白描写。
-8. 只输出一个合法 JSON 对象，禁止 Markdown 代码块或额外解释文字。
+9. 只输出一个合法 JSON 对象，禁止 Markdown 代码块或额外解释文字。
 
 JSON 结构：
 {
@@ -1871,34 +1990,40 @@ JSON 结构：
       "kind": "character|scene|prop",
       "name": "名称",
       "description": "简短定位",
-      "lockPrompt": "纯视觉外貌或空间结构锁词（场景不写死昼夜，动物注明四足不拟人）",
+      "lockPrompt": "纯视觉外貌或空间结构锁词（场景写清从左到右关键陈设且不写死昼夜，动物注明四足不拟人）",
       "voiceId": "alloy|echo|fable|onyx|nova|shimmer",
-      "voiceInstructions": "稳定声线特征（如：低沉略沙哑的年轻男声）"
+      "voiceInstructions": "固定本嗓音色特征（如：28岁男声，中低音域微哑，日常语速偏快，不含情绪词）"
     }
   ],
   "shots": [
     {
       "title": "镜1·简短场次标题",
       "sceneName": "场景名称（必须对应已有资产或 newAssets 中的 scene）",
-      "characterNames": ["按主次排序，动作主体与说话人优先。只填本镜真正出镜的角色名，纯画外音主角不要填在这里"],
+      "characterNames": ["按主次排序。只填本镜真正出镜的角色名，纯画外音主角不要填在这里"],
       "propNames": ["本镜出镜的关键道具名"],
       "speakerName": "本镜唯一说话人/旁白角色名（无台词可空）",
       "dialogueMode": "onscreen|voiceover",
-      "dialogueStartSec": 0.3,
+      "dialogueStartSec": 0.4,
       "endState": "12–28字，本镜最后可见的人物位置、朝向、姿态与持物状态",
       "continueFromPrev": false,
-      "durationSec": 8,
+      "durationSec": 4,
+      "shotSize": "特写",
+      "cameraAngle": "平视微仰",
+      "staging": "人物在画面左侧，胸口朝右，头转向门口，右手握剑柄",
+      "performance": "眉心紧锁，瞳孔微缩，指节因用力而发白",
+      "soundDesign": "门外暴雨声，木门轴吱呀声",
+      "beatTag": "开场钩子",
       "lightingNote": "12–28字，本场次锁定的统一时段、天气与主光源色温（同场保持一致）",
-      "cameraMove": "10–25字，单一景别与克制运镜",
-      "keyframePrompt": "40–70字，第0秒静态定格画面描述：单一机位与景别、站位姿态、道具握持与光线，绝不含运镜过程与时间先后",
-      "visualPrompt": "50–85字，从首帧起的连续动作推进、微表情与物理反馈+关键环境音效",
-      "dialogue": "单人纯台词或旁白文本（无对白则空字符串）"
+      "cameraMove": "缓推",
+      "keyframePrompt": "40–75字，第0秒静态定格画面：站位姿态、胸口与头朝向、道具握持与光线，绝不含运镜过程与先后词",
+      "visualPrompt": "45–85字，从首帧起的单一连续动作因果推进、微表情与物理反馈（无秒数无切镜词）",
+      "dialogue": "单人纯台词或旁白文本（4–22字短句优先，无对白则空字符串）"
     }
   ]
 }`
 
 	userPromptParts := []string{
-		fmt.Sprintf("剧目：%s\n画幅：%s\n画风：%s", project.Title, project.AspectRatio, project.StylePrompt),
+		fmt.Sprintf("剧目：%s\n画幅：%s\n画风：%s\n节奏档位：%s", project.Title, project.AspectRatio, firstPricingNonEmpty(project.StylePrompt, "高精度国漫番剧质感"), paceStyle),
 	}
 	if project.WorldSummary != "" {
 		userPromptParts = append(userPromptParts, "世界观设定："+truncateAgentRunes(project.WorldSummary, 600))
@@ -1923,7 +2048,7 @@ JSON 结构：
 	parsed, err := decodeDramaScriptPlan(content)
 	if err != nil {
 		// Retry once on malformed JSON before aborting the breakdown.
-		retryPrompt := userPrompt + "\n\n注意：上次返回未能解析为有效分镜 JSON，请严格只输出一个合法 JSON 对象，确保 shots 非空且不超过 20 镜。"
+		retryPrompt := userPrompt + "\n\n注意：上次返回未能解析为有效分镜 JSON，请严格只输出一个合法 JSON 对象，确保 shots 非空且不超过 28 镜。"
 		retryContent, retryErr := callDramaTextLLM(ctx, user, models.TextModel, sysPrompt, retryPrompt, "drama-parse:"+ep.ID+":"+newID("p"))
 		if retryErr != nil {
 			return model.DramaEpisodeDetail{}, err
@@ -1939,20 +2064,21 @@ JSON 结构：
 	if err != nil {
 		return model.DramaEpisodeDetail{}, err
 	}
-	snapPlanDurations := func(p *dramaScriptPlan) {
+	normalizePlanDurations := func(p *dramaScriptPlan) {
 		for i := range p.Shots {
 			if strings.TrimSpace(p.Shots[i].Dialogue) == "" {
 				p.Shots[i].DialogueStartSec = 0
 			} else if p.Shots[i].DialogueStartSec < 0 {
 				p.Shots[i].DialogueStartSec = 0
 			}
-			p.Shots[i].DurationSec = dramaSnapDurationForShot(vidDef, p.Shots[i].DurationSec, p.Shots[i].Dialogue, p.Shots[i].DialogueStartSec)
+			// 这里只保留成片规划秒数并确保容纳台词；模型原片档位由拍摄时向上取档，不把成片节奏强行拖成 5/10 秒。
+			p.Shots[i].DurationSec = dramaPlannedShotDuration(p.Shots[i].DurationSec, p.Shots[i].Dialogue, p.Shots[i].DialogueStartSec, project.PaceStyle)
 		}
 	}
-	snapPlanDurations(&parsed)
+	normalizePlanDurations(&parsed)
 	if err := validateDramaPlan(parsed); err != nil {
 		if repaired, fixErr := runDramaPlanReview(ctx, user, models.TextModel, ep.ID, reviewBrief, parsed, dramaErrMessage(err)); fixErr == nil {
-			snapPlanDurations(&repaired)
+			normalizePlanDurations(&repaired)
 			if validateDramaPlan(repaired) == nil {
 				parsed = repaired
 				err = nil
@@ -2091,7 +2217,6 @@ JSON 结构：
 				dialogueMode = "onscreen"
 			}
 		}
-		dur := dramaSnapDurationForShot(vidDef, s.DurationSec, s.Dialogue, s.DialogueStartSec)
 		continuePrev := s.ContinueFromPrev && (startOrder+i > 0)
 		if continuePrev && i > 0 {
 			// Guardrail: never force tail-frame continuity across different scenes!
@@ -2108,10 +2233,10 @@ JSON 结构：
 			title = fmt.Sprintf("镜 %d", startOrder+i+1)
 		}
 		dialogue := cleanDramaDialogueText(s.Dialogue)
-		audioMode := ""
-		if dialogueMode == "voiceover" && dialogue != "" && models.AudioModel != "" {
-			audioMode = "tts"
-		}
+		dur := dramaPlannedShotDuration(s.DurationSec, dialogue, s.DialogueStartSec, project.PaceStyle)
+		dialogueStart := max(0.0, min(s.DialogueStartSec, float64(dur)-0.5))
+		audioMode := resolveDramaShotAudioMode(dialogue, dialogueMode, project.VoiceMode, models.AudioModel, vidDef, vidKnown)
+		shotSize := dramaNormalizeShotSize(s.ShotSize)
 		shot := model.DramaShot{
 			ID:                newID("drs"),
 			OrganizationID:    user.OrganizationID,
@@ -2124,11 +2249,18 @@ JSON 结构：
 			PropAssetIDs:      propIDs,
 			SpeakerAssetID:    speakerID,
 			DialogueMode:      dialogueMode,
-			DialogueStartSec:  s.DialogueStartSec,
+			DialogueStartSec:  math.Round(dialogueStart*10) / 10,
 			EndState:          truncateAgentRunes(strings.TrimSpace(s.EndState), 400),
+			ShotSize:          shotSize,
+			CameraAngle:       truncateAgentRunes(strings.TrimSpace(s.CameraAngle), 60),
+			Staging:           truncateAgentRunes(strings.TrimSpace(s.Staging), 600),
+			Performance:       truncateAgentRunes(strings.TrimSpace(s.Performance), 600),
+			SoundDesign:       truncateAgentRunes(strings.TrimSpace(s.SoundDesign), 300),
+			BeatTag:           truncateAgentRunes(strings.TrimSpace(s.BeatTag), 40),
 			AudioMode:         audioMode,
 			ContinueFromPrev:  continuePrev,
 			DurationSec:       dur,
+			TrimAuto:          true,
 			CameraMove:        truncateAgentRunes(strings.TrimSpace(s.CameraMove), 120),
 			LightingNote:      truncateAgentRunes(strings.TrimSpace(s.LightingNote), 240),
 			KeyframePrompt:    truncateAgentRunes(strings.TrimSpace(s.KeyframePrompt), 1500),
@@ -2152,6 +2284,30 @@ JSON 结构：
 	return GetDramaEpisodeDetail(user, ep.ID)
 }
 
+type dramaScriptShot struct {
+	Title            string   `json:"title"`
+	SceneName        string   `json:"sceneName"`
+	CharacterNames   []string `json:"characterNames"`
+	PropNames        []string `json:"propNames"`
+	SpeakerName      string   `json:"speakerName"`
+	DialogueMode     string   `json:"dialogueMode"`
+	DialogueStartSec float64  `json:"dialogueStartSec"`
+	EndState         string   `json:"endState"`
+	ContinueFromPrev bool     `json:"continueFromPrev"`
+	DurationSec      int      `json:"durationSec"`
+	ShotSize         string   `json:"shotSize"`
+	CameraAngle      string   `json:"cameraAngle"`
+	Staging          string   `json:"staging"`
+	Performance      string   `json:"performance"`
+	SoundDesign      string   `json:"soundDesign"`
+	BeatTag          string   `json:"beatTag"`
+	LightingNote     string   `json:"lightingNote"`
+	CameraMove       string   `json:"cameraMove"`
+	KeyframePrompt   string   `json:"keyframePrompt"`
+	VisualPrompt     string   `json:"visualPrompt"`
+	Dialogue         string   `json:"dialogue"`
+}
+
 type dramaScriptPlan struct {
 	Summary   string `json:"summary"`
 	NewAssets []struct {
@@ -2162,23 +2318,7 @@ type dramaScriptPlan struct {
 		VoiceID           string `json:"voiceId"`
 		VoiceInstructions string `json:"voiceInstructions"`
 	} `json:"newAssets"`
-	Shots []struct {
-		Title            string   `json:"title"`
-		SceneName        string   `json:"sceneName"`
-		CharacterNames   []string `json:"characterNames"`
-		PropNames        []string `json:"propNames"`
-		SpeakerName      string   `json:"speakerName"`
-		DialogueMode     string   `json:"dialogueMode"`
-		DialogueStartSec float64  `json:"dialogueStartSec"`
-		EndState         string   `json:"endState"`
-		ContinueFromPrev bool     `json:"continueFromPrev"`
-		DurationSec      int      `json:"durationSec"`
-		LightingNote     string   `json:"lightingNote"`
-		CameraMove       string   `json:"cameraMove"`
-		KeyframePrompt   string   `json:"keyframePrompt"`
-		VisualPrompt     string   `json:"visualPrompt"`
-		Dialogue         string   `json:"dialogue"`
-	} `json:"shots"`
+	Shots []dramaScriptShot `json:"shots"`
 }
 
 func decodeDramaScriptPlan(raw string) (dramaScriptPlan, error) {
@@ -2193,10 +2333,30 @@ func decodeDramaScriptPlan(raw string) (dramaScriptPlan, error) {
 	if len(plan.Shots) == 0 {
 		return dramaScriptPlan{}, safeMessageError{message: "模型未拆解出有效分镜，请补充剧本内容后重试"}
 	}
-	if len(plan.Shots) > 20 {
-		return dramaScriptPlan{}, safeMessageError{message: "分镜超过 20 镜，请缩短本集剧本，避免截断结尾"}
+	if len(plan.Shots) > 28 {
+		return dramaScriptPlan{}, safeMessageError{message: "分镜超过 28 镜，请合并次要过场或缩短本集剧本后重试"}
 	}
 	return plan, nil
+}
+
+// resolveDramaShotAudioMode 为拆镜结果选择发声方式：出镜台词优先原生口型同步，旁白优先 TTS 锁音色，无台词保留环境拟音。
+func resolveDramaShotAudioMode(dialogue, dialogueMode, voiceMode, audioModel string, vidDef model.ModelDefinition, vidKnown bool) string {
+	if strings.TrimSpace(dialogue) == "" {
+		return "native"
+	}
+	if dialogueMode == "voiceover" {
+		if strings.TrimSpace(audioModel) != "" {
+			return "tts"
+		}
+		return "native"
+	}
+	if strings.EqualFold(strings.TrimSpace(voiceMode), "tts") && strings.TrimSpace(audioModel) != "" {
+		return "tts"
+	}
+	if vidKnown && !vidDef.SupportsAudioOutput && strings.TrimSpace(audioModel) != "" {
+		return "tts"
+	}
+	return "native"
 }
 
 type DramaPublishKit struct {

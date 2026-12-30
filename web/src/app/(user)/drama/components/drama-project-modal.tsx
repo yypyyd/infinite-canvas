@@ -30,6 +30,7 @@ export function DramaProjectModal({ open, presets, initial, submitting, onCancel
     const [styleKey, setStyleKey] = useState("guoman");
     const [stylePrompt, setStylePrompt] = useState("");
     const [voiceMode, setVoiceMode] = useState<"native" | "tts">("native");
+    const [paceStyle, setPaceStyle] = useState("standard");
     const [textModel, setTextModel] = useState("");
     const [imageModel, setImageModel] = useState("");
     const [videoModel, setVideoModel] = useState("");
@@ -48,6 +49,7 @@ export function DramaProjectModal({ open, presets, initial, submitting, onCancel
             setStyleKey(initial.styleKey || "guoman");
             setStylePrompt(initial.stylePrompt || "");
             setVoiceMode(initial.voiceMode === "tts" ? "tts" : "native");
+            setPaceStyle(initial.paceStyle === "fast" ? "fast" : "standard");
             setTextModel(initial.textModel || "");
             setImageModel(initial.imageModel || "");
             setVideoModel(initial.videoModel || "");
@@ -62,6 +64,7 @@ export function DramaProjectModal({ open, presets, initial, submitting, onCancel
             setStyleKey(firstPreset?.key || "guoman");
             setStylePrompt(firstPreset?.stylePrompt || "");
             setVoiceMode("native");
+            setPaceStyle("standard");
             setTextModel(config.textModel || "");
             setImageModel(config.imageModel || config.model || "");
             setVideoModel(config.videoModel || "");
@@ -88,6 +91,7 @@ export function DramaProjectModal({ open, presets, initial, submitting, onCancel
             styleKey,
             stylePrompt: stylePrompt.trim(),
             voiceMode,
+            paceStyle,
             textModel: textModel.trim(),
             imageModel: imageModel.trim(),
             videoModel: videoModel.trim(),
@@ -220,6 +224,20 @@ export function DramaProjectModal({ open, presets, initial, submitting, onCancel
                             ]}
                         />
                         <span className="text-xs text-muted-foreground">有可用配音模型时，新拆镜的旁白会单独配音并保留环境声。配音与视觉质检按所用模型计费。</span>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                        <label className="text-xs font-medium text-muted-foreground">镜头节奏档位（作用于后续重新拆镜）</label>
+                        <Segmented
+                            block
+                            value={paceStyle}
+                            onChange={(val) => setPaceStyle(String(val))}
+                            options={[
+                                { label: "标准紧凑（14–22 镜 / 单镜 3–7s）", value: "standard" },
+                                { label: "极速快切（16–26 镜 / 单镜 2–5s）", value: "fast" },
+                            ]}
+                        />
+                        <span className="text-xs text-muted-foreground">规划的是成片剪辑秒数：模型按档位拍足原片，系统按开口与收尾自动裁切，对白时自动压低背景音乐。</span>
                     </div>
                 </div>
 

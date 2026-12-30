@@ -82,6 +82,12 @@ export function DramaShotInspector({
     const [dialogueMode, setDialogueMode] = useState("onscreen");
     const [dialogueStartSec, setDialogueStartSec] = useState(0);
     const [endState, setEndState] = useState("");
+    const [shotSize, setShotSize] = useState("");
+    const [cameraAngle, setCameraAngle] = useState("");
+    const [staging, setStaging] = useState("");
+    const [performance, setPerformance] = useState("");
+    const [soundDesign, setSoundDesign] = useState("");
+    const [trimDirty, setTrimDirty] = useState(false);
     const [continueFromPrev, setContinueFromPrev] = useState(false);
     const [durationSec, setDurationSec] = useState(8);
     const [cameraMove, setCameraMove] = useState("");
@@ -111,6 +117,12 @@ export function DramaShotInspector({
         setDialogueMode(shot.dialogueMode || "onscreen");
         setDialogueStartSec(shot.dialogueStartSec || 0);
         setEndState(shot.endState || "");
+        setShotSize(shot.shotSize || "");
+        setCameraAngle(shot.cameraAngle || "");
+        setStaging(shot.staging || "");
+        setPerformance(shot.performance || "");
+        setSoundDesign(shot.soundDesign || "");
+        setTrimDirty(false);
         setContinueFromPrev(Boolean(shot.continueFromPrev));
         setDurationSec(shot.durationSec || 8);
         setCameraMove(shot.cameraMove || "");
@@ -207,6 +219,11 @@ export function DramaShotInspector({
             dialogueMode,
             dialogueStartSec,
             endState,
+            shotSize,
+            cameraAngle,
+            staging,
+            performance,
+            soundDesign,
             continueFromPrev,
             durationSec,
             cameraMove,
@@ -218,15 +235,19 @@ export function DramaShotInspector({
             videoModel,
             subtitles,
         };
-        if (trimStartSec === null && trimEndSec === null) {
-            payload.clearTrim = true;
-        } else {
-            if (trimStartSec !== null) payload.trimStartSec = trimStartSec;
-            if (trimEndSec !== null) payload.trimEndSec = trimEndSec;
+        if (trimDirty) {
+            if (trimStartSec === null && trimEndSec === null) {
+                payload.clearTrim = true;
+            } else {
+                if (trimStartSec !== null) payload.trimStartSec = trimStartSec;
+                if (trimEndSec !== null) payload.trimEndSec = trimEndSec;
+            }
         }
         await onUpdateShot(shot.id, payload);
+        setTrimDirty(false);
     }, [
         audioMode,
+        cameraAngle,
         cameraMove,
         characterAssetIds,
         continueFromPrev,
@@ -238,11 +259,16 @@ export function DramaShotInspector({
         keyframePrompt,
         lightingNote,
         onUpdateShot,
+        performance,
         sceneAssetId,
         shot,
+        shotSize,
+        soundDesign,
         speakerAssetId,
+        staging,
         subtitles,
         title,
+        trimDirty,
         trimEndSec,
         trimStartSec,
         videoModel,
@@ -395,7 +421,7 @@ export function DramaShotInspector({
                           </div>
 
                           <div className="flex flex-col gap-1">
-                              <span className="text-[11px] text-muted-foreground">画面动作描写（6–10s 单一动作节拍）</span>
+                              <span className="text-[11px] text-muted-foreground">画面动作描写（2–10s 成片动作节拍，一镜一转折）</span>
                               <Input.TextArea rows={3} value={visualPrompt} onChange={(e) => setVisualPrompt(e.target.value)} placeholder="描述画面连续动作与表演..." />
                           </div>
 
@@ -430,21 +456,21 @@ export function DramaShotInspector({
               },
               {
                   key: "camera",
-                  label: <span className="text-xs font-semibold text-foreground">运镜与模型进阶</span>,
+                  label: <span className="text-xs font-semibold text-foreground">景别机位、表演与模型</span>,
                   children: (
                       <div className="flex flex-col gap-2.5">
                           <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-2.5 py-2">
                               <span className="flex items-center gap-1 text-xs text-foreground">
                                   <Link2 className="size-3.5 text-primary" />
-                                  <span>同场景接续上镜尾帧</span>
+                                  <span>尾帧接力上一镜（连续动作）</span>
                               </span>
                               <Switch size="small" checked={continueFromPrev} onChange={setContinueFromPrev} />
                           </div>
 
                           <div className="grid grid-cols-2 gap-2">
                               <div className="flex flex-col gap-1">
-                                  <span className="text-[11px] text-muted-foreground">时长（秒）</span>
-                                  <InputNumber size="small" min={3} max={30} value={durationSec} onChange={(v) => setDurationSec(Number(v) || 10)} className="!w-full" />
+                                  <span className="text-[11px] text-muted-foreground">成片剪辑时长（秒）</span>
+                                  <InputNumber size="small" min={2} max={30} value={durationSec} onChange={(v) => setDurationSec(Number(v) || 4)} className="!w-full" />
                               </div>
                               <div className="flex flex-col gap-1">
                                   <span className="text-[11px] text-muted-foreground">声音模式</span>
@@ -461,6 +487,39 @@ export function DramaShotInspector({
                               </div>
                           </div>
 
+                          <div className="grid grid-cols-2 gap-2">
+                              <div className="flex flex-col gap-1">
+                                  <span className="text-[11px] text-muted-foreground">景别（锁定切线占比）</span>
+                                  <Select
+                                      size="small"
+                                      allowClear
+                                      value={shotSize || undefined}
+                                      onChange={(v) => setShotSize(v || "")}
+                                      placeholder="选择景别"
+                                      options={["大特写", "特写", "近景", "中近景", "中景", "全景", "远景"].map((s) => ({ label: s, value: s }))}
+                                  />
+                              </div>
+                              <div className="flex flex-col gap-1">
+                                  <span className="text-[11px] text-muted-foreground">静态机位角度（首帧）</span>
+                                  <Input size="small" value={cameraAngle} onChange={(e) => setCameraAngle(e.target.value)} placeholder="如：平视微仰15°、过肩侧拍" />
+                              </div>
+                          </div>
+
+                          <div className="flex flex-col gap-1">
+                              <span className="text-[11px] text-muted-foreground">运镜方式（单镜只写一种）</span>
+                              <Input size="small" value={cameraMove} onChange={(e) => setCameraMove(e.target.value)} placeholder="如：固定机位 / 缓慢推近 / 轻微横移" />
+                          </div>
+
+                          <div className="flex flex-col gap-1">
+                              <span className="text-[11px] text-muted-foreground">空间站位与朝向（胸口头朝向分离）</span>
+                              <Input size="small" value={staging} onChange={(e) => setStaging(e.target.value)} placeholder="如：立于画面左1/3处面朝右，胸口侧对镜头，头转向门口" />
+                          </div>
+
+                          <div className="flex flex-col gap-1">
+                              <span className="text-[11px] text-muted-foreground">微表情与肌肉表演（替代抽象心理词）</span>
+                              <Input size="small" value={performance} onChange={(e) => setPerformance(e.target.value)} placeholder="如：下眼睑微收，咬肌轻绷，指节发白后缓缓松开" />
+                          </div>
+
                           <div className="flex flex-col gap-1">
                               <span className="text-[11px] text-muted-foreground">单镜视频模型覆盖（可选）</span>
                               <ModelPicker config={config} capability="video" value={videoModel} onChange={setVideoModel} fullWidth placeholder="跟随剧目默认视频模型" />
@@ -472,8 +531,8 @@ export function DramaShotInspector({
                           </div>
 
                           <div className="flex flex-col gap-1">
-                              <span className="text-[11px] text-muted-foreground">运镜与景别</span>
-                              <Input size="small" value={cameraMove} onChange={(e) => setCameraMove(e.target.value)} placeholder="如：固定中景起幅，缓推至近景" />
+                              <span className="text-[11px] text-muted-foreground">环境与动作音效（不含配乐）</span>
+                              <Input size="small" value={soundDesign} onChange={(e) => setSoundDesign(e.target.value)} placeholder="如：雨打青瓦声、远处闷雷、剑鞘轻鸣" />
                           </div>
 
                           <div className="flex flex-col gap-1">
@@ -500,7 +559,12 @@ export function DramaShotInspector({
                                       <Scissors className="size-3.5 text-primary" />
                                       <span>首尾裁切（秒）</span>
                                   </span>
-                                  {trimStartSec !== null || trimEndSec !== null ? (
+                                  <div className="flex items-center gap-2">
+                                      {shot.trimAuto ? (
+                                          <Tag color="green" className="!mr-0 !text-[10px]">
+                                              自动剪辑·护台词
+                                          </Tag>
+                                      ) : null}
                                       <Button
                                           size="small"
                                           type="link"
@@ -508,15 +572,39 @@ export function DramaShotInspector({
                                           onClick={() => {
                                               setTrimStartSec(null);
                                               setTrimEndSec(null);
+                                              setTrimDirty(false);
+                                              void onUpdateShot(shot.id, { trimAuto: true, clearTrim: true });
                                           }}
                                       >
-                                          重置
+                                          恢复自动出点
                                       </Button>
-                                  ) : null}
+                                  </div>
                               </div>
                               <div className="grid grid-cols-2 gap-2">
-                                  <InputNumber size="small" min={0} step={0.1} placeholder="开始秒" value={trimStartSec} onChange={setTrimStartSec} className="!w-full" />
-                                  <InputNumber size="small" min={0} step={0.1} placeholder="结束秒" value={trimEndSec} onChange={setTrimEndSec} className="!w-full" />
+                                  <InputNumber
+                                      size="small"
+                                      min={0}
+                                      step={0.1}
+                                      placeholder="开始秒"
+                                      value={trimStartSec}
+                                      onChange={(v) => {
+                                          setTrimDirty(true);
+                                          setTrimStartSec(v);
+                                      }}
+                                      className="!w-full"
+                                  />
+                                  <InputNumber
+                                      size="small"
+                                      min={0}
+                                      step={0.1}
+                                      placeholder="结束秒"
+                                      value={trimEndSec}
+                                      onChange={(v) => {
+                                          setTrimDirty(true);
+                                          setTrimEndSec(v);
+                                      }}
+                                      className="!w-full"
+                                  />
                               </div>
                           </div>
 

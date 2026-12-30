@@ -61,7 +61,8 @@ func dramaSpeechProblem(issue string) AgentToolInspection {
 // 只有明确缺音、截断或旁白时间错位才建议返工。识别存疑先保留原片。
 func dramaNativeSpeechRetry(s model.DramaShot, issue string) AgentToolInspection {
 	check := dramaSpeechProblem(issue)
-	check.RevisedPrompt = s.VisualPrompt + fmt.Sprintf(" 请保证第 %.1f 秒准时开始，完整说完所有字。若为行动前的内心决定，听完独白后才展示行动结果。", s.DialogueStartSec)
+	// RevisedPrompt 只给发声时机与清晰度指令：原动作 VisualPrompt 与逐字台词由编译器统一注入，避免重复两遍或把指令念出来。
+	check.RevisedPrompt = fmt.Sprintf("表演与发声紧凑衔接，开场起势后在第 %.1f 秒左右自然清晰开口，语速利落适中、把每个字完整说完，句尾干净收声不拖长", s.DialogueStartSec)
 	return check
 }
 
@@ -119,6 +120,15 @@ func inspectDramaSpeech(ctx context.Context, project model.DramaProject, shot *m
 	}
 	var aligned []model.DramaSubtitleLine
 	start, end := dramaClipBounds(*shot, duration)
+	if shot.TrimAuto && !shot.ManualSubtitles && len(result.Cues) > 0 {
+		// 自动出点优先保证台词完整：若实际语音超出规划出点，在素材总长内自动放宽出点（手动裁切 TrimAuto=false 不干涉）。
+		lastSpeechEnd := offset + result.Cues[len(result.Cues)-1].End
+		needEnd := math.Min(duration, lastSpeechEnd+0.25)
+		if needEnd > end+0.01 {
+			end = needEnd
+			shot.TrimEndSec = &end
+		}
+	}
 	for i, c := range result.Cues {
 		a := math.Round((offset+c.Start)*100) / 100
 		b := math.Min(duration, math.Round((offset+c.End)*100)/100)

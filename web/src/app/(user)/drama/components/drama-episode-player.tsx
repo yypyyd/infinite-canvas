@@ -7,6 +7,7 @@ import { Download, Film, Pause, Play, RotateCcw, Sparkles, Square } from "lucide
 import { saveAs } from "file-saver";
 
 import { composeVideosInBrowser, isBrowserMp4ComposeSupported, subtitleAtTime, wrapSubtitleLines, type BrowserComposeClip } from "@/lib/browser-video-compose";
+import { buildDramaBgmDuckIntervals, dramaBgmGainAt } from "@/lib/drama-bgm-ducking";
 import { cn } from "@/lib/utils";
 import { fetchDramaEpisodeDetail, type DramaEpisode, type DramaProject, type DramaShot } from "@/services/api/drama";
 import { workspaceFileUrl } from "@/services/api/workspace";
@@ -97,6 +98,22 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
     const draft = episode.status === "running" || shots.length === 0 || passed !== shots.length;
     const totalDuration = useMemo(() => items.reduce((acc, item) => acc + item.duration, 0), [items]);
     const bgmUrl = episode.bgmStorageKey ? workspaceFileUrl(episode.bgmStorageKey, userId, organizationId) : "";
+    const baseBgmVolume = Math.min(1, Math.max(0, episode.bgmVolume ?? 0.22));
+    const duckIntervals = useMemo(
+        () =>
+            buildDramaBgmDuckIntervals(
+                items.map((item) => ({
+                    startSec: item.globalStart,
+                    endSec: item.globalStart + item.duration,
+                    trimStartSec: item.trimStart,
+                    dialogueStartSec: item.shot.dialogueStartSec || 0,
+                    dialogue: item.shot.dialogue,
+                    subtitles: item.shot.subtitles,
+                    voiceDurationSec: item.shot.audioDurationMs ? item.shot.audioDurationMs / 1000 : undefined,
+                })),
+            ),
+        [items],
+    );
     const clampedActiveIdx = items.length > 0 ? Math.min(activeIdx, items.length - 1) : 0;
     const currentItem = items[clampedActiveIdx] || null;
 
@@ -126,9 +143,12 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
         videoRefA.current?.pause();
         videoRefB.current?.pause();
         voiceRef.current?.pause();
-        bgmRef.current?.pause();
+        if (bgmRef.current) {
+            bgmRef.current.pause();
+            bgmRef.current.volume = baseBgmVolume;
+        }
         setPlaying(false);
-    }, []);
+    }, [baseBgmVolume]);
 
     // Keep first clip & next standby clip preloaded so shot transitions never flash black
     useEffect(() => {
@@ -197,7 +217,7 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
             }
             const bgm = bgmRef.current;
             if (bgm && bgmUrl) {
-                bgm.volume = Math.min(1, Math.max(0, episode.bgmVolume ?? 0.22));
+                bgm.volume = dramaBgmGainAt(target.globalStart, duckIntervals, baseBgmVolume);
                 if (autoPlay) {
                     if (bgm.paused) {
                         bgm.currentTime = target.globalStart % Math.max(1, bgm.duration || 999);
@@ -208,7 +228,7 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                 }
             }
         },
-        [bgmUrl, episode.bgmVolume, getVideoEl, items, preloadSlot, stopAll],
+        [baseBgmVolume, bgmUrl, duckIntervals, getVideoEl, items, preloadSlot, stopAll],
     );
 
     const handleTogglePlay = () => {
@@ -251,6 +271,10 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                     if (vo.paused && !vo.ended) void vo.play().catch(() => undefined);
                 }
             }
+            const globalNow = currentItem.globalStart + (t - currentItem.trimStart);
+            if (bgmRef.current && bgmUrl) {
+                bgmRef.current.volume = dramaBgmGainAt(globalNow, duckIntervals, baseBgmVolume);
+            }
             if (t - lastTick >= 1 / 30 || t < lastTick) {
                 lastTick = t;
                 setClipRelTime(Math.max(0, t - currentItem.trimStart));
@@ -258,8 +282,11 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
             frame = requestAnimationFrame(tick);
         };
         frame = requestAnimationFrame(tick);
-        return () => cancelAnimationFrame(frame);
-    }, [playing, currentItem, activeSlot, getVideoEl, clampedActiveIdx, items.length, startItem, stopAll]);
+        return () => {
+            cancelAnimationFrame(frame);
+            if (bgmRef.current) bgmRef.current.volume = baseBgmVolume;
+        };
+    }, [playing, currentItem, activeSlot, getVideoEl, clampedActiveIdx, items.length, startItem, stopAll, bgmUrl, baseBgmVolume, duckIntervals]);
 
     const handleSlotEnded = (slot: 0 | 1) => {
         if (slot !== activeSlotRef.current || !playing) return;
@@ -320,6 +347,7 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                 transition: episode.transition || "cut",
                 bgmUrl: bgmUrl || undefined,
                 bgmVolume: episode.bgmVolume ?? 0.22,
+                bgmDuckIntervals: duckIntervals,
                 signal: controller.signal,
                 onProgress: (p) => {
                     setExportPercent(p.percent);

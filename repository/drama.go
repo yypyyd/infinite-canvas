@@ -482,7 +482,7 @@ func SaveDramaInspection(shot model.DramaShot, expectedUpdatedAt string) (bool, 
 	err = transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
 		res := tx.Model(&model.DramaShot{}).
 			Where("organization_id = ? AND id = ? AND updated_at = ? AND video_storage_key = ?", shot.OrganizationID, shot.ID, expectedUpdatedAt, shot.VideoStorageKey).
-			Select("inspect_basis", "inspect_status", "inspect_verdict", "inspect_summary", "subtitles_json", "trim_start_sec", "trim_end_sec", "video_duration_ms", "status", "error_message", "updated_at").Updates(&shot)
+			Select("inspect_basis", "inspect_status", "inspect_verdict", "inspect_summary", "subtitles_json", "trim_start_sec", "trim_end_sec", "trim_auto", "video_duration_ms", "status", "error_message", "updated_at").Updates(&shot)
 		saved = res.RowsAffected == 1
 		if res.Error != nil || !saved || shot.SelectedTakeID == "" {
 			return res.Error

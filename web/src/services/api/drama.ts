@@ -31,6 +31,7 @@ export type DramaProject = {
     stylePrompt: string;
     worldSummary: string;
     voiceMode: "native" | "tts" | string;
+    paceStyle?: "standard" | "fast" | string;
     textModel: string;
     imageModel: string;
     videoModel: string;
@@ -161,9 +162,16 @@ export type DramaShot = {
     dialogueMode?: "onscreen" | "voiceover" | string;
     dialogueStartSec: number;
     endState: string;
+    shotSize?: string;
+    cameraAngle?: string;
+    staging?: string;
+    performance?: string;
+    soundDesign?: string;
+    beatTag?: string;
     manualSubtitles: boolean;
     continueFromPrev: boolean;
     durationSec: number;
+    trimAuto?: boolean;
     cameraMove: string;
     lightingNote?: string;
     keyframePrompt?: string;
@@ -281,6 +289,7 @@ export type SaveDramaProjectPayload = {
     stylePrompt?: string;
     worldSummary?: string;
     voiceMode?: string;
+    paceStyle?: string;
     textModel?: string;
     imageModel?: string;
     videoModel?: string;
@@ -320,6 +329,13 @@ export type SaveDramaShotPayload = {
     dialogueMode?: string;
     dialogueStartSec?: number;
     endState?: string;
+    shotSize?: string;
+    cameraAngle?: string;
+    staging?: string;
+    performance?: string;
+    soundDesign?: string;
+    beatTag?: string;
+    trimAuto?: boolean;
     manualSubtitles?: boolean;
     continueFromPrev?: boolean;
     durationSec?: number;

@@ -1,5 +1,7 @@
 import { ALL_FORMATS, AudioBufferSink, AudioBufferSource, BlobSource, BufferTarget, CanvasSink, CanvasSource, Input, Mp4OutputFormat, Output, QUALITY_HIGH, QUALITY_MEDIUM, getFirstEncodableAudioCodec, getFirstEncodableVideoCodec } from "mediabunny";
 
+import { buildDramaBgmGainSchedule } from "./drama-bgm-ducking";
+
 export type BrowserComposeSubtitle = {
     text: string;
     startSec: number;
@@ -43,6 +45,7 @@ export type BrowserComposeOptions = {
     transition?: string;
     bgmUrl?: string;
     bgmVolume?: number;
+    bgmDuckIntervals?: { start: number; end: number }[];
     fps?: number;
     signal?: AbortSignal;
     onProgress?: (progress: BrowserComposeProgress) => void;
@@ -400,8 +403,15 @@ export async function composeVideosInBrowser(options: BrowserComposeOptions): Pr
                         gainNode.gain.linearRampToValueAtTime(bgmVol, fadeIn);
                         gainNode.gain.setValueAtTime(bgmVol, Math.max(fadeIn, globalCursorSec - fadeOut));
                         gainNode.gain.linearRampToValueAtTime(0.001, globalCursorSec);
+                        const duckGain = offlineCtx.createGain();
+                        const schedule = buildDramaBgmGainSchedule(options.bgmDuckIntervals || [], globalCursorSec);
+                        schedule.forEach((point, idx) => {
+                            if (idx === 0) duckGain.gain.setValueAtTime(point.value, point.time);
+                            else duckGain.gain.linearRampToValueAtTime(point.value, point.time);
+                        });
                         srcNode.connect(gainNode);
-                        gainNode.connect(offlineCtx.destination);
+                        gainNode.connect(duckGain);
+                        duckGain.connect(offlineCtx.destination);
                         srcNode.start(0, 0, globalCursorSec);
                     }
                 } catch {

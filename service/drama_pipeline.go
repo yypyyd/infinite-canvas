@@ -20,6 +20,7 @@ const (
 	dramaPipelineTimeout      = 2 * time.Hour
 	dramaImageConcurrency     = 3
 	dramaVideoConcurrency     = 2
+	dramaInspectConcurrency   = 3
 )
 
 var (
@@ -383,7 +384,9 @@ func executeDramaEpisodePipeline(organizationID, userID, episodeID, runID string
 		}
 		var kfMu sync.Mutex
 		doneKF := 0
+		fixedKF := 0
 		var failedKF []string
+		kfAssetsMap, _ := loadDramaAssetsMap(organizationID, project.ID)
 		_ = runBoundedParallel(ctx, dramaImageConcurrency, pendingKeyframes, func(ctx context.Context, s model.DramaShot) error {
 			var lastErr error
 			for attempt := 0; attempt < 2; attempt++ {
@@ -399,12 +402,27 @@ func executeDramaEpisodePipeline(organizationID, userID, episodeID, runID string
 					break
 				}
 			}
+			// 开拍前首帧视觉验收：景别拉远/错人/多格分屏时定向重绘一次，避免拿坏底图烧视频算力。
+			if lastErr == nil && !input.SkipInspect && ctx.Err() == nil {
+				if kfShot, ok, _ := repository.GetDramaShot(organizationID, s.ID); ok && kfShot.KeyframeStorageKey != "" && !kfShot.Locked {
+					if okKF, note := inspectDramaKeyframe(ctx, user, project, kfShot, kfAssetsMap, models); !okKF && note != "" {
+						reqFix := fmt.Sprintf("drama:%s:kf:%s:fix1", runID, s.ID)
+						if _, redrawErr := GenerateDramaShotKeyframe(ctx, user, s.ID, "auto", reqFix, note); redrawErr == nil {
+							kfMu.Lock()
+							fixedKF++
+							kfMu.Unlock()
+						} else {
+							logWorkerError("drama_pipeline", "kf_redraw_failed", redrawErr, "shot_id", s.ID)
+						}
+					}
+				}
+			}
 			kfMu.Lock()
 			if lastErr != nil {
 				failedKF = append(failedKF, fmt.Sprintf("%s（%s）", s.Title, dramaErrMessage(lastErr)))
 			} else {
 				doneKF++
-				setStage(model.DramaPipelineStageKeyframes, fmt.Sprintf("③ 正在生成分镜首帧（已完成 %d / %d）...", doneKF, totalKF))
+				setStage(model.DramaPipelineStageKeyframes, fmt.Sprintf("③ 正在生成分镜首帧并做开拍前验收（已完成 %d / %d，定向修正重绘 %d 张）...", doneKF, totalKF, fixedKF))
 			}
 			kfMu.Unlock()
 			return nil
@@ -424,11 +442,10 @@ func executeDramaEpisodePipeline(organizationID, userID, episodeID, runID string
 		failPipeline(err)
 		return
 	}
-	// Group consecutive continueFromPrev shots into sequential chains; independent chains run concurrently!
+	// Group consecutive continueFromPrev shots into sequential chains; independent chains (hard cuts) run concurrently!
 	chains := [][]model.DramaShot{}
 	for i, s := range shots {
-		needsPriorCut := i+1 < len(shots) && shots[i+1].ContinueFromPrev && dramaNeighbor(shots, i) != nil
-		if i > 0 && (s.ContinueFromPrev || needsPriorCut) && len(chains) > 0 {
+		if i > 0 && s.ContinueFromPrev && len(chains) > 0 {
 			chains[len(chains)-1] = append(chains[len(chains)-1], s)
 		} else {
 			chains = append(chains, []model.DramaShot{s})
@@ -471,7 +488,7 @@ func executeDramaEpisodePipeline(organizationID, userID, episodeID, runID string
 			if current.Locked || current.VideoStorageKey != "" {
 				continue
 			}
-			// 连续动作只接通过检查的实际收尾。已裁去的坏帧不能再当作下一镜的首帧。
+			// 连续动作直接接前镜当前选中成片的真实尾帧；不在链内串行等待前镜质检，质检统一放到第⑤阶段。
 			if idx > 0 && current.ContinueFromPrev {
 				all, err := repository.ListDramaShots(organizationID, episodeID)
 				i := slices.IndexFunc(all, func(s model.DramaShot) bool { return s.ID == current.ID })
@@ -479,24 +496,13 @@ func executeDramaEpisodePipeline(organizationID, userID, episodeID, runID string
 					return nil
 				}
 				prev := all[i-1]
-				if !input.SkipInspect && !dramaCheckPassed(project, all, i-1) {
-					if prev.Locked {
+				if current.KeyframeStorageKey == "" || current.TailFrameSourceKey != prev.VideoStorageKey {
+					if err := setDramaTailFrame(ctx, user, &current, prev); err != nil {
+						shotMu.Lock()
+						failedShotErrs = append(failedShotErrs, current.Title+"："+dramaErrMessage(err))
+						shotMu.Unlock()
 						return nil
 					}
-					shotMu.Lock()
-					allowRepair := newVideos[prev.ID] != "" && newVideos[prev.ID] == prev.SelectedTakeID
-					delete(newVideos, prev.ID)
-					shotMu.Unlock()
-					prev, err = inspectAndRepairDramaShot(ctx, user, prev, runID, allowRepair)
-					if err != nil || prev.InspectStatus != "passed" {
-						return nil
-					}
-				}
-				if err := setDramaTailFrame(ctx, user, &current, prev); err != nil {
-					shotMu.Lock()
-					failedShotErrs = append(failedShotErrs, current.Title+"："+dramaErrMessage(err))
-					shotMu.Unlock()
-					return nil
 				}
 			}
 			var generated model.DramaShot
@@ -526,30 +532,35 @@ func executeDramaEpisodePipeline(organizationID, userID, episodeID, runID string
 		}
 		return nil
 	}
-	// 新集先用第一镜验证整条链路。质检服务异常时保留样片，不继续消耗其余视频的算力。
+	// 新集先用第一镜验证生成链路能否出片；只有「完全拍不出视频」才中止全集避免白烧钱。
+	// 第一镜有视频但质检提示需复核时，不中断全集、不全局关闭质检，继续拍完其余镜头并统一在第⑤阶段验收返工。
 	if !input.SkipInspect && completedCount < totalShots && len(shots) > 1 && !shots[0].Locked && !dramaCheckPassed(project, shots, 0) {
 		if err := shoot(ctx, shots[:1]); err != nil {
 			return
 		}
 		if len(failedShotErrs) == 0 {
-			if !setStage(model.DramaPipelineStageVideos, "④ 正在核对第一镜画面、原声与字幕，通过后继续拍摄") {
-				return
-			}
 			first, ok, readErr := repository.GetDramaShot(organizationID, shots[0].ID)
 			if readErr != nil || !ok || first.VideoStorageKey == "" {
-				failPipeline(safeMessageError{message: "第一镜素材尚未就绪"})
-				return
-			}
-			checked, checkErr := inspectAndRepairDramaShot(ctx, user, first, runID, first.SelectedTakeID != "" && first.SelectedTakeID == newVideos[first.ID])
-			if checkErr != nil {
-				failPipeline(checkErr)
-				return
-			}
-			delete(newVideos, first.ID)
-			if checked.InspectStatus != "passed" {
-				input.SkipInspect = true
-				finish()
-				return
+				if len(failedShotErrs) == 0 {
+					failedShotErrs = append(failedShotErrs, "第一镜素材尚未就绪")
+				}
+			} else {
+				if !setStage(model.DramaPipelineStageVideos, "④ 第一镜已出片，正在核对画面、原声与字幕...") {
+					return
+				}
+				checked, checkErr := inspectAndRepairDramaShot(ctx, user, first, runID, first.SelectedTakeID != "" && first.SelectedTakeID == newVideos[first.ID])
+				delete(newVideos, first.ID)
+				if checkErr != nil || checked.InspectStatus == "unavailable" {
+					// 质检服务不可用（而非画面内容问题）时不盲目盲拍烧算力，保留首镜结果并以不可用标记进入汇总。
+					input.SkipInspect = true
+					finish()
+					return
+				}
+				if checked.InspectStatus == "passed" {
+					setStage(model.DramaPipelineStageVideos, "④ 第一镜样片质检通过，继续并行拍摄其余分镜...")
+				} else {
+					setStage(model.DramaPipelineStageVideos, "④ 第一镜已保留（有复核提示，拍完统一处理），继续拍摄其余分镜...")
+				}
 			}
 		}
 	}
@@ -570,21 +581,30 @@ func executeDramaEpisodePipeline(organizationID, userID, episodeID, runID string
 // 只允许返工本轮刚拍出的镜头，切换版本、复检或继续未完成的镜头均不得重拍已有视频。
 func inspectAndRepairDramaShot(ctx context.Context, user model.AuthUser, shot model.DramaShot, runID string, allowRepair bool) (model.DramaShot, error) {
 	checked, inspection, err := InspectDramaShot(ctx, user, shot.ID)
-	if err != nil || !allowRepair || checked.Locked || inspection.Status != "needs_revision" || inspection.RevisedPrompt == "" {
+	if err != nil || !allowRepair || checked.Locked || inspection.Status != "needs_revision" {
 		return checked, err
 	}
 	if checked.SelectedTakeID != shot.SelectedTakeID || checked.ManualSubtitles {
 		return checked, nil
 	}
+	repairNote := dramaVisualOnlyRepairNote(firstPricingNonEmpty(inspection.RevisedPrompt, strings.Join(inspection.Issues, "；"), inspection.Summary))
+	if repairNote == "" {
+		repairNote = "修正画面瑕疵与动作完成度，保持人物造型、景别与场景光影稳定"
+	}
 	if inspection.Verdict == "fix_reference" {
 		if checked.ContinueFromPrev {
 			return checked, nil
 		}
-		if _, err := GenerateDramaShotKeyframe(ctx, user, shot.ID, "auto", fmt.Sprintf("drama:%s:kf:%s:r1", runID, shot.ID)); err != nil {
+		kfNote := dramaVisualOnlyRepairNote(strings.Join(inspection.Issues, "；"))
+		if kfNote == "" {
+			kfNote = repairNote
+		}
+		// 带具体问题定向重出首帧（不再拿原首帧提示词盲抽），随后再重拍视频。
+		if _, err := GenerateDramaShotKeyframe(ctx, user, shot.ID, "auto", fmt.Sprintf("drama:%s:kf:%s:r1", runID, shot.ID), kfNote); err != nil {
 			return checked, err
 		}
 	}
-	if _, err := GenerateDramaShotVideo(ctx, user, shot.ID, "repair", fmt.Sprintf("drama:%s:vid:%s:r1", runID, shot.ID), inspection.RevisedPrompt); err != nil {
+	if _, err := GenerateDramaShotVideo(ctx, user, shot.ID, "repair", fmt.Sprintf("drama:%s:vid:%s:r1", runID, shot.ID), repairNote); err != nil {
 		return checked, err
 	}
 	checked, _, err = InspectDramaShot(ctx, user, shot.ID)
@@ -597,27 +617,47 @@ func finishDramaEpisode(ctx context.Context, user model.AuthUser, project model.
 		return err
 	}
 	if !input.SkipInspect {
-		unavailable := 0
+		tasks := []int{}
 		for i, s := range shots {
 			if s.Locked || s.VideoStorageKey == "" || dramaCheckPassed(project, shots, i) {
 				continue
 			}
-			if !setStage(model.DramaPipelineStageInspect, fmt.Sprintf("⑤ 核对画面衔接、台词与字幕 %d/%d · %s", i+1, len(shots), s.Title)) {
+			tasks = append(tasks, i)
+		}
+		var insMu sync.Mutex
+		unavailable, doneIns, totalDone, circuitBroken := 0, 0, len(tasks), false
+		_ = runBoundedParallel(ctx, dramaInspectConcurrency, tasks, func(ctx context.Context, idx int) error {
+			insMu.Lock()
+			stop := circuitBroken || ctx.Err() != nil
+			doneNow := doneIns
+			insMu.Unlock()
+			if stop {
+				return nil
+			}
+			s := shots[idx]
+			if !setStage(model.DramaPipelineStageInspect, fmt.Sprintf("⑤ 核对画面衔接、台词与字幕（%d/%d）· %s", doneNow, totalDone, s.Title)) {
 				return ctx.Err()
 			}
 			checked, err := inspectAndRepairDramaShot(ctx, user, s, ep.PipelineRunID, !input.InspectOnly && newVideos[s.ID] != "" && newVideos[s.ID] == s.SelectedTakeID)
-			if err != nil {
-				return err
+			insMu.Lock()
+			doneIns++
+			if err == nil {
+				shots[idx] = checked
 			}
-			shots[i] = checked
-			if checked.InspectStatus == "unavailable" {
+			if err != nil || checked.InspectStatus == "unavailable" {
 				unavailable++
-				if unavailable >= 2 || isDramaBalanceShortageMessage(checked.InspectSummary) {
-					break
+				// 视觉/语音质检服务异常时熔断后续质检（已拍好的视频全部保留），不让质检故障拖垮整集交付。
+				if unavailable >= 3 || isDramaBalanceShortageMessage(checked.InspectSummary) {
+					circuitBroken = true
 				}
 			} else {
 				unavailable = 0
 			}
+			insMu.Unlock()
+			return nil
+		})
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 	}
 	if ctx.Err() != nil {

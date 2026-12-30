@@ -303,7 +303,7 @@ JSON 结构：
       "description": "简短定位",
       "lockPrompt": "纯视觉外貌服装或空间结构锁词（不含性格解说，场景不写死昼夜）",
       "voiceId": "alloy|echo|fable|onyx|nova|shimmer",
-      "voiceInstructions": "稳定声线音色特征（如：低沉沙哑少年男声）"
+      "voiceInstructions": "仅写该角色固定本嗓特征（如：低沉沙哑少年男声、清亮少女音），严禁写喜怒哀惧等单场情绪或语速变化"
     }
   ],
   "episodes": [
@@ -409,7 +409,7 @@ JSON 结构：
    - 画外音/内心独白/闪回解说严格写成：[角色名·旁白]：“精炼独白”
    - 画面动作描写简洁具象，聚焦核心动作与表情反转，不写拖沓发呆空镜。
 3. 【严格兑现钩子、冲突与卡点】：开场即冲突，中段推进矛盾与反转，结尾精准收在「结尾卡点」留强追更悬念。
-4. 【台词短促有戏】：每句台词 8–26 字为宜，一问一答清晰分开，便于单镜单说话人与口型同步。
+4. 【台词短促有戏、控制说话密度】：每句台词/旁白 6–22 字为宜，口语有锋芒、一句一动作、一问一答清晰分开；【本集所有出镜台词与旁白独白合计严格控制在 180–300 字】，留足眼神交锋、动作张力、道具特写与空间压迫用画面讲故事，严禁写成全程靠人物嘴替念稿的广播剧。
 5. 【视觉审核安全】：打斗、受伤与野兽冲突用动作冲击力、尘雪飞溅、神情压迫与光影剪影表现，避免血淋淋、撕咬流血、裸露上身等易触发视频模型审核拒单的直白描写。
 6. 直接输出纯剧本正文（不要输出 Markdown 标题、解释废话或 JSON）。`, targetWordRange)
 
@@ -494,12 +494,12 @@ JSON 结构：
 		}
 		episodes = append(episodes, ep)
 		nextEpNo++
-		runes := []rune(scriptText)
-		if len(runes) > 180 {
-			prevEndingTail = string(runes[len(runes)-180:])
-		} else {
-			prevEndingTail = scriptText
+		prevRunes := []rune(scriptText)
+		tailScript := scriptText
+		if len(prevRunes) > 320 {
+			tailScript = string(prevRunes[len(prevRunes)-320:])
 		}
+		prevEndingTail = truncateAgentRunes("结尾卡点："+hookNote+"\n正文末尾："+tailScript, 900)
 	}
 	stage = "整卷保存"
 	if ctx.Err() != nil {

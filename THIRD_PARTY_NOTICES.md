@@ -7,6 +7,11 @@
 - `frontend-design` skill 来源于 [anthropics/skills](https://github.com/anthropics/skills)，仓库内保留其 Apache-2.0 许可证文本。
 - `vercel-react-best-practices` skill 来源于 [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills)，其 `SKILL.md` 元数据声明为 MIT，仓库内保留对应许可证文本。
 
+## 漫剧创作方法论与提示词工艺参考
+
+- 漫剧模块的角色设定板、分镜景别切线、参考图职责与提示词方言、口型/旁白区分、瑕疵分级与防模板化返工等创作方法论，吸收并改写自 MIT 许可的开源项目 [zenstory-ai/drama-skills](https://github.com/zenstory-ai/drama-skills)（MIT License）；分镜动作节拍与镜头画面写法参考了 MIT 许可项目 [lixiaoxiao9888-create/manju-laoli-skill](https://github.com/lixiaoxiao9888-create/manju-laoli-skill)（MIT License）。上述参考仅吸收创作理念并以本项目自身代码独立实现，未复制原仓库脚本或完整文档。
+- 跨集承接、叙事切分边界、空间锚点与生成前风险门禁等流程思路参考了公开论文 *DramaFlow: Multi-Agent Generative Video Framework for Narrative Drama Production*（arXiv:2612.00084）的研究思想（论文采用 CC BY-NC-ND 4.0，本项目未复制其正文、代码或图片）。
+
 ## 软件依赖
 
 后端、前端和文档站的直接与间接依赖分别记录在 `go.mod`、`go.sum`、`web/package.json`、`web/bun.lock`、`docs/package.json` 和 `docs/bun.lock` 中。各依赖仍适用其自身许可证；发布镜像附带软件物料清单（SBOM），用于追踪实际打包版本。

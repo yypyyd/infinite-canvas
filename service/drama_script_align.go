@@ -144,6 +144,8 @@ func dramaParseSmallChineseInt(s string) int {
 
 var dramaSentenceClauseRe = regexp.MustCompile(`[。！？!?；;，,]`)
 
+var dramaPastAgeEventRe = regexp.MustCompile(`^(?:他|她)?(?:\d{1,3}|[一二三四五六七八九十]{1,3})岁(?:时|那年)?(?:被|就|已|才|便|遭|因|流落|逃|拜|入|丧|失去|随)`)
+
 func dramaStripMemoryAndRelationClauses(text string) string {
 	kept := []string{}
 	for _, seg := range dramaSentenceClauseRe.Split(text, -1) {
@@ -152,6 +154,10 @@ func dramaStripMemoryAndRelationClauses(text string) string {
 			continue
 		}
 		if containsDramaAny(seg, "幼时", "童年", "小时候", "少时", "少年时", "年幼时", "儿时", "昔年", "当年他", "小时候他") {
+			continue
+		}
+		// 「他五岁被逐出师门」「十岁时母亲去世」「五岁便流落街头」是往事经历而非当前年龄
+		if dramaPastAgeEventRe.MatchString(seg) {
 			continue
 		}
 		kept = append(kept, seg)
@@ -929,7 +935,7 @@ func (c *dramaScriptAlignContext) buildShotFromLine(line dramaScriptLine, scene 
 
 // alignDramaVerbatimScriptLines 用单调 DP 把分镜 dialogue 对齐到剧本原话：恢复漏句、剥掉脑补串词与画面复述、纠正张冠李戴并保持剧本顺序。
 func alignDramaVerbatimScriptLines(p *dramaScriptPlan, script string, isKnownChar func(string) bool, paceStyle string, allowOnscreen ...func(string) bool) {
-	if p == nil || len(p.Shots) == 0 || strings.TrimSpace(script) == "" {
+	if p == nil || strings.TrimSpace(script) == "" {
 		return
 	}
 	rawLines := dramaScriptSpokenLines(script)
@@ -1313,12 +1319,13 @@ func computeDramaMissingScriptNotes(script string, p *dramaScriptPlan, maxNotes 
 	lines := dramaScriptSpokenLines(script)
 	used := make([]bool, len(p.Shots))
 	notes := []string{}
+	hitStarts := []int{}
 	for _, line := range lines {
 		lineHan := dramaHanOnlyString(line.Text)
 		if lineHan == "" || dramaIsNonCharacterSpeakerLabel(line.Speaker) {
 			continue
 		}
-		foundEnd := -1
+		foundEnd, foundStart := -1, -1
 		for i := 0; i < len(p.Shots); i++ {
 			if used[i] {
 				continue
@@ -1335,6 +1342,7 @@ func computeDramaMissingScriptNotes(script string, p *dramaScriptPlan, maxNotes 
 					break
 				}
 				if dramaShotWindowMatchesLine(p.Shots, i, end, line) {
+					foundStart = i
 					foundEnd = end
 					for k := i; k <= end; k++ {
 						used[k] = true
@@ -1353,9 +1361,21 @@ func computeDramaMissingScriptNotes(script string, p *dramaScriptPlan, maxNotes 
 			}
 			notes = append(notes, fmt.Sprintf("剧本原台词「%s」（说话人：%s）未逐字出现在该说话人镜头的 dialogue 中，请原样保留原字（严禁改写或塞进 visualPrompt）", preview, line.Speaker))
 			if maxNotes > 0 && len(notes) >= maxNotes {
-				break
+				return notes
 			}
+		} else {
+			hitStarts = append(hitStarts, foundStart)
 		}
+	}
+	outOfOrder := false
+	for i := 1; i < len(hitStarts); i++ {
+		if hitStarts[i] < hitStarts[i-1] {
+			outOfOrder = true
+			break
+		}
+	}
+	if outOfOrder && (maxNotes <= 0 || len(notes) < maxNotes) {
+		notes = append(notes, "剧本原台词出现的镜头先后顺序与剧本原文不一致（错序），请按剧本原顺序排列镜头")
 	}
 	return notes
 }

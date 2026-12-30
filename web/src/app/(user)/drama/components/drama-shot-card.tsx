@@ -81,8 +81,7 @@ export const DramaShotCard = memo(function DramaShotCard({
     const videoUrl = hasVideo ? workspaceFileUrl(shot.videoStorageKey, userId, organizationId) : "";
 
     // Contextual primary action: no keyframe -> keyframe; no video -> video; needs inspect -> inspect; done -> reshoot video
-    const requiresKeyframeBeforeShoot =
-        !hasKeyframe && !shot.continueFromPrev && dramaVideoModelRequiresKeyframe(managedModels, shot.videoModel || defaultVideoModel);
+    const requiresKeyframeBeforeShoot = !hasKeyframe && !shot.continueFromPrev && dramaVideoModelRequiresKeyframe(managedModels, shot.videoModel || defaultVideoModel);
     const relayMissingPrev = shot.continueFromPrev && !hasKeyframe && !prevShotHasVideo;
     const shootBlockedReason = relayMissingPrev
         ? "尾帧接力镜头需前镜先拍出视频：请先完成前镜拍摄（也可点右侧菜单单独出「首帧」后开拍）。"

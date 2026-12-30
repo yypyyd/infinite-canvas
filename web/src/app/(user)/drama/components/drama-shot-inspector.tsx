@@ -326,9 +326,7 @@ export function DramaShotInspector({
                             ]}
                         />
                     </div>
-                    {transition === "fade" ? (
-                        <span className="text-[11px] text-muted-foreground">柔缓淡变在镜头间做约 0.35s 叠化；尾帧接力镜头自动保持硬切，避免连续动作叠出重影。</span>
-                    ) : null}
+                    {transition === "fade" ? <span className="text-[11px] text-muted-foreground">柔缓淡变在镜头间做约 0.35s 叠化；尾帧接力镜头自动保持硬切，避免连续动作叠出重影。</span> : null}
                     <div className="flex items-center justify-between gap-2">
                         <span className="text-xs text-muted-foreground">BGM 音轨</span>
                         <div className="flex items-center gap-1.5">
@@ -765,16 +763,8 @@ export function DramaShotInspector({
                                     const prevShot = shotPos > 0 ? shots[shotPos - 1] : undefined;
                                     const prevHasVideo = Boolean(prevShot?.videoStorageKey);
                                     const relayMissingPrev = Boolean(shot.continueFromPrev && !shot.keyframeStorageKey && !prevHasVideo);
-                                    const needsKf =
-                                        !relayMissingPrev &&
-                                        !shot.keyframeStorageKey &&
-                                        !shot.continueFromPrev &&
-                                        dramaVideoModelRequiresKeyframe(managedModels, videoModel || shot.videoModel || project.videoModel);
-                                    const tip = relayMissingPrev
-                                        ? "尾帧接力镜头需前镜先拍出视频：请先拍前镜（也可点左侧「首帧」为本镜单独出首帧）"
-                                        : needsKf
-                                          ? "所选模型需先有首帧：点击直接生成首帧，避免把角色定妆立绘当开场画面浪费算力"
-                                          : undefined;
+                                    const needsKf = !relayMissingPrev && !shot.keyframeStorageKey && !shot.continueFromPrev && dramaVideoModelRequiresKeyframe(managedModels, videoModel || shot.videoModel || project.videoModel);
+                                    const tip = relayMissingPrev ? "尾帧接力镜头需前镜先拍出视频：请先拍前镜（也可点左侧「首帧」为本镜单独出首帧）" : needsKf ? "所选模型需先有首帧：点击直接生成首帧，避免把角色定妆立绘当开场画面浪费算力" : undefined;
                                     return (
                                         <Tooltip title={tip}>
                                             <span className="block">

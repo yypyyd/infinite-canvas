@@ -587,7 +587,7 @@ func ClearDramaTTSStorageBySpeakers(organizationID, projectID string, speakerAss
 			return err
 		}
 		for _, s := range shots {
-			if !idSet[s.SpeakerAssetID] || s.AudioMode == "native" || s.AudioStorageKey == "" {
+			if s.Locked || !idSet[s.SpeakerAssetID] || s.AudioMode == "native" || s.AudioStorageKey == "" {
 				continue
 			}
 			if s.Dialogue == "" {

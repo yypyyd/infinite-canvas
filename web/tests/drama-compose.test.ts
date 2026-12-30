@@ -109,17 +109,44 @@ describe("drama compose timeline", () => {
         for (const l of lines2) expect(Array.from(l).length).toBeLessThanOrEqual(14);
     });
 
-    test("computeVoiceLevelGain aligns gated speech RMS while respecting peak headroom", () => {
-        // quiet voice: gated 0.009, peak 0.14 -> target/0.009=6.67, peakCap=0.85/0.14=6.07 -> gain 6.07
-        const quietGain = computeVoiceLevelGain({ gatedRms: 0.009, peak: 0.14 });
-        expect(quietGain).toBeCloseTo(0.85 / 0.14, 2);
-        // loud voice: gated 0.11, peak 1.0 -> rawGain 0.545 < peakCap 0.85 -> gain 0.545
-        const loudGain = computeVoiceLevelGain({ gatedRms: 0.11, peak: 1.0 });
-        expect(loudGain).toBeCloseTo(0.06 / 0.11, 2);
-        // boosted quiet peak never exceeds 0.85
-        expect(0.14 * quietGain).toBeLessThanOrEqual(0.85);
-        // loud voice after gain ends near target 0.06
-        expect(0.11 * loudGain).toBeCloseTo(0.06, 3);
+    test("computeVoiceLevelGain compresses loudness difference monotonically without ever inverting quiet/loud", () => {
+        // 专家 A 实测复现：极轻低语 gatedRms=0.012/peak=0.07 vs 暴怒咆哮 gatedRms=0.19/peak=0.96（输入响者比轻者高约 +24dB）
+        const quiet = { gatedRms: 0.012, peak: 0.07 };
+        const normal = { gatedRms: 0.065, peak: 0.42 };
+        const loud = { gatedRms: 0.19, peak: 0.96 };
+        const gq = computeVoiceLevelGain(quiet);
+        const gn = computeVoiceLevelGain(normal);
+        const gl = computeVoiceLevelGain(loud);
+        // 任何情况下线性增益都在安全限幅内，绝不出现 20 倍噪底放大
+        for (const g of [gq, gn, gl]) {
+            expect(g).toBeGreaterThanOrEqual(0.4);
+            expect(g).toBeLessThanOrEqual(2.0);
+        }
+        // 单调非倒挂：安静段乘增益后仍然轻于响段，且差距被收窄（约 2.6 倍压缩后差，但顺序绝对不倒挂）
+        const inGapDb = 20 * Math.log10(loud.gatedRms / quiet.gatedRms);
+        const outGapDb = 20 * Math.log10((loud.gatedRms * gl) / (quiet.gatedRms * gq));
+        expect(outGapDb).toBeGreaterThan(3);
+        expect(outGapDb).toBeLessThan(inGapDb);
+        // 峰值保护：boost 后峰值绝不超 0.85
+        expect(quiet.peak * gq).toBeLessThanOrEqual(0.85);
+        expect(loud.peak * gl).toBeLessThanOrEqual(0.85);
+        // 退化输入与超低底噪：不放大底噪
+        expect(computeVoiceLevelGain({ gatedRms: 0.0005, peak: 0.01 })).toBe(1.0);
+        expect(computeVoiceLevelGain({ gatedRms: 0.05, peak: 1.4 })).toBeLessThan(1.0);
+    });
+
+    test("wrapSubtitleLines never splits four-character idioms across line breaks", () => {
+        const idioms = ["徇私舞弊", "落井下石", "仗势欺人", "背信弃义"];
+        for (const idiom of idioms) {
+            for (let pad = 9; pad <= 12; pad++) {
+                const text = "你竟在这大殿之上狂妄".slice(0, pad) + idiom + "罪不容诛啊";
+                for (const portrait of [true, false]) {
+                    const lines = wrapSubtitleLines(text, portrait);
+                    expect(lines.join("")).toBe(text);
+                    expect(lines.some((l) => l.includes(idiom))).toBe(true);
+                }
+            }
+        }
     });
 });
 
@@ -133,7 +160,10 @@ describe("global-timeline TTS preview voice planner (aligned with export voiceSe
     });
     test("never plays before startGlobal and pauses in inter-line silence gaps", () => {
         const items = [mk("/a.mp3", 0, 10, 5, 0.8), mk("/b.mp3", 0, 14.6, 5, 0.6)];
-        const durs = new Map([[ "/a.mp3", 3.0 ], [ "/b.mp3", 3.0 ]]);
+        const durs = new Map([
+            ["/a.mp3", 3.0],
+            ["/b.mp3", 3.0],
+        ]);
         const durFor = (it: (typeof items)[number]) => (it.voiceUrl ? durs.get(it.voiceUrl) || 0 : 0);
         // a 全局发声区间 [10.8, 13.8)，b 为 [15.2, 18.2)
         expect(planDramaVoiceIntervals(items, durFor, 10.79)).toBeNull();
@@ -148,7 +178,10 @@ describe("global-timeline TTS preview voice planner (aligned with export voiceSe
     test("cross-dissolve overlap does not cut off outgoing tail before next onset; newer onset takes over on real overlap", () => {
         // a 在 [9.95, 15.35) 有 5.4s 配音；b 从 14.6 叠化进入，开口在 15.2（b startGlobal=15.2）
         const items = [mk("/prev.mp3", 0, 9.15, 5.8, 0.8), mk("/next.mp3", 0, 14.6, 5, 0.6)];
-        const durs = new Map([[ "/prev.mp3", 5.4 ], [ "/next.mp3", 4.0 ]]);
+        const durs = new Map([
+            ["/prev.mp3", 5.4],
+            ["/next.mp3", 4.0],
+        ]);
         const durFor = (it: (typeof items)[number]) => (it.voiceUrl ? durs.get(it.voiceUrl) || 0 : 0);
         // p=0.5（约 14.775，旧逻辑切给下一镜但下一镜 15.2 才开口 -> 旧逻辑把上一镜尾音提前 0.575s 杀掉）
         const atMid = planDramaVoiceIntervals(items, durFor, 14.775);
@@ -261,7 +294,10 @@ describe("global-timeline TTS preview voice planner (aligned with export voiceSe
 
     test("preview and export subtitle layout share exact font/line spacing ratio for portrait & landscape", () => {
         const texts = ["正常一句短台词。", "他为什么一定要在今天晚上动手，难道就不能再等一等吗？我还没有问清楚当年叔父被逐出师门的真相。", "长".repeat(140) + "。", "极".repeat(230) + "。"];
-        for (const [w, h] of [[720, 1280], [1280, 720]]) {
+        for (const [w, h] of [
+            [720, 1280],
+            [1280, 720],
+        ]) {
             const renderedH = 400;
             const renderedW = renderedH * (w / h);
             for (const text of texts) {

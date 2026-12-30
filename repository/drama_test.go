@@ -70,3 +70,49 @@ func TestDramaInspectionWriteIsVersionBound(t *testing.T) {
 		t.Fatalf("写回内容错误: %+v %v", got, err)
 	}
 }
+
+func TestDramaClearTTSStorageSkipsLockedShots(t *testing.T) {
+	db := setupLedgerTestDB(t)
+	if err := db.AutoMigrate(&model.DramaProject{}, &model.DramaEpisode{}, &model.DramaShot{}, &model.DramaShotTake{}); err != nil {
+		t.Fatal(err)
+	}
+	ts := "2026-12-31T00:00:00Z"
+	proj := model.DramaProject{ID: "p-lock", OrganizationID: "org", Title: "锁镜配音保护", CreatedAt: ts, UpdatedAt: ts}
+	ep := model.DramaEpisode{ID: "e-lock", OrganizationID: "org", ProjectID: "p-lock", EpisodeNo: 1, Title: "第一集", CreatedAt: ts, UpdatedAt: ts}
+	if err := db.Create(&proj).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&ep).Error; err != nil {
+		t.Fatal(err)
+	}
+	locked := model.DramaShot{ID: "s-locked", OrganizationID: "org", EpisodeID: "e-lock", SortOrder: 1, Locked: true, SpeakerAssetID: "sp-1", Dialogue: "住手！", AudioMode: "tts", AudioStorageKey: "tts/locked.mp3", AudioDurationMS: 1200, CreatedAt: ts, UpdatedAt: ts}
+	unlocked := model.DramaShot{ID: "s-open", OrganizationID: "org", EpisodeID: "e-lock", SortOrder: 2, Locked: false, SpeakerAssetID: "sp-1", Dialogue: "再来！", AudioMode: "tts", AudioStorageKey: "tts/open.mp3", AudioDurationMS: 900, CreatedAt: ts, UpdatedAt: ts}
+	otherSp := model.DramaShot{ID: "s-other", OrganizationID: "org", EpisodeID: "e-lock", SortOrder: 3, Locked: false, SpeakerAssetID: "sp-2", Dialogue: "旁观", AudioMode: "tts", AudioStorageKey: "tts/other.mp3", AudioDurationMS: 900, CreatedAt: ts, UpdatedAt: ts}
+	for _, s := range []*model.DramaShot{&locked, &unlocked, &otherSp} {
+		if err := db.Create(s).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ClearDramaTTSStorageBySpeakers("org", "p-lock", []string{"sp-1"}, ts); err != nil {
+		t.Fatal(err)
+	}
+	var l, u, o model.DramaShot
+	if err := db.First(&l, "id = ?", "s-locked").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&u, "id = ?", "s-open").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&o, "id = ?", "s-other").Error; err != nil {
+		t.Fatal(err)
+	}
+	if l.AudioStorageKey != "tts/locked.mp3" || l.AudioDurationMS != 1200 {
+		t.Fatalf("locked shot TTS must never be cleared: %+v", l)
+	}
+	if u.AudioStorageKey != "" || u.AudioDurationMS != 0 {
+		t.Fatalf("unlocked stale TTS must be cleared for re-synthesis: %+v", u)
+	}
+	if o.AudioStorageKey != "tts/other.mp3" {
+		t.Fatalf("other speaker TTS must not be touched: %+v", o)
+	}
+}

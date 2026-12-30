@@ -131,12 +131,55 @@ export function normalizeShotSizeLabel(raw: string | undefined, keyframePrompt?:
 export type ScriptSpokenLine = { speaker: string; text: string; scene: string; isVoiceover: boolean };
 
 const NON_CHARACTER_SPEAKER_EXACT = new Set([
-    "画面", "画面特写", "画面描述", "画面提示", "镜头", "镜头提示", "镜头语言",
-    "特写", "特写镜头", "近景", "中景", "全景", "远景", "大特写",
-    "音效", "声效", "配乐", "音乐", "背景音乐", "BGM", "bgm", "环境音", "动作", "动作提示",
-    "字幕", "屏幕字", "场景", "环境", "道具", "光线", "光影", "色调",
-    "导演", "导演备注", "备注", "注", "提示", "转场", "剪辑", "切镜",
-    "黑场", "定格", "片头", "片尾", "字数", "时长", "景别", "运镜", "机位",
+    "画面",
+    "画面特写",
+    "画面描述",
+    "画面提示",
+    "镜头",
+    "镜头提示",
+    "镜头语言",
+    "特写",
+    "特写镜头",
+    "近景",
+    "中景",
+    "全景",
+    "远景",
+    "大特写",
+    "音效",
+    "声效",
+    "配乐",
+    "音乐",
+    "背景音乐",
+    "BGM",
+    "bgm",
+    "环境音",
+    "动作",
+    "动作提示",
+    "字幕",
+    "屏幕字",
+    "场景",
+    "环境",
+    "道具",
+    "光线",
+    "光影",
+    "色调",
+    "导演",
+    "导演备注",
+    "备注",
+    "注",
+    "提示",
+    "转场",
+    "剪辑",
+    "切镜",
+    "黑场",
+    "定格",
+    "片头",
+    "片尾",
+    "字数",
+    "时长",
+    "景别",
+    "运镜",
+    "机位",
 ]);
 
 function isNonCharacterSpeakerLabel(label: string): boolean {
@@ -241,10 +284,7 @@ function shotSpeakerMatchesLine(shotSpeakerName: string, lineSpeaker: string): b
 }
 
 // 与后端 computeDramaMissingScriptNotes 同一口径：剧本原句逐字出现在某单镜（或连续同说话人拆句镜头）且说话人一致，才算未遗漏。
-export function computeScriptLineCoverage(
-    script: string,
-    shots: Array<{ dialogue: string; dialogueMode?: string; speakerName: string }>,
-): { missing: ScriptSpokenLine[]; outOfOrder: boolean } {
+export function computeScriptLineCoverage(script: string, shots: Array<{ dialogue: string; dialogueMode?: string; speakerName: string }>): { missing: ScriptSpokenLine[]; outOfOrder: boolean } {
     const lines = extractScriptSpokenLines(script);
     const shotHan = shots.map((s) => hanOnlyKey(s.dialogue));
     const used = new Array<boolean>(shots.length).fill(false);
@@ -263,12 +303,7 @@ export function computeScriptLineCoverage(
                     const s = shots[k];
                     const sSp = (s.speakerName || "").trim();
                     const modeIsVo = s.dialogueMode === "voiceover";
-                    const spOk =
-                        line.speaker === "旁白" || line.speaker === ""
-                            ? modeIsVo
-                            : line.isVoiceover
-                              ? modeIsVo && Boolean(sSp) && shotSpeakerMatchesLine(sSp, line.speaker)
-                              : Boolean(sSp) && shotSpeakerMatchesLine(sSp, line.speaker);
+                    const spOk = line.speaker === "旁白" || line.speaker === "" ? modeIsVo : line.isVoiceover ? modeIsVo && Boolean(sSp) && shotSpeakerMatchesLine(sSp, line.speaker) : Boolean(sSp) && shotSpeakerMatchesLine(sSp, line.speaker);
                     if (used[k] || !spOk) {
                         ok = false;
                         break;
@@ -295,10 +330,7 @@ export function computeScriptLineCoverage(
     return { missing, outOfOrder };
 }
 
-const CAMERA_CUT_TOKENS = [
-    "切镜", "切至", "切到", "切入", "切换", "转切", "跳切", "急切", "快切", "硬切", "猛切",
-    "切特写", "切眼部", "切近景", "切中景", "切全景", "换机位", "换角度", "另一机位", "分屏", "切黑", "黑场",
-];
+const CAMERA_CUT_TOKENS = ["切镜", "切至", "切到", "切入", "切换", "转切", "跳切", "急切", "快切", "硬切", "猛切", "切特写", "切眼部", "切近景", "切中景", "切全景", "换机位", "换角度", "另一机位", "分屏", "切黑", "黑场"];
 
 function cameraMoveHasCut(text: string): boolean {
     const s = text || "";
@@ -332,7 +364,16 @@ function inferGenderHint(asset: DramaAsset | undefined): "female" | "male" | "" 
 }
 
 function sameScene(a: DramaShot, b: DramaShot): boolean {
-    return Boolean(a.sceneAssetId) && a.sceneAssetId === b.sceneAssetId;
+    if (a.sceneAssetId && b.sceneAssetId) return a.sceneAssetId === b.sceneAssetId;
+    const an = ((a as DramaShot & { sceneName?: string }).sceneName || "").trim();
+    const bn = ((b as DramaShot & { sceneName?: string }).sceneName || "").trim();
+    return Boolean(an && bn && an === bn);
+}
+
+function ttsSpeedTagOf(ins?: string): number {
+    const m = /\[speed=([0-9]+(?:\.[0-9]+)?)\]/.exec(ins || "");
+    const v = m ? Number(m[1]) : NaN;
+    return Number.isFinite(v) ? v : 1.0;
 }
 
 export function analyzeDramaShots(
@@ -587,6 +628,15 @@ export function analyzeDramaShots(
                         severity: cur.hasVideo ? "error" : "warn",
                         short: "男声配了女嗓",
                         message: `男性角色「${spAsset.name}」音色 ${vid} 属于女声池，会念成女声。`,
+                    });
+                }
+                const spIns = spAsset.voiceInstructions || "";
+                if (/拖长|缓慢|慢条斯理|气息从容|语速偏慢|语速较慢|沉缓/.test(spIns) && ttsSpeedTagOf(spIns) > 1.06) {
+                    cur.issues.push({
+                        code: "voice_speed_contradiction",
+                        severity: "warn",
+                        short: "语速与声线矛盾",
+                        message: `「${spAsset.name}」声线描述要求拖长/缓慢，但语速标签为 ${ttsSpeedTagOf(spIns).toFixed(2)}，听起来会又急又慢自相矛盾；建议重新分配声线或手动调低 [speed]。`,
                     });
                 }
             }

@@ -88,7 +88,16 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
     const activeSlotRef = useRef<0 | 1>(0);
     const [activeIdx, setActiveIdx] = useState(0);
     const [playing, setPlaying] = useState(false);
+    const playingRef = useRef(false);
+    const activeIdxRef = useRef(0);
+    const clipRelTimeRef = useRef(0);
+    const pausedPosRef = useRef<{ idx: number; mediaTime: number } | null>(null);
+    const voiceRetryRef = useRef<{ key: string; at: number }>({ key: "", at: 0 });
     const [clipRelTime, setClipRelTime] = useState(0);
+    const setPlayingBoth = useCallback((next: boolean) => {
+        playingRef.current = next;
+        setPlaying(next);
+    }, []);
     const [subtitleOverride, setSubtitleOverride] = useState<{ idx: number; sourceSec: number } | null>(null);
     const [exporting, setExporting] = useState(false);
     const [exportPercent, setExportPercent] = useState(0);
@@ -240,7 +249,7 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                 if (duration <= 0.05) return 1;
                 const level = computeSpeechLevel(voiceBuf, offset, duration);
                 const gain = computeVoiceLevelGain(level);
-                return Number.isFinite(gain) && gain > 0 ? Math.min(20, Math.max(0.2, gain)) : 1;
+                return Number.isFinite(gain) && gain > 0 ? Math.min(2, Math.max(0.4, gain)) : 1;
             } catch {
                 return 1;
             }
@@ -308,12 +317,21 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
         }
         const targetPos = Math.min(Math.max(0, pos), Math.max(0, voiceDur - 0.01));
         if (vo.paused) {
+            const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+            // 同一个配音地址 play 被拒绝时最多每 350ms 重试一次，绝不每帧重设 currentTime 再 play 刷屏
+            if (voiceRetryRef.current.key === voiceUrl && nowMs - voiceRetryRef.current.at < 350) return;
+            voiceRetryRef.current = { key: voiceUrl, at: nowMs };
             try {
-                vo.currentTime = targetPos;
+                if (Math.abs(vo.currentTime - targetPos) > 0.015) vo.currentTime = targetPos;
             } catch {
                 return;
             }
-            void vo.play().catch(() => undefined);
+            const playPromise = vo.play();
+            if (playPromise && typeof playPromise.catch === "function") {
+                playPromise.catch(() => {
+                    voiceRetryRef.current = { key: voiceUrl, at: typeof performance !== "undefined" ? performance.now() : Date.now() };
+                });
+            }
         } else if (Math.abs(vo.currentTime - targetPos) > 0.08) {
             try {
                 vo.currentTime = targetPos;
@@ -331,18 +349,20 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
         (slot: 0 | 1, item: TimelineItem | undefined) => {
             const el = getVideoEl(slot);
             if (!el || !item) return;
-            if (el.getAttribute("data-src") !== item.videoUrl) {
+            const srcChanged = el.getAttribute("data-src") !== item.videoUrl;
+            if (srcChanged) {
                 el.src = item.videoUrl;
                 el.setAttribute("data-src", item.videoUrl);
                 el.load();
+                // 仅在真正换源时把预载槽位归零；同槽位同素材绝不重置 currentTime，防止暂停/自然停尾时画面跳回第 0 秒
+                try {
+                    if (Math.abs(el.currentTime - item.trimStart) > 0.01) el.currentTime = item.trimStart;
+                } catch {
+                    // Will seek once metadata loads
+                }
             }
             el.muted = item.muteOriginal;
             el.volume = item.voiceUrl && !item.muteOriginal ? 0.28 : 1;
-            try {
-                if (Math.abs(el.currentTime - item.trimStart) > 0.01) el.currentTime = item.trimStart;
-            } catch {
-                // Will seek once metadata loads
-            }
         },
         [getVideoEl],
     );
@@ -378,8 +398,8 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
             bgmRef.current.pause();
             bgmRef.current.volume = baseBgmVolume;
         }
-        setPlaying(false);
-    }, [baseBgmVolume, cancelDissolve]);
+        setPlayingBoth(false);
+    }, [baseBgmVolume, cancelDissolve, setPlayingBoth]);
 
     // Keep first clip & next standby clip preloaded so shot transitions never flash black
     useEffect(() => {
@@ -387,12 +407,16 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
         const next = items[clampedActiveIdx + 1];
         const curSlot = activeSlotRef.current;
         const standbySlot: 0 | 1 = curSlot === 0 ? 1 : 0;
-        if (cur && !playing) preloadSlot(curSlot, cur);
+        // 仅当当前槽位还没有这一镜素材时才补预载；暂停中绝不动当前正在显示的 <video> 播放头
+        if (cur && !playing) {
+            const curEl = getVideoEl(curSlot);
+            if (curEl && curEl.getAttribute("data-src") !== cur.videoUrl) preloadSlot(curSlot, cur);
+        }
         if (next) preloadSlot(standbySlot, next);
-    }, [clampedActiveIdx, items, playing, preloadSlot]);
+    }, [clampedActiveIdx, items, playing, preloadSlot, getVideoEl]);
 
     const startItem = useCallback(
-        (idx: number, autoPlay: boolean) => {
+        (idx: number, autoPlay: boolean, resumeMediaTime?: number) => {
             cancelDissolve();
             if (autoPlay) ensureVoiceAudioGraph();
             const target = items[idx];
@@ -400,6 +424,13 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                 stopAll();
                 return;
             }
+            activeIdxRef.current = idx;
+            const startAt = typeof resumeMediaTime === "number" && Number.isFinite(resumeMediaTime) ? Math.max(target.trimStart, Math.min(target.trimEnd - 0.04, resumeMediaTime)) : target.trimStart;
+            const relAt = Math.max(0, startAt - target.trimStart);
+            clipRelTimeRef.current = relAt;
+            pausedPosRef.current = { idx, mediaTime: startAt };
+            if (autoPlay) setPlayingBoth(true);
+
             const curSlot = activeSlotRef.current;
             const standbySlot: 0 | 1 = curSlot === 0 ? 1 : 0;
             const curEl = getVideoEl(curSlot);
@@ -416,7 +447,7 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
             }
 
             setActiveIdx(idx);
-            setClipRelTime(0);
+            setClipRelTime(relAt);
             const vid = getVideoEl(nextSlot);
             if (vid) {
                 if (vid.getAttribute("data-src") !== target.videoUrl) {
@@ -425,30 +456,46 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                 }
                 vid.muted = target.muteOriginal;
                 vid.volume = target.voiceUrl && !target.muteOriginal ? 0.28 : 1;
-                if (Math.abs(vid.currentTime - target.trimStart) > 0.01) {
+                const applySeek = () => {
                     try {
-                        vid.currentTime = target.trimStart;
+                        vid.currentTime = startAt;
                     } catch {
-                        // Seek on loadedmetadata
+                        // Seek after metadata ready
+                    }
+                };
+                if (Math.abs(vid.currentTime - startAt) > 0.01) {
+                    applySeek();
+                    if (vid.readyState < 1) vid.addEventListener("loadedmetadata", applySeek, { once: true });
+                }
+                if (autoPlay) {
+                    const playPromise = vid.play();
+                    if (playPromise && typeof playPromise.catch === "function") {
+                        playPromise.catch(() => {
+                            if (playingRef.current && activeSlotRef.current === nextSlot) {
+                                pausedPosRef.current = { idx, mediaTime: startAt };
+                                stopAll();
+                                message.error("视频加载或自动播放受阻，请点播放按钮重试");
+                            }
+                        });
                     }
                 }
-                if (autoPlay) void vid.play().catch(() => undefined);
             }
             const upcomingSlot: 0 | 1 = nextSlot === 0 ? 1 : 0;
             preloadSlot(upcomingSlot, items[idx + 1]);
 
             resetVideoInlineStyles();
-            // 配音初始位置按全局时间轴求交集：未到开口时刻保持暂停，等 tick 推进到开口时刻再干净起播
-            updateVoiceTargetAtGlobal(target.globalStart);
+            // 配音初始位置按当前真实源时间对应的全局时间轴求交集：恢复播放时直接从原位置续播配音，绝不从头重念
+            const globalAt = target.globalStart + (startAt - target.trimStart);
+            updateVoiceTargetAtGlobal(globalAt);
             voiceShouldPlayRef.current = autoPlay;
             syncVoiceNow();
 
             const bgm = bgmRef.current;
             if (bgm && bgmUrl) {
-                bgm.volume = dramaBgmGainAt(target.globalStart, duckIntervals, baseBgmVolume);
+                bgm.volume = dramaBgmGainAt(globalAt, duckIntervals, baseBgmVolume);
                 if (autoPlay) {
                     if (bgm.paused) {
-                        bgm.currentTime = target.globalStart % Math.max(1, bgm.duration || 999);
+                        bgm.currentTime = globalAt % Math.max(1, bgm.duration || 999);
                         void bgm.play().catch(() => undefined);
                     }
                 } else {
@@ -456,24 +503,30 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                 }
             }
         },
-        [baseBgmVolume, bgmUrl, cancelDissolve, duckIntervals, ensureVoiceAudioGraph, getVideoEl, items, preloadSlot, resetVideoInlineStyles, stopAll, syncVoiceNow, updateVoiceTargetAtGlobal],
+        [baseBgmVolume, bgmUrl, cancelDissolve, duckIntervals, ensureVoiceAudioGraph, getVideoEl, items, message, preloadSlot, resetVideoInlineStyles, setPlayingBoth, stopAll, syncVoiceNow, updateVoiceTargetAtGlobal],
     );
 
     const handleTogglePlay = () => {
         if (!items.length) return;
         ensureVoiceAudioGraph();
-        if (playing) {
+        if (playingRef.current) {
+            const vid = getVideoEl(activeSlotRef.current);
+            const idx = Math.min(activeIdxRef.current, items.length - 1);
+            const mediaTime = vid && Number.isFinite(vid.currentTime) && vid.currentTime > 0 ? vid.currentTime : items[idx]?.trimStart || 0;
+            // 暂停（含叠化中点暂停）记录当前镜精确播放头，恢复时从该帧续播而不倒带前镜 0 秒
+            pausedPosRef.current = { idx, mediaTime };
             stopAll();
-        } else {
-            setPlaying(true);
-            startItem(clampedActiveIdx, true);
+            return;
         }
+        const p = pausedPosRef.current;
+        if (p && items[p.idx]) startItem(p.idx, true, p.mediaTime);
+        else startItem(0, true);
     };
 
     const handleRestart = () => {
         if (!items.length) return;
         ensureVoiceAudioGraph();
-        setPlaying(true);
+        pausedPosRef.current = null;
         startItem(0, true);
     };
 
@@ -506,11 +559,20 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
             curEl.style.zIndex = "10";
             nextEl.style.opacity = "0";
             curEl.style.opacity = "1";
-            void nextEl.play().catch(() => undefined);
+            const dissolvePlayPromise = nextEl.play();
+            if (dissolvePlayPromise && typeof dissolvePlayPromise.catch === "function") {
+                dissolvePlayPromise.catch(() => {
+                    if (dissolveBusyRef.current && playingRef.current) {
+                        pausedPosRef.current = { idx: nextIdx, mediaTime: next.trimStart };
+                        stopAll();
+                        message.warning("叠化切入镜头播放受阻，已暂停连播，点播放可从当前位置继续");
+                    }
+                });
+            }
 
             const t0 = performance.now();
             const step = (now: number) => {
-                if (!dissolveBusyRef.current) return;
+                if (!dissolveBusyRef.current || !playingRef.current) return;
                 const p = Math.min(1, Math.max(0, (now - t0) / (fadeSec * 1000)));
                 dissolveStateRef.current = { nextIdx, p };
                 nextEl.style.opacity = String(p);
@@ -537,28 +599,64 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                 setSubtitleOverride(null);
                 activeSlotRef.current = standbySlot;
                 setActiveSlot(standbySlot);
+                activeIdxRef.current = nextIdx;
                 setActiveIdx(nextIdx);
-                setClipRelTime(Math.max(0, nextEl.currentTime - next.trimStart));
+                const nextRel = Math.max(0, nextEl.currentTime - next.trimStart);
+                clipRelTimeRef.current = nextRel;
+                pausedPosRef.current = { idx: nextIdx, mediaTime: nextEl.currentTime };
+                setClipRelTime(nextRel);
                 preloadSlot(standbySlot === 0 ? 1 : 0, items[nextIdx + 1]);
             };
             dissolveRafRef.current = requestAnimationFrame(step);
         },
-        [ensureVoiceAudioGraph, getVideoEl, items, preloadSlot],
+        [ensureVoiceAudioGraph, getVideoEl, items, message, preloadSlot, stopAll],
     );
 
     useEffect(() => {
         if (!playing || !currentItem) return;
-        const vid = getVideoEl(activeSlot);
-        if (!vid) return;
         let frame = 0;
         let lastTick = -1;
-        const nextItem = items[clampedActiveIdx + 1];
         const tick = () => {
-            if (activeSlotRef.current !== activeSlot || vid.getAttribute("data-src") !== currentItem.videoUrl) return;
+            // 先把下一帧排上再执行逻辑：任何 data-src 切换、切槽过渡或素材刷新都不能让 RAF 链永久断掉
+            if (!playingRef.current) return;
+            frame = requestAnimationFrame(tick);
+            const vid = getVideoEl(activeSlotRef.current);
+            if (!vid) return;
+            const nextItem = items[clampedActiveIdx + 1];
+            if (vid.getAttribute("data-src") !== currentItem.videoUrl) {
+                // 播放中用户换 Take（组件 JSX 的 <video> 由命令式设置 src）：这里真正换上新 src、保持相对进度续播，并让下一帧继续跑
+                const seekTo = Math.max(currentItem.trimStart, Math.min(currentItem.trimEnd - 0.05, currentItem.trimStart + clipRelTimeRef.current));
+                vid.src = currentItem.videoUrl;
+                vid.setAttribute("data-src", currentItem.videoUrl);
+                vid.muted = currentItem.muteOriginal;
+                vid.volume = currentItem.voiceUrl && !currentItem.muteOriginal ? 0.28 : 1;
+                vid.load();
+                const applySeek = () => {
+                    try {
+                        vid.currentTime = seekTo;
+                    } catch {
+                        // ignore seek race
+                    }
+                };
+                if (vid.readyState >= 1) applySeek();
+                else vid.addEventListener("loadedmetadata", applySeek, { once: true });
+                if (playingRef.current) {
+                    const p = vid.play();
+                    if (p && typeof p.catch === "function") {
+                        p.catch(() => {
+                            if (playingRef.current) {
+                                pausedPosRef.current = { idx: clampedActiveIdx, mediaTime: currentItem.trimStart };
+                                stopAll();
+                            }
+                        });
+                    }
+                }
+                return;
+            }
             if (dissolveBusyRef.current) {
                 const st = dissolveStateRef.current;
                 if (st) {
-                    const nextEl = getVideoEl(activeSlot === 0 ? 1 : 0);
+                    const nextEl = getVideoEl(activeSlotRef.current === 0 ? 1 : 0);
                     const nextIt = items[st.nextIdx];
                     if (nextEl && nextIt) {
                         nextEl.volume = Math.min(1, (nextIt.voiceUrl ? 0.28 : 1) * Math.sin(st.p * Math.PI * 0.5));
@@ -572,19 +670,20 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                 if (bgmRef.current && bgmUrl) {
                     bgmRef.current.volume = dramaBgmGainAt(gNow, duckIntervals, baseBgmVolume);
                 }
-                frame = requestAnimationFrame(tick);
                 return;
             }
             const t = vid.currentTime;
             const fadeOv = nextItem ? overlaps[clampedActiveIdx + 1] || 0 : 0;
             if (nextItem && fadeOv > 0 && t >= currentItem.trimEnd - fadeOv) {
-                beginCrossDissolve(clampedActiveIdx + 1, activeSlot, vid, currentItem, fadeOv);
-                frame = requestAnimationFrame(tick);
+                beginCrossDissolve(clampedActiveIdx + 1, activeSlotRef.current, vid, currentItem, fadeOv);
                 return;
             }
-            if (t >= currentItem.trimEnd - 0.015) {
+            if (t >= currentItem.trimEnd - 0.015 || (t >= currentItem.trimEnd - 0.08 && vid.paused && vid.ended)) {
                 if (clampedActiveIdx + 1 < items.length) startItem(clampedActiveIdx + 1, true);
-                else stopAll();
+                else {
+                    pausedPosRef.current = null;
+                    stopAll();
+                }
                 return;
             }
             voiceShouldPlayRef.current = !vid.paused && vid.readyState >= 2;
@@ -596,9 +695,10 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
             }
             if (t - lastTick >= 1 / 30 || t < lastTick) {
                 lastTick = t;
-                setClipRelTime(Math.max(0, t - currentItem.trimStart));
+                const rel = Math.max(0, t - currentItem.trimStart);
+                clipRelTimeRef.current = rel;
+                setClipRelTime(rel);
             }
-            frame = requestAnimationFrame(tick);
         };
         frame = requestAnimationFrame(tick);
         return () => {
@@ -608,10 +708,11 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
     }, [playing, currentItem, activeSlot, getVideoEl, clampedActiveIdx, items, overlaps, startItem, stopAll, bgmUrl, baseBgmVolume, duckIntervals, beginCrossDissolve, syncVoiceNow, updateVoiceTargetAtGlobal]);
 
     const handleSlotEnded = (slot: 0 | 1) => {
-        if (slot !== activeSlotRef.current || !playing || dissolveBusyRef.current) return;
+        if (slot !== activeSlotRef.current || !playingRef.current || dissolveBusyRef.current) return;
         if (clampedActiveIdx + 1 < items.length) {
             startItem(clampedActiveIdx + 1, true);
         } else {
+            pausedPosRef.current = null;
             stopAll();
         }
     };
@@ -728,14 +829,8 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
     const aspectVal = ratioParts.length === 2 && ratioParts[0] > 0 && ratioParts[1] > 0 ? ratioParts[0] / ratioParts[1] : 9 / 16;
     const renderedVideoW = frameBoxSize.w > 0 && frameBoxSize.h > 0 ? Math.min(frameBoxSize.w, frameBoxSize.h * aspectVal) : frameBoxSize.w || 180;
     const renderedVideoH = frameBoxSize.w > 0 && frameBoxSize.h > 0 ? Math.min(frameBoxSize.h, frameBoxSize.w / aspectVal) : renderedVideoW / aspectVal;
-    const composeSize = useMemo(
-        () => resolveComposeOutputSize(project.aspectRatio || "9:16", project.resolution || "720p"),
-        [project.aspectRatio, project.resolution],
-    );
-    const subtitleDisplay = useMemo(
-        () => computeDramaSubtitleLayout(activeSubtitleText, composeSize.width, composeSize.height),
-        [activeSubtitleText, composeSize.width, composeSize.height],
-    );
+    const composeSize = useMemo(() => resolveComposeOutputSize(project.aspectRatio || "9:16", project.resolution || "720p"), [project.aspectRatio, project.resolution]);
+    const subtitleDisplay = useMemo(() => computeDramaSubtitleLayout(activeSubtitleText, composeSize.width, composeSize.height), [activeSubtitleText, composeSize.width, composeSize.height]);
     // 预览与导出共用同一套画布布局，按渲染视频尺寸与导出画布尺寸的比例等比缩放（竖屏横屏字号比例恒为 1）
     const previewScale = renderedVideoW / composeSize.width;
     const previewFontPx = Math.max(4, subtitleDisplay.fontSizePx * previewScale);
@@ -874,9 +969,7 @@ export function DramaEpisodePlayer({ project, episode, shots, onSelectShot, midd
                     </div>
                 )}
 
-                {hasContinuationHardCut ? (
-                    <span className="text-[11px] text-muted-foreground">柔缓淡变已开启；尾帧接力镜头边界自动保持硬切，避免连续动作叠出重影。</span>
-                ) : null}
+                {hasContinuationHardCut ? <span className="text-[11px] text-muted-foreground">柔缓淡变已开启；尾帧接力镜头边界自动保持硬切，避免连续动作叠出重影。</span> : null}
                 {incompleteShots && items.length > 0 ? (
                     <span className="text-[11px] text-muted-foreground">
                         尚未拍齐全部镜头（已拍 {items.length}/{shots.length} 镜），当前仅含已拍镜头；补齐后即可导出完整成片。

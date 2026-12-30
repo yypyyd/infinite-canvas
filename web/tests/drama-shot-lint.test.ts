@@ -326,17 +326,9 @@ import { computeScriptLineCoverage, extractScriptSpokenLines } from "../src/lib/
 
 describe("drama script parser & named VO coverage parity with Go", () => {
     test("filters BGM variants, handles half-width scene colon, strips VO suffixes consistently", () => {
-        const script = [
-            "【场景:青霜剑阁演武场】",
-            "BGM：激昂鼓点渐起",
-            "bgm（古筝转急）",
-            "画外音：“十年生死两茫茫。”",
-            "[陆莽（画外）]：“你心里要有数”",
-            "[沈清河（OS）]：“别轻敌”",
-            "[陆莽（os）]：小心台阶",
-            "场景：转场到后院",
-            "[周齐]：“后院见”",
-        ].join("\n");
+        const script = ["【场景:青霜剑阁演武场】", "BGM：激昂鼓点渐起", "bgm（古筝转急）", "画外音：“十年生死两茫茫。”", "[陆莽（画外）]：“你心里要有数”", "[沈清河（OS）]：“别轻敌”", "[陆莽（os）]：小心台阶", "场景：转场到后院", "[周齐]：“后院见”"].join(
+            "\n",
+        );
         const lines = extractScriptSpokenLines(script);
         expect(lines.length).toBe(5);
         expect(lines[0]).toEqual({ speaker: "旁白", text: "十年生死两茫茫。", scene: "青霜剑阁演武场", isVoiceover: true });
@@ -353,4 +345,30 @@ describe("drama script parser & named VO coverage parity with Go", () => {
         expect(computeScriptLineCoverage(script, [{ dialogue: "我心里只有一个念头", dialogueMode: "voiceover", speakerName: "陆莽" }]).missing.length).toBe(0);
         expect(computeScriptLineCoverage(script, [{ dialogue: "我心里只有一个念头", dialogueMode: "voiceover", speakerName: "陆莽" }]).outOfOrder).toBe(false);
     });
+});
+
+test("drama shot lint flags voice speed contradiction when slow description pairs with fast speed tag", () => {
+    const spAsset = {
+        id: "a-elder-slow",
+        name: "铁母",
+        kind: "character",
+        description: "苍老妇人",
+        lockPrompt: "",
+        voiceId: "sage",
+        voiceInstructions: "[speed=1.18] 苍老低缓，语速偏慢",
+    } as unknown as DramaAsset;
+    const res = analyzeDramaShots(
+        [
+            makeShot({
+                id: "s-slow",
+                speakerAssetId: spAsset.id,
+                dialogue: "孩子们，慢些走，莫要摔着。",
+                dialogueMode: "onscreen",
+                audioMode: "tts",
+            }),
+        ],
+        { voiceMode: "tts", assetsById: new Map([[spAsset.id, spAsset]]) },
+    );
+    expect(res.entries[0].issues.map((i) => i.code)).toContain("voice_speed_contradiction");
+    expect(res.entries[0].hasBlockingIssue).toBe(false);
 });

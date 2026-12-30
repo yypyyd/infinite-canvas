@@ -1,9 +1,7 @@
 package service
 
 import (
-	"encoding/json"
 	"math"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -306,42 +304,49 @@ func TestDramaExpertScriptAlignmentVerbatimAndSpeaker(t *testing.T) {
 		t.Fatal("validateDramaPlanWithScript must reject cross-speaker verbatim theft")
 	}
 
-	// 真实线上 10 镜（若本地存在审计快照）完整走确定性管线后 13 句全找回、无改写残留
-	if raw, err := os.ReadFile("../.tmp/drama-audit/ep1-detail.json"); err == nil {
-		var doc struct {
-			Assets  []model.DramaAsset `json:"assets"`
-			Shots   []model.DramaShot  `json:"shots"`
-			Episode struct {
-				Script string `json:"script"`
-			} `json:"episode"`
+	// 纯内存构造三类真实退化解构（不依赖本地 .tmp 审计快照，CI 全量必跑）：
+	// (a) 半数镜头台词漏句清空 (b) 结尾追加脑补改写空壳镜 (c) 台词张冠李戴 + 删中段两句
+	degradedVariants := [][]dramaScriptShot{}
+	{
+		v := append([]dramaScriptShot(nil), adv.Shots...)
+		for i := range v {
+			if i%3 == 1 {
+				v[i].Dialogue = ""
+				v[i].SpeakerName = ""
+			}
 		}
-		if json.Unmarshal(raw, &doc) == nil {
-			namesByID := map[string]string{}
-			for _, a := range doc.Assets {
-				namesByID[a.ID] = a.Name
-			}
-			p := dramaScriptPlan{}
-			for _, s := range doc.Shots {
-				p.Shots = append(p.Shots, dramaScriptShot{
-					Title: s.Title, SceneName: namesByID[s.SceneAssetID], SpeakerName: namesByID[s.SpeakerAssetID],
-					Dialogue: s.Dialogue, DialogueMode: s.DialogueMode, DurationSec: s.DurationSec,
-					DialogueStartSec: s.DialogueStartSec, ShotSize: s.ShotSize, KeyframePrompt: s.KeyframePrompt,
-					VisualPrompt: s.VisualPrompt, CharacterNames: charNamesFromIDs(s.CharacterAssetIDs, namesByID),
-				})
-			}
-			autoRepairDramaPlan(&p, "standard", true)
-			normalizeDramaPlanDurations(&p, "standard")
-			fillMissingDramaScriptLines(&p, doc.Episode.Script, isKnown, "standard", allow)
-			normalizeDramaPlanDurations(&p, "standard")
-			autoRepairDramaPlan(&p, "standard", true)
-			normalizeDramaPlanDurations(&p, "standard")
-			if notes := dramaMissingScriptNotes(doc.Episode.Script, &p, 20); len(notes) != 0 {
-				t.Fatalf("real online 10-shot plan still missing script lines after new alignment: %v", notes)
-			}
-			for _, sh := range p.Shots {
-				if strings.Contains(sh.Dialogue, "他们练剑") || strings.Contains(sh.Dialogue, "连流云剑的影子都摸不着") {
-					t.Fatalf("hallucinated rewrite text remained in dialogue: %s", sh.Dialogue)
-				}
+		degradedVariants = append(degradedVariants, v)
+	}
+	{
+		v := append([]dramaScriptShot(nil), adv.Shots...)
+		v = append(v, dramaScriptShot{
+			SceneName: "外门演武场", SpeakerName: "旁白", Dialogue: "他们练剑连流云剑的影子都摸不着", DialogueMode: "voiceover",
+			DurationSec: 6, ShotSize: "全景", KeyframePrompt: "弟子练剑", VisualPrompt: "他们练剑连流云剑的影子都摸不着",
+		})
+		degradedVariants = append(degradedVariants, v)
+	}
+	{
+		v := append([]dramaScriptShot(nil), adv.Shots...)
+		if len(v) >= 6 {
+			v[0].SpeakerName = "周齐"
+			v = append(v[:2], v[4:]...)
+		}
+		degradedVariants = append(degradedVariants, v)
+	}
+	for idx, variant := range degradedVariants {
+		p := dramaScriptPlan{Shots: variant}
+		autoRepairDramaPlan(&p, "standard", true)
+		normalizeDramaPlanDurations(&p, "standard")
+		fillMissingDramaScriptLines(&p, realScript, isKnown, "standard", allow)
+		normalizeDramaPlanDurations(&p, "standard")
+		autoRepairDramaPlan(&p, "standard", true)
+		normalizeDramaPlanDurations(&p, "standard")
+		if notes := dramaMissingScriptNotes(realScript, &p, 20); len(notes) != 0 {
+			t.Fatalf("degraded variant %d still missing script lines after new alignment: %v", idx, notes)
+		}
+		for _, sh := range p.Shots {
+			if strings.Contains(sh.Dialogue, "他们练剑") || strings.Contains(sh.Dialogue, "连流云剑的影子都摸不着") {
+				t.Fatalf("hallucinated rewrite text remained in variant %d: %s", idx, sh.Dialogue)
 			}
 		}
 	}

@@ -1,24 +1,13 @@
 // 连播预览与导出对齐的纯决策函数：零 DOM 依赖，便于 bun test 精确回归。
 
-export type TtsVoiceAction =
-    | { kind: "pause" }
-    | { kind: "seek-and-play"; targetPos: number }
-    | { kind: "seek"; targetPos: number }
-    | { kind: "keep" };
+export type TtsVoiceAction = { kind: "pause" } | { kind: "seek-and-play"; targetPos: number } | { kind: "seek"; targetPos: number } | { kind: "keep" };
 
 // 规则：
 // 1) pos = srcTime - dialogueStartSec，绝不先 Math.max(0) 把负数夹成 0（否则开口前空场会先放出十几毫秒首音节再被暂停，啃掉声母）。
 // 2) pos < -0.03（尚未轮到开口）或 pos >= 配音时长（台词已结束）一律只 pause 不 play。
 // 3) 进入 [-0.03, dur) 发声窗且音频处于暂停态时，必须先 seek 到 targetPos 再 play，保证从 0.000s 干净起音不残留旧偏移。
 // 4) 已在播时仅在偏差 > 80ms 才 seek，避免每帧 seek 打断连续发音。
-export function planTtsVoiceSync(params: {
-    srcTime: number;
-    dialogueStartSec: number;
-    voiceDurationSec: number;
-    currentVoiceTime: number;
-    isPaused: boolean;
-    audioReady: boolean;
-}): TtsVoiceAction {
+export function planTtsVoiceSync(params: { srcTime: number; dialogueStartSec: number; voiceDurationSec: number; currentVoiceTime: number; isPaused: boolean; audioReady: boolean }): TtsVoiceAction {
     const { srcTime, dialogueStartSec, voiceDurationSec, currentVoiceTime, isPaused, audioReady } = params;
     if (!Number.isFinite(srcTime) || !Number.isFinite(voiceDurationSec) || voiceDurationSec <= 0) return { kind: "pause" };
     const pos = srcTime - Math.max(0, dialogueStartSec || 0);
@@ -32,12 +21,15 @@ export function planTtsVoiceSync(params: {
 
 // 尾帧接力（ContinueFromPrev）且同场景的边界即使全局开了「柔缓淡变」也保持硬切：
 // 尾帧本身就是前镜最后一帧，叠化交叉淡化会把连续动作叠出双重影像。
-export function planCanOverlapForTimeline(shots: Array<{ continueFromPrev?: boolean; sceneAssetId?: string }>): boolean[] {
+export function planCanOverlapForTimeline(shots: Array<{ continueFromPrev?: boolean; sceneAssetId?: string; sceneName?: string }>): boolean[] {
     return shots.map((cur, i) => {
         if (i === 0 || !cur.continueFromPrev) return true;
-        const prevScene = shots[i - 1].sceneAssetId || "";
+        const prev = shots[i - 1];
+        const prevScene = prev.sceneAssetId || "";
         const curScene = cur.sceneAssetId || "";
-        const sameScene = !prevScene || !curScene || prevScene === curScene;
+        const prevName = (prev.sceneName || "").trim();
+        const curName = (cur.sceneName || "").trim();
+        const sameScene = prevScene && curScene ? prevScene === curScene : prevName && curName ? prevName === curName : !prevScene || !curScene;
         return !sameScene;
     });
 }

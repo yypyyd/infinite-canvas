@@ -159,7 +159,8 @@ var (
 	dramaAnyQuotePattern   = regexp.MustCompile(`“[^”]*”|「[^」]*」|"[^"]*"`)
 	dramaMoveCutBlack      = regexp.MustCompile(`[^，。；]{0,12}(硬切黑|切黑|切至黑场)[^，。；]{0,12}`)
 	// 只匹配紧邻引号的前缀末尾发声动词，严禁裸子串 Contains("道") 把「剑道石碑」误判成说话
-	dramaSpeechPrefixTailRe = regexp.MustCompile(`(?:说道|喊道|吼道|讲道|低喝|怒吼|暴喝|冷喝|轻喝|厉喝|喝道|质问|问道|答道|回道|报幕|念道|念叨|自语|低语|耳语|嘀咕|骂道|冷笑道|笑道|叹道|提醒道|提醒|开口道|开口|出声道|出声|宣告|宣布|高呼|嘶吼|咆哮|轻声道|沉声道|厉声道|冷声道|柔声道|命令|求饶|哭诉|呼喊|喊声|叫声|答话|说话|回话|接话|搭话|念白|独白|旁白|画外音?|内心独白|心声|[说喊问答案喝念吼讲])(?:一声|了一声|了声)?\s*[：:]?\s*$`)
+	dramaSpeechPrefixTailRe     = regexp.MustCompile(`(?:说道|喊道|吼道|讲道|低喝|怒吼|暴喝|冷喝|轻喝|厉喝|喝道|质问|问道|答道|回道|报幕|念道|念叨|自语|低语|耳语|嘀咕|骂道|冷笑道|笑道|叹道|提醒道|提醒|开口道|开口|出声道|出声|宣告|宣布|高呼|嘶吼|咆哮|轻声道|沉声道|厉声道|冷声道|柔声道|命令|求饶|哭诉|呼喊|喊声|叫声|答话|说话|回话|接话|搭话|念白|独白|旁白|画外音?|内心独白|心声|[说喊问答案喝念吼讲])(?:一声|了一声|了声)?\s*[：:]?\s*$`)
+	dramaNonSpeechQuotePrefixRe = regexp.MustCompile(`(?:默念|默诵|口诀|心法|功法|咒语|经文|铭文|碑文|石刻|石碑|牌匾|招牌|绣着|印着|刻着|刻有|写着|上书|字条|纸条|书信|玉简|符箓|卷轴|墙上|门上|碑上|掌心|袖口|锦囊)[^，。；]{0,6}$`)
 )
 
 func dramaQuotePrefixClause(s string, quoteStart int) string {
@@ -226,6 +227,12 @@ func stripDramaSpeechQuotes(text string) string {
 		m := matches[i]
 		prefix := dramaQuotePrefixClause(s, m[0])
 		inner := strings.Trim(s[m[0]:m[1]], "“”「」\"")
+		// 「他默念心法口诀“气沉丹田意守玄关”」「碑上刻着“剑心”」里的引号是默念内容或刻字而非开口台词：
+		// 保留文字内容（默念/心法给动作微表情参考，刻字不带引号符号），绝不整段删空
+		if dramaNonSpeechQuotePrefixRe.MatchString(prefix) {
+			s = s[:m[0]] + inner + s[m[1]:]
+			continue
+		}
 		if dramaSpanIsSpeechPrefix(prefix) || dramaHanOnlyCount(inner) >= 6 {
 			s = s[:m[0]] + s[m[1]:]
 		}

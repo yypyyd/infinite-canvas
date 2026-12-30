@@ -68,17 +68,11 @@ describe("drama pro preview timing & dissolve fidelity", () => {
         expect(action.kind === "seek-and-play" ? action.targetPos : -1).toBe(0);
 
         // 播放中轻微偏差（0.04s）不反复 seek；大偏差（0.2s）立即对齐
-        expect(
-            planTtsVoiceSync({ srcTime: 1.5, dialogueStartSec: 0.8, voiceDurationSec: 2, currentVoiceTime: 0.74, isPaused: false, audioReady: true }).kind,
-        ).toBe("keep");
-        expect(
-            planTtsVoiceSync({ srcTime: 1.5, dialogueStartSec: 0.8, voiceDurationSec: 2, currentVoiceTime: 0.5, isPaused: false, audioReady: true }).kind,
-        ).toBe("seek");
+        expect(planTtsVoiceSync({ srcTime: 1.5, dialogueStartSec: 0.8, voiceDurationSec: 2, currentVoiceTime: 0.74, isPaused: false, audioReady: true }).kind).toBe("keep");
+        expect(planTtsVoiceSync({ srcTime: 1.5, dialogueStartSec: 0.8, voiceDurationSec: 2, currentVoiceTime: 0.5, isPaused: false, audioReady: true }).kind).toBe("seek");
 
         // 配音播完后只暂停不重播
-        expect(
-            planTtsVoiceSync({ srcTime: 2.85, dialogueStartSec: 0.8, voiceDurationSec: 2.0, currentVoiceTime: 2.05, isPaused: false, audioReady: true }).kind,
-        ).toBe("pause");
+        expect(planTtsVoiceSync({ srcTime: 2.85, dialogueStartSec: 0.8, voiceDurationSec: 2.0, currentVoiceTime: 2.05, isPaused: false, audioReady: true }).kind).toBe("pause");
     });
 
     test("tail-frame continuation same-scene boundary disables cross-dissolve in fade transition", () => {
@@ -126,12 +120,7 @@ describe("drama pro preview timing & dissolve fidelity", () => {
     });
 
     test("video model keyframe requirement matches backend ReferenceMode semantics", () => {
-        const defs = [
-            { id: "muse", referenceMode: "asset" },
-            { id: "seedance", referenceMode: "mixed" },
-            { id: "t2v-only", referenceMode: "none" },
-            { id: "unset-mode" },
-        ];
+        const defs = [{ id: "muse", referenceMode: "asset" }, { id: "seedance", referenceMode: "mixed" }, { id: "t2v-only", referenceMode: "none" }, { id: "unset-mode" }];
         expect(dramaVideoModelRequiresKeyframe(defs, "muse")).toBe(true);
         expect(dramaVideoModelRequiresKeyframe(defs, "seedance")).toBe(true);
         expect(dramaVideoModelRequiresKeyframe(defs, "t2v-only")).toBe(false);
@@ -166,15 +155,11 @@ describe("script coverage & lint parity with backend", () => {
         expect(spoofed.missing.length).toBe(1);
 
         // 原话完整逐字在「别人」的台词轨里也算张冠李戴，必须报漏
-        const wrongSpeaker = computeScriptLineCoverage("周齐：我能踩出武道剑意震惊全场！", [
-            { dialogue: "我能踩出武道剑意震惊全场！", dialogueMode: "onscreen", speakerName: "沈清河" },
-        ]);
+        const wrongSpeaker = computeScriptLineCoverage("周齐：我能踩出武道剑意震惊全场！", [{ dialogue: "我能踩出武道剑意震惊全场！", dialogueMode: "onscreen", speakerName: "沈清河" }]);
         expect(wrongSpeaker.missing.length).toBe(1);
 
         // 本人单镜原话完整 → 通过
-        const exact = computeScriptLineCoverage("周齐：我能踩出武道剑意震惊全场！", [
-            { dialogue: "我能踩出武道剑意震惊全场！", dialogueMode: "onscreen", speakerName: "周齐" },
-        ]);
+        const exact = computeScriptLineCoverage("周齐：我能踩出武道剑意震惊全场！", [{ dialogue: "我能踩出武道剑意震惊全场！", dialogueMode: "onscreen", speakerName: "周齐" }]);
         expect(exact.missing.length).toBe(0);
 
         // 按原句边界拆给本人两个连续镜头（拼接守恒） → 通过
@@ -185,13 +170,9 @@ describe("script coverage & lint parity with backend", () => {
         expect(splitOk.missing.length).toBe(0);
 
         // 纯旁白句：出镜口型（onscreen）镜头不算旁白轨已覆盖
-        const voMiss = computeScriptLineCoverage("旁白：擂台下鸦雀无声，众人屏住呼吸。", [
-            { dialogue: "擂台下鸦雀无声，众人屏住呼吸。", dialogueMode: "onscreen", speakerName: "" },
-        ]);
+        const voMiss = computeScriptLineCoverage("旁白：擂台下鸦雀无声，众人屏住呼吸。", [{ dialogue: "擂台下鸦雀无声，众人屏住呼吸。", dialogueMode: "onscreen", speakerName: "" }]);
         expect(voMiss.missing.length).toBe(1);
-        const voOk = computeScriptLineCoverage("旁白：擂台下鸦雀无声，众人屏住呼吸。", [
-            { dialogue: "擂台下鸦雀无声，众人屏住呼吸。", dialogueMode: "voiceover", speakerName: "" },
-        ]);
+        const voOk = computeScriptLineCoverage("旁白：擂台下鸦雀无声，众人屏住呼吸。", [{ dialogue: "擂台下鸦雀无声，众人屏住呼吸。", dialogueMode: "voiceover", speakerName: "" }]);
         expect(voOk.missing.length).toBe(0);
     });
 
@@ -205,9 +186,7 @@ describe("script coverage & lint parity with backend", () => {
     });
 
     test("unshot shots still get planned speech-speed warning and same-size jump cut warning across shot status", () => {
-        const assetsById = new Map<string, DramaAsset>([
-            ["a1", { id: "a1", name: "周齐", kind: "character" } as unknown as DramaAsset],
-        ]);
+        const assetsById = new Map<string, DramaAsset>([["a1", { id: "a1", name: "周齐", kind: "character" } as unknown as DramaAsset]]);
         const summary = analyzeDramaShots(
             [
                 mkShot({ id: "u1", sortOrder: 1, shotSize: "中景", dialogue: "这句话实在是太长太长太长太长太长太长太长太长太长了，绝对说不完", durationSec: 3.5, speakerAssetId: "a1" }),

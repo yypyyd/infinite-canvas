@@ -184,6 +184,56 @@ const SUBTITLE_NO_SPLIT_WORDS = new Set([
     "天下",
 ]);
 
+// 常见四字成语/惯用语，四个字的任意内部边界都不拆行（避免「徇私/舞弊」「落井/下石」劈开成语）
+const SUBTITLE_NO_SPLIT_IDIOMS = new Set([
+    "徇私舞弊",
+    "光明磊落",
+    "义不容辞",
+    "理直气壮",
+    "义正词严",
+    "横行霸道",
+    "为非作歹",
+    "仗势欺人",
+    "落井下石",
+    "恩将仇报",
+    "背信弃义",
+    "睚眦必报",
+    "穷凶极恶",
+    "不知死活",
+    "不自量力",
+    "螳臂当车",
+    "以卵击石",
+    "首当其冲",
+    "白手起家",
+    "出人头地",
+    "惊天动地",
+    "排山倒海",
+    "翻天覆地",
+    "山清水秀",
+    "风花雪月",
+    "生死存亡",
+    "七上八下",
+    "三心二意",
+    "画蛇添足",
+    "井底之蛙",
+    "守株待兔",
+    "亡羊补牢",
+    "狐假虎威",
+    "狼吞虎咽",
+    "千军万马",
+    "势如破竹",
+    "一鼓作气",
+    "背水一战",
+    "破釜沉舟",
+    "卧薪尝胆",
+    "三顾茅庐",
+    "完璧归赵",
+    "负荆请罪",
+    "纸上谈兵",
+]);
+
+// 按语义标点与双字词边界换行；完整保留所有字符（绝不静默截断第 4 行之后的内容），并避开标点行首、虚词行首与 1~3 字孤尾。
+
 // 按语义标点与双字词边界换行；完整保留所有字符（绝不静默截断第 4 行之后的内容），并避开标点行首、虚词行首与 1~3 字孤尾。
 export function wrapSubtitleLines(text: string, portrait: boolean): string[] {
     const cleaned = text.replace(/\r/g, "").trim();
@@ -205,6 +255,9 @@ export function wrapSubtitleLines(text: string, portrait: boolean): string[] {
         if (SUBTITLE_NO_LINE_START.includes(next)) return false;
         if (SUBTITLE_NO_BREAK_AFTER.includes(prev) && SUBTITLE_MEASURE_WORDS.includes(next)) return false;
         if (SUBTITLE_NO_SPLIT_WORDS.has(prev + next)) return false;
+        for (const start of [cut - 3, cut - 2, cut - 1]) {
+            if (start >= 0 && start + 4 <= chars.length && SUBTITLE_NO_SPLIT_IDIOMS.has(chars.slice(start, start + 4).join(""))) return false;
+        }
         return true;
     };
 
@@ -296,7 +349,12 @@ export function prepareSubtitleLines(text: string, portrait: boolean, maxLines =
                 bestCut = cut;
             }
         }
-        lines.push(chars.slice(idx, idx + bestCut).join("").trim());
+        lines.push(
+            chars
+                .slice(idx, idx + bestCut)
+                .join("")
+                .trim(),
+        );
         idx += bestCut;
     }
     if (idx < total) lines[lines.length - 1] += chars.slice(idx).join("");
@@ -537,12 +595,16 @@ export function computeSpeechLevel(buffer: AudioBuffer, offsetSec: number, durat
     return { gatedRms, peak };
 }
 
-// 门控响度对齐：目标有效音节 RMS 约 0.06（实测自然 TTS 有效音节电平附近），放大倍数受峰值余量上限约束，绝不放大到削波。
-export function computeVoiceLevelGain(stats: SpeechLevelStats, targetRms = 0.06): number {
+// 门控响度对齐（非倒挂的半对数压缩）：把各镜头有效音节 RMS 向参考电平 targetRms 拉近 45%（指数 0.45），线性增益夹在 [0.5, 1.9]。
+// 数学性质：对任意 A > B 的两段电平（peakCap 不触发削波时），输出对数差为 0.55 × 原始对数差——只收窄响度差、永不把「小声耳语」推得比「大声怒吼」还响，
+// 也不会把气声底噪放大 20 倍。峰值余量上限防止 boost 后削波；预览 <audio> GainNode 与导出混音共用同一函数。
+export function computeVoiceLevelGain(stats: SpeechLevelStats, targetRms = 0.075): number {
     if (!Number.isFinite(stats.gatedRms) || stats.gatedRms < 0.0015) return 1.0;
-    const rawGain = Math.max(0.3, Math.min(20, targetRms / stats.gatedRms));
+    const ratio = targetRms / stats.gatedRms;
+    const compressed = Math.pow(ratio, 0.45);
+    const rawGain = Math.max(0.5, Math.min(1.9, compressed));
     if (stats.peak > 0) {
-        const peakCap = 0.85 / stats.peak;
+        const peakCap = Math.max(0.15, 0.85 / stats.peak);
         return Math.min(rawGain, peakCap);
     }
     return rawGain;

@@ -494,7 +494,9 @@ func dramaInferVoiceProfile(a model.DramaAsset) dramaVoiceProfile {
 	// 1. 年龄：先剥「小时候/昔年」等往事分句，再优先按明确岁数数字判定，避免「五十岁的少年心性」「女主身边的男孩」误判。
 	ageRaw := dramaStripMemoryAndRelationClauses(a.Name + "，" + a.Description + "，" + a.LockPrompt + "，" + dramaStripSpeedTag(a.VoiceInstructions))
 	age := "adult"
-	if m := dramaAgeNumberPattern.FindStringSubmatch(ageRaw); len(m) > 1 {
+	if containsDramaAny(a.LockPrompt, "成年男子", "成年女子", "成年男性", "成年女性", "成年人类") {
+		age = "adult"
+	} else if m := dramaAgeNumberPattern.FindStringSubmatch(ageRaw); len(m) > 1 {
 		if v := dramaParseSmallChineseInt(m[1]); v > 0 {
 			switch {
 			case v <= 12:
@@ -692,38 +694,84 @@ func dramaParseSpeedTag(ins string) (float64, bool) {
 	return v, true
 }
 
-func dramaVoiceBaseSpeedFor(a model.DramaAsset, age string) float64 {
-	ins := dramaStripSpeedTag(a.VoiceInstructions) + " " + a.LockPrompt + " " + a.Description
-	h := fnv32(a.ID + "|" + a.Name)
-	slots := []float64{}
+var (
+	dramaLocalShortPaceRe   = regexp.MustCompile(`笑声短促|语尾短促|短句收尾短促|收尾短促|句尾短促|短促收尾|尾音[^，。、；\s]{0,10}短促|尾音短促|拉腔拿调|拿腔拿调|短促有力|短促利落`)
+	dramaExplicitSlowRateRe = regexp.MustCompile(`(语速|吐字|讲话|说话)[^，。、；]{0,4}(偏慢|较慢|中慢|缓慢|慢|舒缓|从容)`)
+	dramaExplicitFastRateRe = regexp.MustCompile(`(语速|吐字|讲话|说话)[^，。、；]{0,4}(偏快|较快|很快|极快|飞快|快)`)
+)
+
+func dramaVoiceSpeedSemantics(a model.DramaAsset) (lo, hi float64, baseCenter float64) {
+	// 语速只看声线描述本身（不把视觉外观 LockPrompt/小传里的「衣袂飘飘/动作利落」混进语速判定）；
+	// 先剥离「笑声短促/尾音收得极冷极短促/拉腔拿调」等局部发声与腔调特征，再看全局语速快慢。
+	ins := dramaLocalShortPaceRe.ReplaceAllString(dramaStripSpeedTag(a.VoiceInstructions), " ")
+	hasSlow := containsDramaAny(ins, "咬字拖长", "吐字缓慢", "拖腔", "拖长", "语速缓慢", "语速偏慢", "语速较慢", "语速慢", "语速中慢", "慢条斯理", "气息从容", "语速从容", "语速沉稳", "沉缓", "缓缓", "语速舒缓", "低缓", "缓慢")
+	hasFast := containsDramaAny(ins, "语速极快", "语速飞快", "语速很快", "语速偏快", "语速较快", "语速快", "快人快语", "连珠炮", "语速急促", "疾言快语")
+	hasMildFast := !hasSlow && containsDramaAny(ins, "干脆", "利落", "果断", "干练")
+	explicitSlow := dramaExplicitSlowRateRe.MatchString(ins)
+	explicitFast := dramaExplicitFastRateRe.MatchString(ins)
+	age := dramaInferVoiceProfile(a).Age
 	switch {
-	case containsDramaAny(ins, "短促", "急促", "干脆", "利落", "语速极快", "语速飞快", "语速很快", "语速偏快", "语速快", "快人快语", "连珠炮"):
-		for v := 1.06; v <= 1.161; v += 0.01 {
-			slots = append(slots, math.Round(v*100)/100)
-		}
-	case containsDramaAny(ins, "咬字拖长", "吐字缓慢", "拖腔", "拖长", "语速缓慢", "语速偏慢", "语速慢", "慢条斯理", "气息从容"):
-		for v := 0.86; v <= 0.951; v += 0.01 {
-			slots = append(slots, math.Round(v*100)/100)
-		}
+	case hasSlow && (!hasFast || (explicitSlow && !explicitFast)):
+		return 0.86, 0.97, 0.92
+	case hasFast && !hasSlow:
+		return 1.08, 1.20, 1.14
+	case hasSlow && hasFast:
+		return 0.94, 1.04, 0.99
+	case hasMildFast:
+		return 1.03, 1.12, 1.07
 	default:
-		center := 1.00
 		switch age {
 		case "elder":
-			center = 0.95
+			return 0.90, 1.02, 0.94
 		case "child":
-			center = 1.05
+			return 0.98, 1.12, 1.05
 		case "youth":
-			center = 1.03
+			return 0.95, 1.10, 1.03
+		default:
+			return 0.94, 1.08, 1.00
 		}
-		for v := 0.92; v <= 1.081; v += 0.01 {
-			vv := math.Round(v*100) / 100
-			if math.Abs(vv-center) <= 0.05 {
-				slots = append(slots, vv)
-			}
+	}
+}
+
+// dramaCharacterNeedsVisualLock 是「角色是否缺纯外观锁」的唯一权威判据（替换宽松 dramaHasVisualDetails 与「只要非空就算有」两套不一致口径）。
+// 纯文学小传或只剩「衣袂飘飘」这类单薄空泛短句（有效视觉分句 < 2）都算缺外观锁，交由分镜挖掘 + 文本模型外观提炼兜底。
+func dramaCharacterNeedsVisualLock(a model.DramaAsset) bool {
+	if a.Kind != "" && a.Kind != model.DramaAssetKindCharacter {
+		return false
+	}
+	probe := model.DramaAsset{Kind: model.DramaAssetKindCharacter, Name: a.Name, LockPrompt: a.LockPrompt, Description: a.Description}
+	anchor := dramaAssetVisualAnchor(probe, 120)
+	if anchor == "" {
+		return true
+	}
+	clauses := strings.FieldsFunc(anchor, func(r rune) bool { return strings.ContainsRune("，,。；;！？!?\n", r) })
+	rich := 0
+	for _, c := range clauses {
+		if dramaClauseIsVisual(strings.TrimSpace(c)) {
+			rich++
+		}
+	}
+	return rich < 2
+}
+
+func dramaVoiceBaseSpeedFor(a model.DramaAsset, age string) float64 {
+	lo, hi, center := dramaVoiceSpeedSemantics(a)
+	_ = age
+	// 在语义区间内围绕中心值做确定性哈希微调，避免同族角色语速雷同
+	h := fnv32(a.ID + "|" + a.Name)
+	slots := []float64{}
+	step := math.Round((hi-lo)/6*100) / 100
+	if step <= 0 {
+		step = 0.01
+	}
+	for v := lo; v <= hi+1e-6; v += step {
+		vv := math.Round(v*100) / 100
+		if math.Abs(vv-center) <= (hi-lo)/2+1e-6 {
+			slots = append(slots, vv)
 		}
 	}
 	if len(slots) == 0 {
-		return 1.0
+		return center
 	}
 	return slots[int(h)%len(slots)]
 }
@@ -873,28 +921,36 @@ func applyDramaVoiceCastToSlice(assets []model.DramaAsset, fallbackVoice string)
 		}
 		usedFamilyCount[fam]++
 
-		// 同一底层音色族内用可感知的语速网格区分（同族两两差 ≥0.06，主网格 6 槽 0.86–1.20，保证 6 个 Locked 同族也互不相同）
+		// 同一底层音色族内用语义区间内的语速区分（同族两两差 ≥0.055），保留旧 [speed] 前必须先通过语义区间校验（纠正历史误打的 1.20）
+		lo, hi, center := dramaVoiceSpeedSemantics(out[i])
 		base := dramaVoiceBaseSpeedFor(out[i], sl.prof.Age)
-		if existing, ok := dramaParseSpeedTag(out[i].VoiceInstructions); ok {
-			free := true
-			for _, u := range usedSpeeds[fam] {
-				if math.Abs(u-existing) < 0.05 {
-					free = false
-					break
-				}
-			}
-			if free {
-				usedSpeeds[fam] = append(usedSpeeds[fam], existing)
-				cleanIns := dramaStripSpeedTag(out[i].VoiceInstructions)
-				if dramaIsGenericVoiceInstructions(cleanIns) {
-					cleanIns = dramaDefaultVoiceInstructions(sl.prof.Gender, sl.prof.Age)
-				}
-				out[i].VoiceID = voice
-				out[i].VoiceInstructions = fmt.Sprintf("[speed=%.2f] %s", math.Round(existing*100)/100, cleanIns)
-				continue
-			}
+		bandLo, bandHi := lo, hi
+		if sl.locked {
+			bandLo, bandHi = math.Max(0.85, lo-0.06), math.Min(1.2, hi+0.06)
 		}
-		grid := []float64{0.86, 0.92, 0.99, 1.06, 1.14, 1.20}
+		_ = center
+		freeOfUsed := func(cand float64, minGap float64) bool {
+			for _, u := range usedSpeeds[fam] {
+				if math.Abs(u-cand) < minGap {
+					return false
+				}
+			}
+			return true
+		}
+		if existing, ok := dramaParseSpeedTag(out[i].VoiceInstructions); ok && existing >= bandLo-0.005 && existing <= bandHi+0.005 && freeOfUsed(existing, 0.05) {
+			usedSpeeds[fam] = append(usedSpeeds[fam], existing)
+			cleanIns := dramaStripSpeedTag(out[i].VoiceInstructions)
+			if dramaIsGenericVoiceInstructions(cleanIns) {
+				cleanIns = dramaDefaultVoiceInstructions(sl.prof.Gender, sl.prof.Age)
+			}
+			out[i].VoiceID = voice
+			out[i].VoiceInstructions = fmt.Sprintf("[speed=%.2f] %s", math.Round(existing*100)/100, cleanIns)
+			continue
+		}
+		grid := []float64{}
+		for v := math.Round(bandLo * 100); v <= math.Round(bandHi*100); v++ {
+			grid = append(grid, math.Round(v)/100)
+		}
 		slices.SortFunc(grid, func(a, b float64) int {
 			da, db := math.Abs(a-base), math.Abs(b-base)
 			if math.Abs(da-db) < 1e-9 {
@@ -910,39 +966,28 @@ func applyDramaVoiceCastToSlice(assets []model.DramaAsset, fallbackVoice string)
 		})
 		pick := 0.0
 		for _, cand := range grid {
-			ok := true
-			for _, u := range usedSpeeds[fam] {
-				if math.Abs(u-cand) < 0.055 {
-					ok = false
-					break
-				}
-			}
-			if ok {
+			if freeOfUsed(cand, 0.055) {
 				pick = cand
 				break
 			}
 		}
 		if pick == 0 {
-			// 主网格占满后：回到该角色的语义语速区间，在两位小数精网格中选与已用值距离最大的空位（避免硬挤出不合语义的极端语速）
-			lo, hi := 0.86, 1.18
-			insLow := dramaStripSpeedTag(out[i].VoiceInstructions) + " " + out[i].LockPrompt
-			if containsDramaAny(insLow, "短促", "急促", "干脆", "语速极快", "语速快", "连珠炮") {
-				lo, hi = 1.04, 1.20
-			} else if containsDramaAny(insLow, "咬字拖长", "拖腔", "语速缓慢", "语速慢", "慢条斯理") {
-				lo, hi = 0.85, 0.97
-			}
-			bestMinDist := -1.0
-			for v := math.Round(lo * 100); v <= math.Round(hi*100); v++ {
-				cand := math.Round(v) / 100
+			// 语义区间实在无空位时（同一底层族超过 6 个角色），在 [0.86,1.20] 内优先挑同语义侧、且与已用值距离最大的值
+			bestScore := -1.0
+			for v := 86; v <= 120; v++ {
+				cand := math.Round(float64(v)) / 100
 				minDist := 10.0
 				for _, u := range usedSpeeds[fam] {
 					if d := math.Abs(u - cand); d < minDist {
 						minDist = d
 					}
 				}
-				better := minDist > bestMinDist+1e-9 || (math.Abs(minDist-bestMinDist) <= 1e-9 && pick != 0 && math.Abs(cand-base) < math.Abs(pick-base))
-				if better {
-					bestMinDist = minDist
+				score := minDist
+				if cand >= lo-0.02 && cand <= hi+0.02 {
+					score += 1.0
+				}
+				if score > bestScore+1e-9 {
+					bestScore = score
 					pick = cand
 				}
 			}
@@ -983,26 +1028,19 @@ func ensureDramaVoiceCastInMap(organizationID, projectID, defaultVoice string, a
 		return
 	}
 	updated := applyDramaVoiceCastToSlice(list, defaultVoice)
-	changedVoiceIDs := []string{}
 	for i := range updated {
 		before := list[i]
 		after := updated[i]
 		if after.VoiceID == before.VoiceID && after.VoiceInstructions == before.VoiceInstructions {
 			continue
 		}
-		// 无论是否落库，先写回内存 map，保证当前集 TTS 立即使用校准后的声线与语速（Locked 只锁形象，不锁嗓音）
+		// 写回内存 map 并落库声线配置；本函数由单镜配音入口调用，绝不在此清空其它镜头的 TTS 音频缓存
+		//（其它镜头是否重配由用户显式批量配音或流水线补配决定；Locked 镜头缓存任何情况都不清）
 		assetsMap[after.ID] = after
 		if after.RefAudioStorageKey != "" || strings.HasPrefix(after.VoiceID, "speech:") {
 			continue
 		}
-		if after.VoiceID != before.VoiceID {
-			changedVoiceIDs = append(changedVoiceIDs, after.ID)
-		}
 		after.UpdatedAt = now()
 		_ = repository.SaveDramaAsset(after, after.UpdatedAt)
-	}
-	if len(changedVoiceIDs) > 0 {
-		// 角色音色被纠正/重新分配后，旧的 TTS 缓存已经对应旧嗓子：清掉音频缓存键让下次配音自动用新声线重合成（不动已拍视频）
-		_ = repository.ClearDramaTTSStorageBySpeakers(organizationID, projectID, changedVoiceIDs, now())
 	}
 }

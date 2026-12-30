@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1959,7 +1960,7 @@ func ParseDramaEpisodeScript(ctx context.Context, user model.AuthUser, episodeID
 		if lock == "" {
 			lock = "（暂无纯视觉外貌锁词）"
 		}
-		if a.Kind == model.DramaAssetKindCharacter && !dramaHasVisualDetails(a.LockPrompt) {
+		if a.Kind == model.DramaAssetKindCharacter && dramaCharacterNeedsVisualLock(a) {
 			needVisualRepairNames = append(needVisualRepairNames, a.Name)
 		}
 		voiceNote := "无需人声"
@@ -2316,7 +2317,7 @@ JSON 结构：
 					existing.VoiceID = firstPricingNonEmpty(existing.VoiceID, naVoice)
 					changed = true
 				}
-				if !dramaHasVisualDetails(existing.LockPrompt) && cleanLock != "" {
+				if dramaCharacterNeedsVisualLock(existing) && cleanLock != "" && !dramaCharacterNeedsVisualLock(model.DramaAsset{Kind: model.DramaAssetKindCharacter, LockPrompt: cleanLock}) {
 					existing.LockPrompt = cleanLock
 					changed = true
 				}
@@ -2351,14 +2352,26 @@ JSON 结构：
 		}
 		registerAsset(item)
 	}
+	// 定妆母图尚未生成且仍只有文学小传的角色：从本集画面提示词挖掘外观分句 + 小批量文本模型兜底提炼纯外观锁词，
+	// 保证角色母图 prompt 带具体五官/发型发色/服装材质配色，而不是让生图模型凭空猜一套衣服锁死全剧
+	ensureDramaVisualLocksForUnanchoredCharacters(ctx, user, models.TextModel, project, ep.Script, parsed.Shots, registerAsset)
+
 	if allAssets, listErr := repository.ListDramaAssets(user.OrganizationID, project.ID); listErr == nil {
 		cast := applyDramaVoiceCastToSlice(allAssets, models.AudioVoice)
+		staleVoiceSpeakers := []string{}
 		for i := range cast {
 			if cast[i] != allAssets[i] {
+				if !cast[i].Locked && (cast[i].VoiceID != allAssets[i].VoiceID || dramaVoiceInstructionsSpeedChanged(allAssets[i].VoiceInstructions, cast[i].VoiceInstructions)) {
+					staleVoiceSpeakers = append(staleVoiceSpeakers, cast[i].ID)
+				}
 				cast[i].UpdatedAt = now()
 				_ = repository.SaveDramaAsset(cast[i], cast[i].UpdatedAt)
 				registerAsset(cast[i])
 			}
+		}
+		if len(staleVoiceSpeakers) > 0 {
+			// 仅清未锁定说话人的旧 TTS 缓存（仓储层同样硬跳过 Locked），由流水线/批量配音自动用新声线重配
+			_ = repository.ClearDramaTTSStorageBySpeakers(user.OrganizationID, project.ID, staleVoiceSpeakers, timestamp)
 		}
 	}
 
@@ -2391,7 +2404,7 @@ JSON 结构：
 	}
 
 	// 统一镜头落库构造：锁定镜与新镜混排时也按合并后的真实相邻场景判定 ContinueFromPrev
-	buildModelShot := func(s dramaScriptShot, sortOrder int, hasPrev bool, prevSceneID string) model.DramaShot {
+	buildModelShot := func(s dramaScriptShot, sortOrder int, hasPrev bool, prevSceneID string, prevSceneText string) model.DramaShot {
 		sceneID := ""
 		if a, ok := lookupAsset(s.SceneName); ok {
 			sceneID = a.ID
@@ -2425,8 +2438,14 @@ JSON 结构：
 			charIDs = append([]string{speakerID}, charIDs...)
 		}
 		continuePrev := s.ContinueFromPrev && hasPrev
-		if continuePrev && prevSceneID != "" && sceneID != "" && sceneID != prevSceneID {
-			continuePrev = false
+		if continuePrev {
+			if prevSceneID != "" && sceneID != "" && sceneID != prevSceneID {
+				continuePrev = false
+			}
+			// 场景未建档（SceneAssetID 为空）时也必须按场景名比较，严禁跨场景拿前镜尾帧硬接
+			if prevSceneText != "" && s.SceneName != "" && !dramaSceneKeyCompatible(prevSceneText, s.SceneName) {
+				continuePrev = false
+			}
 		}
 		title := strings.TrimSpace(s.Title)
 		if title == "" {
@@ -2476,18 +2495,18 @@ JSON 结构：
 	if replaceUnlocked {
 		merged := mergeLockedDramaScriptShots(lockedShots, parsed.Shots, len(allBefore), func(sceneID string) string { return sceneNameByID[sceneID] }, func(speakerID string) string { return charNameByID[speakerID] })
 		orderedIDs := make([]string, 0, len(merged))
-		prevSceneID := ""
+		prevSceneID, prevSceneText := "", ""
 		for pos, item := range merged {
 			hasPrev := pos > 0
 			if item.Locked != nil {
 				ls := *item.Locked
+				curSceneText := sceneNameByID[ls.SceneAssetID]
 				changed := ls.SortOrder != pos+1
 				ls.SortOrder = pos + 1
-				if !hasPrev || (prevSceneID != "" && ls.SceneAssetID != "" && ls.SceneAssetID != prevSceneID) {
-					if ls.ContinueFromPrev {
-						ls.ContinueFromPrev = false
-						changed = true
-					}
+				crossScene := !hasPrev || (prevSceneID != "" && ls.SceneAssetID != "" && ls.SceneAssetID != prevSceneID) || (prevSceneText != "" && curSceneText != "" && !dramaSceneKeyCompatible(prevSceneText, curSceneText))
+				if crossScene && ls.ContinueFromPrev {
+					ls.ContinueFromPrev = false
+					changed = true
 				}
 				if changed {
 					ls.UpdatedAt = timestamp
@@ -2497,17 +2516,23 @@ JSON 结构：
 				}
 				orderedIDs = append(orderedIDs, ls.ID)
 				prevSceneID = ls.SceneAssetID
+				prevSceneText = curSceneText
 				continue
 			}
 			if item.Script == nil {
 				continue
 			}
-			shot := buildModelShot(*item.Script, pos+1, hasPrev, prevSceneID)
+			shot := buildModelShot(*item.Script, pos+1, hasPrev, prevSceneID, prevSceneText)
+			curSceneText := item.Script.SceneName
+			if sceneNameByID[shot.SceneAssetID] != "" {
+				curSceneText = sceneNameByID[shot.SceneAssetID]
+			}
 			if err := repository.SaveDramaShot(shot, timestamp); err != nil {
 				return model.DramaEpisodeDetail{}, err
 			}
 			orderedIDs = append(orderedIDs, shot.ID)
 			prevSceneID = shot.SceneAssetID
+			prevSceneText = curSceneText
 		}
 		if len(orderedIDs) > 0 {
 			if err := repository.ReorderDramaShots(user.OrganizationID, ep.ID, orderedIDs, timestamp); err != nil {
@@ -2520,17 +2545,23 @@ JSON 结构：
 			return model.DramaEpisodeDetail{}, err
 		}
 		startOrder := len(existingShots)
-		prevSceneID := ""
+		prevSceneID, prevSceneText := "", ""
 		if len(existingShots) > 0 {
 			prevSceneID = existingShots[len(existingShots)-1].SceneAssetID
+			prevSceneText = sceneNameByID[prevSceneID]
 		}
 		for i, s := range parsed.Shots {
 			hasPrev := i > 0 // 追加模式第一镜不跨旧尾帧盲目接力
-			shot := buildModelShot(s, startOrder+i+1, hasPrev, prevSceneID)
+			shot := buildModelShot(s, startOrder+i+1, hasPrev, prevSceneID, prevSceneText)
+			curSceneText := s.SceneName
+			if sceneNameByID[shot.SceneAssetID] != "" {
+				curSceneText = sceneNameByID[shot.SceneAssetID]
+			}
 			if err := repository.SaveDramaShot(shot, timestamp); err != nil {
 				return model.DramaEpisodeDetail{}, err
 			}
 			prevSceneID = shot.SceneAssetID
+			prevSceneText = curSceneText
 		}
 	}
 
@@ -2579,6 +2610,233 @@ type dramaScriptPlan struct {
 	Shots []dramaScriptShot `json:"shots"`
 }
 
+func dramaVoiceInstructionsSpeedChanged(a, b string) bool {
+	sa, oka := dramaParseSpeedTag(a)
+	sb, okb := dramaParseSpeedTag(b)
+	if oka != okb {
+		return true
+	}
+	return oka && math.Abs(sa-sb) > 1e-6
+}
+
+var dramaWearPrefixRe = regexp.MustCompile(`^(身穿|穿着|身着|穿戴|披挂)`)
+
+// dramaMineVisualLockFromShots 从本集分镜画面提示词中挖掘某角色具体的五官/发型/服装描述分句（纯函数）。
+// 遵循中文「主语承前省略」：只要句号大句主语是该角色，句内后续逗号子句（如「束发木簪」「右眉尾有浅疤」）共享主语，按子句提取纯外观。
+func dramaMineVisualLockFromShots(charName string, shots []dramaScriptShot) string {
+	alias := dramaAssetShortAlias(charName)
+	canonical := dramaAssetCanonicalName(charName)
+	canonPart := strings.TrimSpace(strings.Split(charName, "（")[0])
+	picked := []string{}
+	pickedSet := map[string]bool{}
+	totalRunes := 0
+	names := []string{}
+	for _, n := range []string{canonical, canonPart, alias} {
+		if len([]rune(strings.TrimSpace(n))) >= 2 {
+			names = append(names, strings.TrimSpace(n))
+		}
+	}
+	for _, s := range shots {
+		for _, prompt := range []string{s.KeyframePrompt, s.VisualPrompt} {
+			cleanPrompt := stripDramaSpeechQuotes(prompt)
+			for _, sent := range strings.FieldsFunc(cleanPrompt, func(r rune) bool { return strings.ContainsRune("。；;！？!?\n", r) }) {
+				hit := false
+				for _, n := range names {
+					if strings.Contains(sent, n) {
+						hit = true
+						break
+					}
+				}
+				if !hit {
+					continue
+				}
+				body := sent
+				for _, n := range names {
+					body = strings.ReplaceAll(body, n, "，")
+				}
+				for _, rawSub := range strings.FieldsFunc(body, func(r rune) bool { return strings.ContainsRune("，,、：: \t", r) }) {
+					sub := strings.TrimSpace(rawSub)
+					if sub == "" {
+						continue
+					}
+					// 瞬时动作/场面分句不是外观（即使含「石阶/台」等场景词）
+					if containsDramaAny(sub, "看着", "看向", "站在", "站到", "走到", "冲", "跑", "转身", "抬头", "低头", "握紧", "挥", "刺", "砍", "踢", "跳", "围观", "站定", "围在", "身后", "前方", "镜头", "特写", "全景", "中景", "近景", "远景") {
+						continue
+					}
+					sub = strings.TrimLeft(sub, " ，、的")
+					sub = strings.TrimSpace(dramaWearPrefixRe.ReplaceAllString(sub, ""))
+					cleaned := dramaCleanVisualLock(sub, model.DramaAssetKindCharacter, "")
+					if cleaned == "" {
+						continue
+					}
+					for _, c := range strings.FieldsFunc(cleaned, func(r rune) bool { return strings.ContainsRune("，,、。；;", r) }) {
+						c = strings.TrimSpace(strings.Trim(c, "，,、。"))
+						c = dramaWearPrefixRe.ReplaceAllString(c, "")
+						n := len([]rune(c))
+						if n < 2 || n > 28 {
+							continue
+						}
+						if !dramaClauseIsVisual(c) {
+							continue
+						}
+						if pickedSet[c] || totalRunes+n+1 > 84 {
+							continue
+						}
+						pickedSet[c] = true
+						picked = append(picked, c)
+						totalRunes += n + 1
+					}
+					if len(picked) >= 4 || totalRunes >= 68 {
+						break
+					}
+				}
+				if len(picked) >= 4 || totalRunes >= 68 {
+					break
+				}
+			}
+			if len(picked) >= 4 || totalRunes >= 68 {
+				break
+			}
+		}
+		if len(picked) >= 4 || totalRunes >= 68 {
+			break
+		}
+	}
+	out := strings.Join(picked, "，")
+	if dramaCharacterNeedsVisualLock(model.DramaAsset{Kind: model.DramaAssetKindCharacter, LockPrompt: out, Description: " "}) {
+		return ""
+	}
+	return out
+}
+func parseDramaVisualLockMap(raw string) map[string]string {
+	out := map[string]string{}
+	objText, ok := extractFirstJSONObject(raw)
+	if !ok {
+		return out
+	}
+	var payload struct {
+		Items []struct {
+			Name       string `json:"name"`
+			LockPrompt string `json:"lockPrompt"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(objText), &payload); err != nil {
+		return out
+	}
+	for _, it := range payload.Items {
+		name := strings.TrimSpace(it.Name)
+		lp := dramaCleanVisualLock(it.LockPrompt, model.DramaAssetKindCharacter, "")
+		if name == "" || lp == "" || dramaHanOnlyCount(lp) < 8 {
+			continue
+		}
+		if containsDramaAny(lp, "性格", "身份", "弧光", "命运", "内心", "宿敌", "天才", "护道", "定位") {
+			continue
+		}
+		cand := strings.TrimRight(truncateAgentRunes(lp, 120), "。；;")
+		if dramaCharacterNeedsVisualLock(model.DramaAsset{Kind: model.DramaAssetKindCharacter, LockPrompt: cand, Description: " "}) {
+			continue
+		}
+		out[name] = cand
+		if cn := dramaAssetShortAlias(name); cn != "" {
+			if _, exists := out[cn]; !exists {
+				out[cn] = cand
+			}
+		}
+	}
+	return out
+}
+
+func ensureDramaVisualLocksForUnanchoredCharacters(ctx context.Context, user model.AuthUser, textModel string, project model.DramaProject, script string, shots []dramaScriptShot, registerAsset func(model.DramaAsset)) {
+	allAssets, err := repository.ListDramaAssets(user.OrganizationID, project.ID)
+	if err != nil {
+		return
+	}
+	targets := []model.DramaAsset{}
+	for _, a := range allAssets {
+		if a.Kind != model.DramaAssetKindCharacter || a.Locked || a.ImageStorageKey != "" {
+			continue
+		}
+		if dramaCharacterNeedsVisualLock(a) {
+			targets = append(targets, a)
+		}
+	}
+	if len(targets) == 0 {
+		return
+	}
+	llmBriefs := []string{}
+	for _, a := range targets {
+		mined := dramaMineVisualLockFromShots(a.Name, shots)
+		if mined != "" {
+			a.LockPrompt = mined
+			a.UpdatedAt = now()
+			if err := repository.SaveDramaAsset(a, a.UpdatedAt); err == nil {
+				registerAsset(a)
+			}
+			continue
+		}
+		bio := dramaStripMemoryAndRelationClauses(a.Description)
+		if len([]rune(bio)) > 260 {
+			bio = string([]rune(bio)[:260])
+		}
+		llmBriefs = append(llmBriefs, fmt.Sprintf("- 姓名：%s（身份背景参考：%s）", a.Name, bio))
+	}
+	if len(llmBriefs) == 0 || strings.TrimSpace(textModel) == "" {
+		return
+	}
+	scriptSnippet := script
+	if len([]rune(scriptSnippet)) > 2400 {
+		scriptSnippet = string([]rune(scriptSnippet)[:2400])
+	}
+	kfBriefs := []string{}
+	for i, s := range shots {
+		if i >= 14 {
+			break
+		}
+		if s.KeyframePrompt != "" {
+			kfBriefs = append(kfBriefs, fmt.Sprintf("镜%d: %s", i+1, truncateAgentRunes(stripDramaSpeechQuotes(s.KeyframePrompt), 90)))
+		}
+	}
+	sysPrompt := `你是影视角色服装造型指导。任务：为给定角色各写一条 30–60 个汉字的**纯视觉定妆外观锁词**。
+硬性要求：
+1. 只写肉眼可见的外观：年龄感、脸型/五官特征、发型与发色、固定服装款式+材质+具体颜色、腰带/靴/固定配饰（不写字手持武器、不写台词、不写剧情事件）。
+2. 严禁写性格、身份标签、命运、人物弧光、关系词（严禁出现“天才/废柴/宿敌/护道人/内心/性格/身份与定位”等词）。
+3. 不同角色的服装主色、款式与发型必须明显可区分，并贴合故事世界观与剧本提及的服饰线索（如白衣、灰布短打、白须道袍等）。
+4. 只输出一个 JSON 对象：{"items":[{"name":"角色原名","lockPrompt":"纯外观锁词"}]}，name 必须与输入原名完全一致，不要输出多余解释。`
+	userPrompt := fmt.Sprintf("剧目：%s\n画风：%s\n世界观：%s\n待补角色：\n%s\n剧本服饰线索（节选）：\n%s\n分镜画面已有描述参考：\n%s",
+		project.Title, firstPricingNonEmpty(project.StylePrompt, "国漫番剧质感"), truncateAgentRunes(project.WorldSummary, 300),
+		strings.Join(llmBriefs, "\n"), scriptSnippet, strings.Join(kfBriefs, "\n"))
+	llmCtx, cancel := context.WithTimeout(ctx, 75*time.Second)
+	defer cancel()
+	raw, callErr := callDramaTextLLM(llmCtx, user, textModel, sysPrompt, userPrompt, "drama-visual-lock:"+project.ID+":"+newID("vl"))
+	if callErr != nil {
+		logWorkerError("drama_visual_lock", "synthesize_failed", callErr, "project_id", project.ID)
+		return
+	}
+	parsedLocks := parseDramaVisualLockMap(raw)
+	freshAll, listErr := repository.ListDramaAssets(user.OrganizationID, project.ID)
+	if listErr != nil {
+		return
+	}
+	for _, a := range freshAll {
+		if a.Kind != model.DramaAssetKindCharacter || a.Locked || a.ImageStorageKey != "" || !dramaCharacterNeedsVisualLock(a) {
+			continue
+		}
+		lp := ""
+		if v, ok := parsedLocks[a.Name]; ok {
+			lp = v
+		} else if v, ok := parsedLocks[dramaAssetShortAlias(a.Name)]; ok {
+			lp = v
+		}
+		if lp == "" {
+			continue
+		}
+		a.LockPrompt = lp
+		a.UpdatedAt = now()
+		if err := repository.SaveDramaAsset(a, a.UpdatedAt); err == nil {
+			registerAsset(a)
+		}
+	}
+}
 func decodeDramaScriptPlan(raw string) (dramaScriptPlan, error) {
 	objText, ok := extractFirstJSONObject(raw)
 	if !ok {

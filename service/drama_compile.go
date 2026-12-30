@@ -337,11 +337,11 @@ func isNonHumanCreatureAsset(asset model.DramaAsset) bool {
 	if containsDramaAny(text, humanMarks...) {
 		return false
 	}
-	if containsDramaAny(asset.Name+" "+asset.LockPrompt, "野猪", "灰狼", "野狼", "恶狼", "狼王", "头狼", "猛虎", "黑熊", "狮王", "黑豹", "巨蟒", "蟒蛇", "灵狐", "白狐", "狐妖", "灵兽", "妖兽", "凶兽", "异兽", "神兽", "凶彘", "黑狗", "老黄狗", "兽群") {
+	if containsDramaAny(asset.Name+" "+asset.LockPrompt, "野猪", "灰狼", "野狼", "恶狼", "狼王", "头狼", "猛虎", "黑熊", "狮王", "黑豹", "巨蟒", "蟒蛇", "灵狐", "白狐", "狐妖", "灵兽", "妖兽", "凶兽", "异兽", "神兽", "凶彘", "黑狗", "老黄狗", "兽群", "猛兽") {
 		return true
 	}
-	trimmedName := strings.TrimSpace(dramaAssetShortAlias(asset.Name))
-	return len([]rune(trimmedName)) == 1 && strings.ContainsRune("狼虎熊豹狮鹰蛇龙", rune(trimmedName[0]))
+	nameRunes := []rune(strings.TrimSpace(dramaAssetShortAlias(asset.Name)))
+	return len(nameRunes) == 1 && strings.ContainsRune("狼虎熊豹狮鹰蛇龙犬", nameRunes[0])
 }
 
 func compileDramaAssetImagePrompt(project model.DramaProject, asset model.DramaAsset) string {

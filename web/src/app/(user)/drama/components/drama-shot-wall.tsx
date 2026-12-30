@@ -124,11 +124,7 @@ export function DramaShotWall({ shots, episodeScript, paceStyle, voiceMode, aspe
                         type={summary.scriptErrorCount > 0 ? "error" : "info"}
                         showIcon
                         className="!py-2"
-                        message={
-                            <span className="text-xs font-medium">
-                                {summary.scriptErrorCount > 0 ? `剧本保真硬伤与整集提示（${summary.episodeNotes.length}）` : `导演整集提示（${summary.episodeNotes.length}）`}
-                            </span>
-                        }
+                        message={<span className="text-xs font-medium">{summary.scriptErrorCount > 0 ? `剧本保真硬伤与整集提示（${summary.episodeNotes.length}）` : `导演整集提示（${summary.episodeNotes.length}）`}</span>}
                         description={
                             <ul className="m-0 flex list-disc flex-col gap-1 pl-4 text-xs leading-relaxed text-muted-foreground">
                                 {summary.episodeNotes.map((note, idx) => (

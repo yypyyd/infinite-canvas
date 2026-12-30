@@ -241,9 +241,53 @@ func normalizeDramaPlanDurations(p *dramaScriptPlan, paceStyle string) {
 	}
 }
 
-var dramaOffscreenVoiceClausePattern = regexp.MustCompile(`画外[^，。；\n]{0,12}`)
+var dramaOffscreenVoiceClausePattern = regexp.MustCompile(`(?:画外|场外)[^，。；\n]{0,14}`)
 
-// dramaSpeakerDepictedInPrompt 判断画面提示词里是否真的把说话人本人画在镜头内（排除「画外传来某某的声音」等纯声音提及）。
+var dramaEveryoneSilentRe = regexp.MustCompile(`都不开口|均不开口|都不说话|始终闭口|始终闭唇|全程紧闭|全程闭唇|嘴唇紧闭不说话|没人开口`)
+
+var dramaSoundEventNouns = []string{
+	"声音", "唱名声", "唱名", "判断声", "话音", "嗓音", "笑声", "喊声", "喊话声", "说笑声",
+	"喝骂声", "怒喝声", "呵斥声", "呼喊声", "吆喝声", "说话声", "低语声", "嘶吼声", "惊呼声", "怒吼声", "歌声", "哭声", "叫骂声",
+}
+
+var dramaVisibleSpeechCues = []string{"开口", "张口", "张嘴", "嘴唇动", "唇形", "对口型", "贴着嘴唇"}
+
+// dramaStripSoundOnlyClauses 按逗号/句号切子句，剔除仅描述某角色声音传来/响起的子句（如「孟苍的场外判断声响起」「执事的唱名声传遍擂台」），
+// 保留真正描写该角色入画动作或张嘴表演的子句。
+func dramaStripSoundOnlyClauses(text, name string) string {
+	clauses := strings.FieldsFunc(text, func(r rune) bool { return r == '，' || r == ',' || r == '。' || r == '；' || r == ';' || r == '\n' })
+	kept := make([]string, 0, len(clauses))
+	for _, c := range clauses {
+		c = strings.TrimSpace(c)
+		if c == "" {
+			continue
+		}
+		hasSoundNoun := false
+		for _, n := range dramaSoundEventNouns {
+			if strings.Contains(c, n) {
+				hasSoundNoun = true
+				break
+			}
+		}
+		hasVisible := false
+		for _, v := range dramaVisibleSpeechCues {
+			if strings.Contains(c, v) {
+				hasVisible = true
+				break
+			}
+		}
+		if hasSoundNoun && !hasVisible {
+			// 子句与该角色声音相关（名字在子句内或子句本身以「场外/画外/传来…声」开头）则视为纯声音提及
+			if strings.Contains(c, name) || strings.HasPrefix(c, "场外") || strings.HasPrefix(c, "画外") || strings.HasPrefix(c, "耳边") || strings.HasPrefix(c, "远处传来") {
+				continue
+			}
+		}
+		kept = append(kept, c)
+	}
+	return strings.Join(kept, "，")
+}
+
+// dramaSpeakerDepictedInPrompt 判断画面提示词里是否真的把说话人本人画在镜头内（排除「画外传来某某的声音」「某某的唱名声响起」等纯声音提及）。
 func dramaSpeakerDepictedInPrompt(speaker string, prompts ...string) bool {
 	sp := strings.TrimSpace(speaker)
 	if sp == "" || sp == "旁白" {
@@ -251,9 +295,13 @@ func dramaSpeakerDepictedInPrompt(speaker string, prompts ...string) bool {
 	}
 	short := strings.TrimSpace(dramaAssetShortAlias(sp))
 	for _, p := range prompts {
-		t := dramaOffscreenVoiceClausePattern.ReplaceAllString(p, "")
+		t := dramaStripSoundOnlyClauses(p, sp)
+		if short != "" && short != sp {
+			t = dramaStripSoundOnlyClauses(t, short)
+		}
+		t = dramaOffscreenVoiceClausePattern.ReplaceAllString(t, "")
 		t = strings.NewReplacer(
-			sp+"的声音", "", sp+"的旁白", "", sp+"的声音在", "",
+			sp+"的声音", "", sp+"的旁白", "",
 			short+"的声音", "", short+"的旁白", "",
 		).Replace(t)
 		if strings.Contains(t, sp) {
@@ -264,6 +312,19 @@ func dramaSpeakerDepictedInPrompt(speaker string, prompts ...string) bool {
 		}
 	}
 	return false
+}
+
+func dramaPromptMentionsName(prompt, name string) bool {
+	p := strings.TrimSpace(prompt)
+	n := strings.TrimSpace(name)
+	if p == "" || n == "" {
+		return false
+	}
+	if strings.Contains(p, n) {
+		return true
+	}
+	short := strings.TrimSpace(dramaAssetShortAlias(n))
+	return short != "" && short != n && len([]rune(short)) >= 2 && strings.Contains(p, short)
 }
 
 // dramaSpeakerDepictedOnScreen 说话人是否在镜头出镜名单或画面提示词里明确出镜（用于区分「内心独白出镜」与「纯画外旁白」）。
@@ -394,6 +455,7 @@ func dramaStripHanSpanFromText(text, dropHan string) string {
 }
 
 var dramaDanglingEndRunes = "的把让被在对与和是了着将向从而但及"
+var dramaAvoidSplitWordSet = map[string]bool{"出去": true, "进来": true, "下来": true, "起来": true, "过去": true, "出来": true, "回去": true, "听见": true, "看到": true, "知道": true, "说话": true, "时候": true, "心里": true, "自己": true, "什么": true, "怎么": true, "这个": true, "已经": true, "现在": true, "还是": true, "就是": true, "因为": true, "所以": true, "如果": true, "但是": true, "而且": true, "突然": true, "直接": true, "终于": true, "根本": true, "一点": true, "一下": true}
 
 func dramaAvoidFunctionWordCut(r []rune, cut int) int {
 	if len(r) < 4 {
@@ -486,53 +548,159 @@ func dramaBigramRecallSet(target, corpus string) float64 {
 	return float64(hit) / float64(len(seen))
 }
 
-// dramaChunkScriptDialogueVerbatim 将超长台词按原文字符边界切成若干段：拼接所有段与原文逐字 100% 一致（含标点），每段汉字数不超 limit。
+// dramaChunkScriptDialogueVerbatim 将超长台词按原文字符边界切成若干段：拼接所有段与原文逐字 100% 一致（含标点）。
+// 逐镜 TTS 需要自然气口：优先在标点之后切（不在「说起话来|却慢条斯理」这类分句中间硬砍），同时让各段字数尽量均衡（避免 22+5 头重脚轻）。
 func dramaChunkScriptDialogueVerbatim(text string, limit int) []string {
 	trimmed := strings.TrimSpace(text)
 	r := []rune(trimmed)
 	if limit <= 0 || dramaHanOnlyCount(trimmed) <= limit {
 		return []string{trimmed}
 	}
-	chunks := []string{}
-	start := 0
-	for start < len(r) {
-		han := 0
-		end := start
-		for end < len(r) {
-			if isHanRune(r[end]) {
-				if han+1 > limit {
-					break
+	isPunct := func(ch rune) bool { return strings.ContainsRune("，,。！？!?；;、：:…", ch) }
+	hanPrefix := make([]int, len(r)+1)
+	cuts := []int{}
+	for i, ch := range r {
+		hanPrefix[i+1] = hanPrefix[i]
+		if isHanRune(ch) {
+			hanPrefix[i+1]++
+		}
+		if isPunct(ch) {
+			// 连续标点（如？！、……）只在整串标点后作为气口
+			if i+1 >= len(r) || !isPunct(r[i+1]) {
+				cuts = append(cuts, i+1)
+			}
+		}
+	}
+	totalHan := hanPrefix[len(r)]
+	if totalHan == 0 {
+		return []string{trimmed}
+	}
+
+	// DP 最小代价分段：严格保证每段汉字数 <= limit（不触发 lint 超限 LLM 返工），优先标点气口、少切、字数均衡
+	segCount := (totalHan + limit - 1) / limit
+	targetAvg := float64(totalHan) / float64(max(1, segCount))
+	const inf = math.MaxFloat64
+	n := len(r)
+	dp := make([]float64, n+1)
+	prev := make([]int, n+1)
+	for i := range dp {
+		dp[i] = inf
+		prev[i] = -1
+	}
+	dp[0] = 0
+	cutSet := map[int]bool{}
+	for _, c := range cuts {
+		cutSet[c] = true
+	}
+	isDangling := func(ch rune) bool { return strings.ContainsRune(dramaDanglingEndRunes, ch) }
+	for start := 0; start < n; start++ {
+		if dp[start] == inf {
+			continue
+		}
+		ends := []int{}
+		bestHard := -1
+		for _, c := range cuts {
+			if c <= start {
+				continue
+			}
+			h := hanPrefix[c] - hanPrefix[start]
+			if h > limit {
+				break
+			}
+			if h >= 2 || c == n {
+				ends = append(ends, c)
+			}
+		}
+		for i := start + 1; i <= n; i++ {
+			if hanPrefix[i]-hanPrefix[start] > limit {
+				break
+			}
+			bestHard = i
+		}
+		if bestHard > start {
+			hEnd := bestHard
+			for hEnd < n && isPunct(r[hEnd]) {
+				hEnd++
+			}
+			if hEnd < n && !cutSet[hEnd] {
+				adj := start + dramaAvoidFunctionWordCut(r[start:hEnd], hEnd-start)
+				// 退避后仍不超汉字上限才采用（避免调整位置带来重复子串）
+				if adj > start && hanPrefix[adj]-hanPrefix[start] <= limit {
+					hEnd = adj
 				}
-				han++
 			}
-			end++
-		}
-		if end < len(r) {
-			// 尽量把紧随其后的标点收进本段（标点不计汉字），避免出现纯标点下一段
-			for end < len(r) && strings.ContainsRune("，,。！？!?；;、", r[end]) {
-				end++
+			if hEnd > start {
+				exists := false
+				for _, e := range ends {
+					if e == hEnd {
+						exists = true
+						break
+					}
+				}
+				if !exists {
+					ends = append(ends, hEnd)
+				}
 			}
-			cutR := r[start:end]
-			local := dramaAvoidFunctionWordCut(cutR, len(cutR))
-			end = start + local
 		}
-		if end <= start {
-			end = min(len(r), start+1)
+		for _, end := range ends {
+			h := hanPrefix[end] - hanPrefix[start]
+			if h <= 0 || h > limit {
+				continue
+			}
+			punctCut := cutSet[end] || end == n
+			pen := 3.0 // 每多切一段的固定成本
+			if punctCut {
+				// 优先句号/感叹号/问号等完整语气收尾，其次逗号/顿号气口
+				lastCh := r[end-1]
+				if !strings.ContainsRune("。！？!?…", lastCh) && end < n {
+					pen += 0.4
+				}
+			} else {
+				pen += 18.0 // 无标点硬切重罚，仅在无可用气口组合时兜底
+				if end > 0 && end < n && dramaAvoidSplitWordSet[string(r[end-1:end+1])] {
+					pen += 12.0 // 避免从「出去/起来/听见」等高频双字词中间劈开
+				}
+			}
+			diff := float64(h) - targetAvg
+			pen += 0.35 * diff * diff / max(4.0, targetAvg)
+			if h < 4 && end != n {
+				pen += float64(4-h) * 8.0 // 避免 1–3 字极短碎段
+			}
+			if isDangling(r[end-1]) {
+				pen += 30.0
+			}
+			if end < n && isDangling(r[end]) {
+				pen += 8.0
+			}
+			cand := dp[start] + pen
+			if cand < dp[end]-1e-9 {
+				dp[end] = cand
+				prev[end] = start
+			}
 		}
-		chunks = append(chunks, string(r[start:end]))
-		start = end
 	}
-	// 合并尾部因虚词回退产生的过短碎段（若合并后不超限）
-	if len(chunks) >= 2 {
-		last := chunks[len(chunks)-1]
-		if dramaHanOnlyCount(last) <= 2 {
-			merged := chunks[len(chunks)-2] + last
-			if dramaHanOnlyCount(merged) <= limit {
-				chunks = append(chunks[:len(chunks)-2], merged)
+	if prev[n] < 0 {
+		// 理论不可达（bestHard 恒有解），防御性退回纯字数切
+		out := []string{}
+		for s := 0; s < n; {
+			h, e := 0, s
+			for e < n && h < limit {
+				if isHanRune(r[e]) {
+					h++
+				}
+				e++
 			}
+			out = append(out, string(r[s:e]))
+			s = e
 		}
+		return out
 	}
-	return chunks
+	parts := []string{}
+	for cur := n; cur > 0; cur = prev[cur] {
+		parts = append(parts, string(r[prev[cur]:cur]))
+	}
+	slices.Reverse(parts)
+	return parts
 }
 
 func dramaSpeakerSameCharacter(a, b string) bool {
@@ -766,6 +934,172 @@ func (c *dramaScriptAlignContext) charKnown(n string) bool {
 	return c.isKnownChar(n) || c.isKnownChar(dramaAssetShortAlias(n))
 }
 
+// dramaStripCrossSceneLeakedCharacters 清洗大模型拆镜把「其他场次才登场的角色」幻觉写进本场镜头提示词与出镜名单的问题。
+// 判定条件刻意保守：该角色在剧本其它场有台词、在本场所有原始剧本行（含动作描述与台词正文）中均未被提及。
+// 清洗时从首帧/视频提示词中彻底移除其姓名子句（不写「不要出现X」等否定提示，避免生图模型被角色名 token 反向诱导）。
+func dramaStripCrossSceneLeakedCharacters(p *dramaScriptPlan, script string, rawLines []dramaScriptLine) {
+	if p == nil || len(p.Shots) == 0 || len(rawLines) == 0 {
+		return
+	}
+	sceneOrder := []string{}
+	sceneRaw := map[string][]string{}
+	curScene := ""
+	for _, rawLine := range strings.Split(script, "\n") {
+		ln := strings.TrimSpace(rawLine)
+		if ln == "" || strings.HasPrefix(ln, "#") {
+			continue
+		}
+		if strings.HasPrefix(ln, "【") {
+			if m := dramaBracketScenePattern.FindStringSubmatch(ln); m != nil {
+				curScene = strings.TrimSpace(m[1])
+				if _, ok := sceneRaw[curScene]; !ok {
+					sceneOrder = append(sceneOrder, curScene)
+					sceneRaw[curScene] = []string{}
+				}
+			}
+			continue
+		}
+		if m := dramaBracketLinePattern.FindStringSubmatch(ln); m == nil {
+			if sepIdx := strings.IndexAny(ln, "：:"); sepIdx > 0 {
+				speaker := strings.TrimSpace(ln[:sepIdx])
+				if speaker == "场景" {
+					body := strings.TrimSpace(ln[sepIdx+1:])
+					curScene = body
+					if _, ok := sceneRaw[curScene]; !ok {
+						sceneOrder = append(sceneOrder, curScene)
+						sceneRaw[curScene] = []string{}
+					}
+					continue
+				}
+			}
+		}
+		if curScene != "" {
+			if _, ok := sceneRaw[curScene]; !ok {
+				sceneOrder = append(sceneOrder, curScene)
+			}
+			sceneRaw[curScene] = append(sceneRaw[curScene], ln)
+		}
+	}
+	if len(sceneOrder) < 2 {
+		return // 单场剧本不存在跨场串人
+	}
+	speakerSet := map[string]bool{}
+	speakers := []string{}
+	for _, l := range rawLines {
+		sp := strings.TrimSpace(l.Speaker)
+		if sp == "" || dramaIsNonCharacterSpeakerLabel(sp) || len([]rune(sp)) < 2 || speakerSet[sp] {
+			continue
+		}
+		speakerSet[sp] = true
+		speakers = append(speakers, sp)
+	}
+
+	stripPromptNames := func(prompt string, banned map[string]bool, keepNames []string) string {
+		p := strings.TrimSpace(prompt)
+		if p == "" || len(banned) == 0 {
+			return p
+		}
+		trailStop := strings.HasSuffix(p, "。")
+		clauses := strings.Split(strings.TrimRight(p, "。"), "，")
+		outCl := []string{}
+		for _, cl := range clauses {
+			cl = strings.TrimSpace(cl)
+			if cl == "" {
+				continue
+			}
+			hit := false
+			for bn := range banned {
+				if strings.Contains(cl, bn) {
+					hit = true
+					break
+				}
+			}
+			if !hit {
+				outCl = append(outCl, cl)
+				continue
+			}
+			hasOther := false
+			for _, kn := range keepNames {
+				if kn != "" && !banned[kn] && strings.Contains(cl, kn) {
+					hasOther = true
+					break
+				}
+			}
+			if !hasOther {
+				continue // 纯泄露角色描述子句：整句剥离，避免残留无主语半句
+			}
+			for bn := range banned {
+				cl = strings.ReplaceAll(cl, bn, "")
+			}
+			cl = strings.NewReplacer("与，", "，", "、，", "，", "和，", "，", "与。", "。", "、。", "。", "和。", "。", "与", "", "和", "").Replace(cl)
+			cl = strings.Trim(cl, "，、与和 ")
+			if cl != "" {
+				outCl = append(outCl, cl)
+			}
+		}
+		res := strings.Join(outCl, "，")
+		if res != "" && trailStop {
+			res += "。"
+		}
+		return res
+	}
+
+	for i := range p.Shots {
+		s := &p.Shots[i]
+		scName := strings.TrimSpace(s.SceneName)
+		if scName == "" {
+			continue
+		}
+		matchedScenes := []string{}
+		for _, k := range sceneOrder {
+			if k == scName || (len([]rune(k)) >= 2 && strings.Contains(scName, k)) || (len([]rune(scName)) >= 2 && strings.Contains(k, scName)) {
+				matchedScenes = append(matchedScenes, k)
+			}
+		}
+		if len(matchedScenes) == 0 {
+			continue
+		}
+		rawText := strings.Join(sceneRaw[matchedScenes[0]], "\n")
+		if len(matchedScenes) > 1 {
+			parts := make([]string, 0, len(matchedScenes))
+			for _, k := range matchedScenes {
+				parts = append(parts, strings.Join(sceneRaw[k], "\n"))
+			}
+			rawText = strings.Join(parts, "\n")
+		}
+		banned := map[string]bool{}
+		for _, sp := range speakers {
+			if sp == s.SpeakerName {
+				continue
+			}
+			if !strings.Contains(rawText, sp) {
+				// 只剥离画面提示/名单，不动该镜头自身的台词文本（Dialogue 由逐字对齐保证）
+				if slices.Contains(s.CharacterNames, sp) || strings.Contains(s.KeyframePrompt, sp) || strings.Contains(s.VisualPrompt, sp) {
+					banned[sp] = true
+				}
+			}
+		}
+		if len(banned) == 0 {
+			continue
+		}
+		newChars := make([]string, 0, len(s.CharacterNames))
+		for _, cn := range s.CharacterNames {
+			if !banned[cn] {
+				newChars = append(newChars, cn)
+			}
+		}
+		s.CharacterNames = newChars
+		s.KeyframePrompt = stripPromptNames(s.KeyframePrompt, banned, newChars)
+		s.VisualPrompt = stripPromptNames(s.VisualPrompt, banned, newChars)
+		if strings.TrimSpace(s.KeyframePrompt) == "" {
+			if len(newChars) > 0 {
+				s.KeyframePrompt = scName + "场景画面，" + strings.Join(newChars, "、") + "自然入画"
+			} else {
+				s.KeyframePrompt = scName + "场景环境定场画面"
+			}
+		}
+	}
+}
 func (c *dramaScriptAlignContext) modeAndSpeaker(line dramaScriptLine, matchedShot *dramaScriptShot) (mode, speakerName string) {
 	speaker := strings.TrimSpace(line.Speaker)
 	if speaker == "旁白" || speaker == "" {
@@ -849,35 +1183,27 @@ func (c *dramaScriptAlignContext) pickSceneForLine(line dramaScriptLine, refScen
 
 func (c *dramaScriptAlignContext) buildShotFromLine(line dramaScriptLine, scene string, prevOutScene string, chars []string, dialogueChunk string) dramaScriptShot {
 	mode, speakerName := c.modeAndSpeaker(line, nil)
-	limit := c.spec.MaxOnscreenChars
-	if mode == "voiceover" {
-		limit = c.spec.MaxVoiceoverChars
-	}
-	chunks := dramaChunkScriptDialogueVerbatim(dialogueChunk, limit)
-	firstChunk := chunks[0]
-	if speakerName != "" && mode == "voiceover" && !slices.Contains(chars, speakerName) {
-		// VO 说话人不强行塞进出镜名单
-	}
 	if mode == "onscreen" {
 		if speakerName == "" {
 			speakerName = line.Speaker
 		}
 		if !slices.Contains(chars, speakerName) {
-			chars = []string{speakerName}
+			chars = append([]string{speakerName}, chars...)
 		}
-	} else {
-		chars = filterCharsExcludingSpeaker(chars, speakerName)
+		// 首片同样给具体构图与微表情/手势动作，不用「面向对话对象自然开口说话」同质模板；ci=0 保证首片拍说话人本人而非反应镜
+		sh := c.buildOnscreenContinuation(line, dramaScriptShot{SceneName: scene, ShotSize: "近景", LightingNote: ""}, speakerName, chars, dialogueChunk, 0, c.paceStyle)
+		sh.ContinueFromPrev = false
+		sh.BeatTag = "原句保真"
+		return sh
 	}
+	limit := c.spec.MaxVoiceoverChars
+	chunks := dramaChunkScriptDialogueVerbatim(dialogueChunk, limit)
+	firstChunk := chunks[0]
+	chars = filterCharsExcludingSpeaker(chars, speakerName)
 	samePrev := prevOutScene != "" && scene != "" && prevOutScene == scene
 	subj := strings.Join(filterCharsExcludingSpeaker(chars, speakerName), "、")
 	var kf, vp, size, staging, endState string
-	if mode == "onscreen" {
-		kf = truncateAgentRunes(scene+"，"+speakerName+"居于画面主体，张口说话的自然神情，眼神清晰看向对话对象", 85)
-		vp = speakerName + "面向对话对象自然开口说话，唇部开合清晰贴合台词，神态随语义自然变化，背景人物安静不抢戏，镜头平稳。"
-		size = "近景"
-		staging = speakerName + "居中面向对话方向，其余入画人物分立两侧不遮挡"
-		endState = speakerName + "说完台词后保持面向对话对象的收势姿态"
-	} else if !samePrev {
+	if !samePrev {
 		if subj != "" {
 			kf = truncateAgentRunes(scene+"定场起幅，"+subj+"按本场方位分立就位，保持戒备对峙的起势姿态，衣摆自然轻拂", 85)
 			vp = scene + "定场展开：光线与微尘自然浮动，" + subj + "保持静态戒备站姿，仅呼吸起伏、衣摆轻摆与眼神细微移动，全程嘴唇闭合不说话。"
@@ -939,6 +1265,7 @@ func alignDramaVerbatimScriptLines(p *dramaScriptPlan, script string, isKnownCha
 		return
 	}
 	rawLines := dramaScriptSpokenLines(script)
+	dramaStripCrossSceneLeakedCharacters(p, script, rawLines)
 	lines := []dramaScriptLine{}
 	lineSpeakers := []string{}
 	for _, ln := range rawLines {
@@ -1043,10 +1370,17 @@ func alignDramaVerbatimScriptLines(p *dramaScriptPlan, script string, isKnownCha
 			s.LightingNote = firstNonEmptyLighting(work, prevOutScene, refScene)
 			emit(s, true)
 			for ci := 1; ci < len(chunks); ci++ {
-				cs := ctx.buildShotFromLine(lnCopy, sc, s.SceneName, chars, chunks[ci])
-				cs.Dialogue = chunks[ci]
-				cs.DurationSec = dramaPlannedShotDuration(cs.DurationSec, chunks[ci], cs.DialogueStartSec, paceStyle)
-				cs.ShotSize = sizeAlternateFromPrev(s.ShotSize, ci)
+				cs := s
+				if mode == "onscreen" {
+					cs = ctx.buildOnscreenContinuation(lnCopy, s, s.SpeakerName, chars, chunks[ci], ci, paceStyle)
+				} else {
+					cs.Dialogue = chunks[ci]
+					cs.DialogueStartSec = 0.25
+					cs.ContinueFromPrev = false
+					cs.ShotSize = sizeAlternateFromPrev(s.ShotSize, ci)
+					cs.KeyframePrompt = syncDramaKeyframeSizeText(s.KeyframePrompt, cs.ShotSize)
+					cs.DurationSec = dramaPlannedShotDuration(4, chunks[ci], cs.DialogueStartSec, paceStyle)
+				}
 				emit(cs, true)
 			}
 		}
@@ -1086,6 +1420,19 @@ func alignDramaVerbatimScriptLines(p *dramaScriptPlan, script string, isKnownCha
 			base := work[m.si]
 			mode, speakerName := ctx.modeAndSpeaker(lnCopy, &base)
 			chars := append([]string(nil), base.CharacterNames...)
+			forcedOffscreenVO := false
+			if mode == "onscreen" && speakerName != "" {
+				// 场外唱名/画外判断声但误标 onscreen（说话人不在首帧构图内且画面不含其入画说话，或画面明写全场不开口）：
+				// 归为 voiceover 画外配音，避免台上其他角色被强加张嘴对口型指令、或把场外人物母图塞进首帧。
+				inKP := dramaPromptMentionsName(base.KeyframePrompt, speakerName)
+				depicted := dramaSpeakerDepictedInPrompt(speakerName, base.KeyframePrompt, base.VisualPrompt)
+				allSilent := dramaEveryoneSilentRe.MatchString(base.VisualPrompt + "。" + base.KeyframePrompt)
+				if !inKP && (!depicted || allSilent) {
+					mode = "voiceover"
+					forcedOffscreenVO = true
+					chars = filterCharsExcludingSpeaker(chars, speakerName)
+				}
+			}
 			if mode == "onscreen" {
 				foundSp := false
 				for _, cn := range chars {
@@ -1110,7 +1457,7 @@ func alignDramaVerbatimScriptLines(p *dramaScriptPlan, script string, isKnownCha
 			} else if speakerName != "" {
 				// 内心独白/自述：若原画面本身就把说话人画在镜头里（出镜名单或面部/身体表演描述），保留说话人出镜并锁死不动嘴；
 				// 若画面拍的是他人反应或环境，则说话人保持画外，绝不在同一镜头里又「严禁画进画面」又写他开口说话。
-				speakerShownInVO := dramaSpeakerDepictedOnScreen(speakerName, chars, base.KeyframePrompt, base.VisualPrompt)
+				speakerShownInVO := !forcedOffscreenVO && dramaSpeakerDepictedOnScreen(speakerName, chars, base.KeyframePrompt, base.VisualPrompt)
 				chars = filterCharsExcludingSpeaker(chars, speakerName)
 				if speakerShownInVO {
 					chars = append([]string{speakerName}, chars...)
@@ -1178,11 +1525,11 @@ func alignDramaVerbatimScriptLines(p *dramaScriptPlan, script string, isKnownCha
 					emit(cs, true)
 					continue
 				}
-				cs := ctx.buildShotFromLine(lnCopy, base.SceneName, prevOutScene, chars, chunks[ci])
-				cs.Dialogue = chunks[ci]
-				cs.DurationSec = dramaPlannedShotDuration(cs.DurationSec, chunks[ci], cs.DialogueStartSec, paceStyle)
-				cs.ShotSize = sizeAlternateFromPrev(out[len(out)-1].ShotSize, ci)
-				cs.KeyframePrompt = syncDramaKeyframeSizeText(cs.KeyframePrompt, cs.ShotSize)
+				prevSizeShot := base
+				if len(out) > 0 {
+					prevSizeShot.ShotSize = out[len(out)-1].ShotSize
+				}
+				cs := ctx.buildOnscreenContinuation(lnCopy, prevSizeShot, speakerName, chars, chunks[ci], ci, paceStyle)
 				cs.LightingNote = base.LightingNote
 				emit(cs, true)
 			}
@@ -1273,6 +1620,132 @@ func cleanDramaVisualForRestoredDialogue(vp, speaker string) string {
 		return speaker + "面向对话对象自然开口说话，唇部开合贴合台词，神态自然。"
 	}
 	return vp
+}
+
+// buildOnscreenContinuation 为一句长台词拆出的后续分片生成有上下文、非同质化的分镜：
+// 奇数片且同场有对手角色在场时用 L-cut（画面拍对手闭唇倾听反应、配音继续用原说话人声线），偶数片回到说话人按景别匹配微表情与动作递进。
+func (c *dramaScriptAlignContext) buildOnscreenContinuation(ln dramaScriptLine, base dramaScriptShot, speakerName string, chars []string, chunk string, ci int, paceStyle string) dramaScriptShot {
+	size := sizeAlternateFromPrev(base.ShotSize, ci)
+	startSec := 0.3
+	dur := dramaPlannedShotDuration(0, chunk, startSec, paceStyle)
+	lighting := base.LightingNote
+	sound := "现场环境底噪延续"
+	props := append([]string(nil), base.PropNames...)
+
+	otherChar := ""
+	for _, cn := range filterCharsExcludingSpeaker(chars, speakerName) {
+		if strings.TrimSpace(cn) != "" && !dramaIsNonCharacterSpeakerLabel(cn) {
+			otherChar = strings.TrimSpace(cn)
+			break
+		}
+	}
+	if otherChar == "" {
+		for _, cn := range filterCharsExcludingSpeaker(base.CharacterNames, speakerName) {
+			if strings.TrimSpace(cn) != "" {
+				otherChar = strings.TrimSpace(cn)
+				break
+			}
+		}
+	}
+
+	scene := strings.TrimSpace(base.SceneName)
+	if scene == "" {
+		scene = strings.TrimSpace(ln.Scene)
+	}
+	if scene == "" {
+		scene = "本场场景"
+	}
+
+	// L-cut 听者反应：仅在同名台词拆片且确实有另一名入画角色时使用；prompt 里绝不写说话人名字，避免把说话人又塞回画面
+	if ci%2 == 1 && otherChar != "" && dramaHanOnlyCount(chunk) <= 16 {
+		reSize := size
+		switch dramaNormalizeShotSize(size) {
+		case "大特写", "特写":
+			reSize = "近景"
+		case "中景", "全景", "远景":
+			reSize = "中近景"
+		default:
+			if reSize == "" {
+				reSize = "中近景"
+			}
+		}
+		kf := truncateAgentRunes(scene+"，"+otherChar+"眉眼与面部居画面主体，安静倾听的神情，眼神专注锁住说话方向，双唇紧闭", 85)
+		vp := otherChar + "听着对方话音，眉心微微牵动，目光随字句一瞬不移，呼吸略沉，指尖在袖口边轻轻收紧，全程嘴唇紧闭不开口。"
+		return dramaScriptShot{
+			Title:            fmt.Sprintf("%s话落·%s反应", truncateAgentRunes(speakerName, 4), truncateAgentRunes(otherChar, 4)),
+			SceneName:        scene,
+			CharacterNames:   []string{otherChar},
+			PropNames:        nil,
+			SpeakerName:      speakerName,
+			DialogueMode:     "voiceover",
+			Dialogue:         chunk,
+			DialogueStartSec: 0.2,
+			DurationSec:      dramaPlannedShotDuration(0, chunk, 0.2, paceStyle),
+			ShotSize:         reSize,
+			CameraAngle:      "平视",
+			CameraMove:       "缓推",
+			Staging:          otherChar + "位于画面主体倾听位，胸口朝向说话声来源方向",
+			Performance:      "眉心微蹙，眼神专注跟随话音变化，双唇紧闭",
+			EndState:         otherChar + "保持凝神倾听姿态，呼吸稍顿",
+			ContinueFromPrev: false,
+			SoundDesign:      sound,
+			LightingNote:     lighting,
+			BeatTag:          "对手反应",
+			KeyframePrompt:   kf,
+			VisualPrompt:     vp,
+		}
+	}
+
+	// 说话人继续说的镜头：按景别写具体身体范围、微表情与物理动作，避免多片共用一个「自然开口说话」模板
+	normSize := dramaNormalizeShotSize(size)
+	var kf, vp, endState string
+	if normSize == "特写" || normSize == "大特写" {
+		kf = truncateAgentRunes(scene+"，"+speakerName+"眉心、眼睫与唇角特写，眉心微蹙，目光定定锁住画外正前方，唇线轻启", 85)
+		vp = speakerName + "眉心收紧、下颌微抬，迎着对方视线一字一句把话说定，眼底神色随语气一点点沉下来，额前发丝随呼吸轻拂脸侧。"
+		endState = speakerName + "语毕唇线抿紧，目光依然定住不移"
+	} else {
+		switch (ci / 2) % 3 {
+		case 0:
+			kf = truncateAgentRunes(scene+"，"+speakerName+"肩胸以上居画面主体，身体前倾半分，右手抬至胸前半握，眉峰压低", 85)
+			vp = speakerName + "接住方才话头继续往下说，右手抬起半寸用力一沉强调语气，眉峰微压，袖口随抬腕带起一阵轻风，目光始终钉在对方身上。"
+			endState = speakerName + "手势停在半空收势，话音落定"
+		case 1:
+			kf = truncateAgentRunes(scene+"，"+speakerName+"侧前方半身构图，胸口微侧朝对话方向，下颌收紧，左手按紧腰间器物", 85)
+			vp = speakerName + "侧过肩向前逼半步接着往下说，指节在身侧攥紧，腮帮微咬，眼神从对方脸上扫过带着压不住的急意，衣摆随踏步旋开。"
+			endState = speakerName + "半步踏定，肩头起伏逐渐平复"
+		default:
+			kf = truncateAgentRunes(scene+"，"+speakerName+"半身立于画面三分线处，抬头直视正前方，眉眼展开，手臂自然垂在身侧微张", 85)
+			vp = speakerName + "深吸一口气把后半句稳稳说完，紧锁的眉心略微松开，下颌轻点像是给自己下定论，胸口随长舒一口气沉下去，碎发在光里轻动。"
+			endState = speakerName + "长舒一口气，肩膀微沉定住身形"
+		}
+	}
+	kf = syncDramaKeyframeSizeText(kf, size)
+	if !dramaCharacterListContains(chars, speakerName) {
+		chars = append([]string{speakerName}, chars...)
+	}
+	return dramaScriptShot{
+		Title:            fmt.Sprintf("承接·%s", truncateAgentRunes(speakerName, 6)),
+		SceneName:        scene,
+		CharacterNames:   chars,
+		PropNames:        props,
+		SpeakerName:      speakerName,
+		DialogueMode:     "onscreen",
+		Dialogue:         chunk,
+		DialogueStartSec: startSec,
+		DurationSec:      dur,
+		ShotSize:         size,
+		CameraAngle:      "平视",
+		CameraMove:       "缓推",
+		Staging:          speakerName + "保持本场相对站位与屏幕方向不变，重心随语气微移",
+		Performance:      "眉心与下颌随语气递进收紧，眼神聚焦对方不移开",
+		EndState:         endState,
+		ContinueFromPrev: false,
+		SoundDesign:      sound,
+		LightingNote:     lighting,
+		BeatTag:          "语气递进",
+		KeyframePrompt:   kf,
+		VisualPrompt:     vp,
+	}
 }
 
 func cleanDramaKeyframeForOnscreen(kf, speaker string, chars []string) string {

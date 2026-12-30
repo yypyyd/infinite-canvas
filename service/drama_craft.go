@@ -469,6 +469,38 @@ func dramaAssetRoleText(a model.DramaAsset) string {
 	return firstPricingNonEmpty(a.LockPrompt, a.Description, a.Name)
 }
 
+// dramaPrioritizedShotCharacters 把首帧/视频参考候选角色按「画面 prompt 里是否真具名入画」排序：
+// keyframePrompt 明确具名入画者最优先，其次 visualPrompt 具名入画者；只在名单里挂着但画面写的是「某某的场外唱名声」的角色排到末尾。
+func dramaPrioritizedShotCharacters(shot model.DramaShot, assets map[string]model.DramaAsset) []string {
+	ids := make([]string, 0, len(shot.CharacterAssetIDs))
+	for _, id := range shot.CharacterAssetIDs {
+		if strings.TrimSpace(id) != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	score := func(id string) int {
+		a, ok := assets[id]
+		if !ok {
+			return 0
+		}
+		name := a.Name
+		s := 0
+		if dramaPromptMentionsName(shot.KeyframePrompt, name) {
+			s += 4
+		}
+		if dramaSpeakerDepictedInPrompt(name, shot.VisualPrompt) {
+			s += 2
+		}
+		if id == shot.SpeakerAssetID && !strings.EqualFold(strings.TrimSpace(shot.DialogueMode), "voiceover") && dramaSpeakerDepictedInPrompt(name, shot.KeyframePrompt, shot.VisualPrompt) {
+			s += 1
+		}
+		return s
+	}
+	out := append([]string(nil), ids...)
+	slices.SortStableFunc(out, func(a, b string) int { return score(b) - score(a) })
+	return out
+}
+
 // selectDramaKeyframeImageRefs 按景别选择首帧参考图：特写/近景不挂全景场景母图，防止把特写拉成全景小人。
 func selectDramaKeyframeImageRefs(shot model.DramaShot, assets map[string]model.DramaAsset, maxImages int) []dramaRefEntry {
 	if maxImages <= 0 {
@@ -500,16 +532,7 @@ func selectDramaKeyframeImageRefs(shot model.DramaShot, assets map[string]model.
 		}
 		return base
 	}
-	// 说话人若出镜优先放第一张角色图
-	charOrder := []string{}
-	if slices.Contains(shot.CharacterAssetIDs, shot.SpeakerAssetID) {
-		charOrder = append(charOrder, shot.SpeakerAssetID)
-	}
-	for _, id := range shot.CharacterAssetIDs {
-		if !slices.Contains(charOrder, id) {
-			charOrder = append(charOrder, id)
-		}
-	}
+	charOrder := dramaPrioritizedShotCharacters(shot, assets)
 
 	switch ss {
 	case "大特写", "特写":

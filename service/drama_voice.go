@@ -965,10 +965,31 @@ func applyDramaVoiceCastToSlice(assets []model.DramaAsset, fallbackVoice string)
 			return 1
 		})
 		pick := 0.0
-		for _, cand := range grid {
-			if freeOfUsed(cand, 0.055) {
-				pick = cand
-				break
+		if len(usedSpeeds[fam]) == 0 {
+			for _, cand := range grid {
+				if freeOfUsed(cand, 0.055) {
+					pick = cand
+					break
+				}
+			}
+		} else {
+			// 同底层音色族第 2+ 个角色（上游如 CosyVoice2 只吃 speed）：在自身语义区间内挑与已用值最远的语速点，听感上尽量拉开两人差异
+			bestDist := -1.0
+			bestBaseGap := math.MaxFloat64
+			for _, cand := range grid {
+				if !freeOfUsed(cand, 0.055) {
+					continue
+				}
+				minD := math.MaxFloat64
+				for _, u := range usedSpeeds[fam] {
+					minD = math.Min(minD, math.Abs(u-cand))
+				}
+				baseGap := math.Abs(cand - base)
+				if minD > bestDist+1e-9 || (math.Abs(minD-bestDist) < 1e-9 && baseGap < bestBaseGap) {
+					bestDist = minD
+					bestBaseGap = baseGap
+					pick = cand
+				}
 			}
 		}
 		if pick == 0 {

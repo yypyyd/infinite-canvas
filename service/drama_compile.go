@@ -429,8 +429,9 @@ func collectDramaShotImageRefs(shot model.DramaShot, assets map[string]model.Dra
 		}
 		add(shot.KeyframeStorageKey, "keyframe", role, "首帧")
 	}
-	// 多人镜先保留主体和场景，旁观角色不能挤掉场景图。角色列表由导演按主次排序。
-	characters := shot.CharacterAssetIDs
+	// 多人镜先保留画面真正出现的主体与场景，旁观或画外说话人不能挤掉画面真主角参考图。
+	prioChars := dramaPrioritizedShotCharacters(shot, assets)
+	characters := prioChars
 	if includeKeyframe && len(characters) > 2 {
 		characters = characters[:2]
 	}
@@ -447,7 +448,7 @@ func collectDramaShotImageRefs(shot model.DramaShot, assets map[string]model.Dra
 			add(a.ImageStorageKey, "prop", fmt.Sprintf("道具「%s」外观参考", a.Name), a.Name)
 		}
 	}
-	for _, cid := range shot.CharacterAssetIDs[len(characters):] {
+	for _, cid := range prioChars[len(characters):] {
 		if a, ok := assets[cid]; ok {
 			add(a.ImageStorageKey, "character", fmt.Sprintf("角色「%s」外观参考", a.Name), a.Name)
 		}

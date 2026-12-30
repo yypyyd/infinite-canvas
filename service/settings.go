@@ -1221,6 +1221,8 @@ func validateStorageSetting(setting model.StorageSetting) error {
 	return nil
 }
 
+const defaultReferralRegisterRewardCredits = 20
+
 func normalizeReferralSetting(setting model.ReferralSetting) model.ReferralSetting {
 	if setting.CommissionRate < 0 {
 		setting.CommissionRate = 0
@@ -1231,7 +1233,23 @@ func normalizeReferralSetting(setting model.ReferralSetting) model.ReferralSetti
 	if setting.CommissionRate == 0 {
 		setting.Enabled = false
 	}
+	reward := defaultReferralRegisterRewardCredits
+	if setting.RegisterRewardCredits != nil {
+		reward = *setting.RegisterRewardCredits
+		if reward < 0 {
+			reward = 0
+		}
+	}
+	setting.RegisterRewardCredits = &reward
 	return setting
+}
+
+func referralRegisterRewardCredits(setting model.ReferralSetting) int {
+	normalized := normalizeReferralSetting(setting)
+	if normalized.RegisterRewardCredits == nil {
+		return defaultReferralRegisterRewardCredits
+	}
+	return *normalized.RegisterRewardCredits
 }
 
 func normalizePaymentSetting(setting model.PaymentSetting) model.PaymentSetting {

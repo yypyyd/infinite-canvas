@@ -166,18 +166,34 @@ func createRegisteredUser(user model.User, settings model.Settings, verification
 	organization := model.Organization{ID: organizationID, Name: organizationName + "的企业", Slug: organizationID, Status: "active", Version: 1, CreatedBy: user.ID, CreatedAt: user.CreatedAt, UpdatedAt: user.UpdatedAt}
 	membership := model.OrganizationMember{ID: memberID, OrganizationID: organizationID, UserID: user.ID, Role: model.OrganizationRoleOwner, Version: 1, CreatedAt: user.CreatedAt, UpdatedAt: user.UpdatedAt}
 	audit := newAuditLog(user.ID, organizationID, "organization.create", "organization", organizationID, organization.Name, user.CreatedAt)
-	if reward <= 0 {
-		return repository.CreateVerifiedUserWithCreditLog(user, organization, membership, audit, nil, verificationID, codeHash, now(), emailMaxAttempts, inviterIDs...)
+	var newUserLog *model.CreditLog
+	if reward > 0 {
+		newUserLog = &model.CreditLog{
+			ID:             newID("credit"),
+			UserID:         user.ID,
+			OrganizationID: organizationID,
+			CreditSource:   model.CreditSourcePersonal,
+			Type:           model.CreditLogTypeNewUser,
+			Amount:         reward,
+			Remark:         "新用户注册奖励",
+			CreatedAt:      user.CreatedAt,
+		}
 	}
-	log := &model.CreditLog{
-		ID:        newID("credit"),
-		UserID:    user.ID,
-		Type:      model.CreditLogTypeNewUser,
-		Amount:    reward,
-		Remark:    "新用户注册奖励",
-		CreatedAt: user.CreatedAt,
+	var inviterRewardLog *model.CreditLog
+	if len(inviterIDs) > 0 && inviterIDs[0] != "" {
+		if inviterReward := referralRegisterRewardCredits(settings.Private.Referral); inviterReward > 0 {
+			inviterRewardLog = &model.CreditLog{
+				ID:        newID("credit"),
+				UserID:    inviterIDs[0],
+				Type:      model.CreditLogTypeReferralReward,
+				Amount:    inviterReward,
+				RelatedID: user.ID,
+				Remark:    "邀请用户 " + user.Username + " 注册奖励",
+				CreatedAt: user.CreatedAt,
+			}
+		}
 	}
-	return repository.CreateVerifiedUserWithCreditLog(user, organization, membership, audit, log, verificationID, codeHash, now(), emailMaxAttempts, inviterIDs...)
+	return repository.CreateVerifiedUserWithCreditLog(user, organization, membership, audit, newUserLog, inviterRewardLog, verificationID, codeHash, now(), emailMaxAttempts, inviterIDs...)
 }
 
 type LoginInput struct {

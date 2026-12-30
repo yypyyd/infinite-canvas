@@ -741,6 +741,7 @@ export type AdminPaymentSetting = {
 export type AdminReferralSetting = {
     enabled: boolean;
     commissionRate: number;
+    registerRewardCredits?: number;
 };
 
 export type AdminSettings = {

@@ -120,6 +120,7 @@ const (
 	CreditLogTypeBalanceExchange         CreditLogType = "balance_exchange"
 	CreditLogTypeCheckIn                 CreditLogType = "daily_check_in"
 	CreditLogTypeNewUser                 CreditLogType = "new_user_reward"
+	CreditLogTypeReferralReward          CreditLogType = "referral_reward"
 	CreditLogTypeOrganizationTransferOut CreditLogType = "organization_transfer_out"
 	CreditLogTypeOrganizationTransferIn  CreditLogType = "organization_transfer_in"
 )

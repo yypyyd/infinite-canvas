@@ -154,6 +154,7 @@ const creditTypeMeta: Record<string, { label: string; color?: string }> = {
     balance_exchange: { label: "余额兑换", color: "green" },
     daily_check_in: { label: "每日签到", color: "primary" },
     new_user_reward: { label: "新用户赠送", color: "gold" },
+    referral_reward: { label: "邀请奖励", color: "gold" },
     organization_transfer_out: { label: "转入企业", color: "primary" },
     organization_transfer_in: { label: "企业收款", color: "primary" },
 };
@@ -1320,12 +1321,17 @@ function ReferralSection() {
     const dashboard = query.data;
     useEffect(() => setOrigin(window.location.origin), []);
     const inviteURL = dashboard?.affCode && origin ? `${origin}/login?ref=${encodeURIComponent(dashboard.affCode)}` : "";
+    const registerRewardCredits = dashboard?.registerRewardCredits || 0;
 
     return (
         <Card>
             <div className="border-b border-border pb-4">
                 <h2 className="text-lg font-semibold">邀请返佣</h2>
-                <p className="mt-1 text-sm text-muted-foreground">分享专属邀请链接，好友注册并完成首次充值后，返佣会自动到账你的人民币余额；后续充值不再返佣。</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                    {registerRewardCredits > 0
+                        ? `分享专属邀请链接，好友通过链接注册后你可立即获得 ${registerRewardCredits} 点算力奖励；好友完成首次充值后，返佣会自动到账你的人民币余额（后续充值不再返佣）。`
+                        : "分享专属邀请链接，好友注册并完成首次充值后，返佣会自动到账你的人民币余额；后续充值不再返佣。"}
+                </p>
             </div>
             {query.isLoading ? (
                 <Skeleton active className="mt-5" />
@@ -1333,10 +1339,15 @@ function ReferralSection() {
                 <Empty className="py-10" image={Empty.PRESENTED_IMAGE_SIMPLE} description="邀请数据读取失败" />
             ) : (
                 <>
-                    <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
                         <div className="rounded-xl border border-border p-4">
                             <div className="text-xs text-muted-foreground">已邀请用户</div>
                             <div className="mt-2 text-2xl font-semibold tabular-nums">{dashboard?.invitedCount || 0}</div>
+                        </div>
+                        <div className="rounded-xl border border-border p-4">
+                            <div className="text-xs text-muted-foreground">邀请注册奖励</div>
+                            <div className="mt-2 text-2xl font-semibold tabular-nums">{registerRewardCredits > 0 ? `+${registerRewardCredits} 点/人` : "暂未开启"}</div>
+                            <div className="mt-1 text-xs text-muted-foreground tabular-nums">累计到账 {dashboard?.totalRewardCredits || 0} 点</div>
                         </div>
                         <div className="rounded-xl border border-border p-4">
                             <div className="text-xs text-muted-foreground">累计返佣</div>

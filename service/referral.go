@@ -14,6 +14,10 @@ func GetReferralDashboard(user model.AuthUser, q model.Query) (model.ReferralDas
 	if err != nil {
 		return model.ReferralDashboard{}, err
 	}
+	rewardCreditsTotal, err := repository.SumUserReferralRewardCredits(user.ID)
+	if err != nil {
+		return model.ReferralDashboard{}, err
+	}
 	owner, ok, err := repository.GetUserByID(user.ID)
 	if err != nil {
 		return model.ReferralDashboard{}, err
@@ -30,7 +34,14 @@ func GetReferralDashboard(user model.AuthUser, q model.Query) (model.ReferralDas
 		items = []model.ReferralCommission{}
 	}
 	return model.ReferralDashboard{
-		AffCode: owner.AffCode, InvitedCount: int(invitedCount), TotalCommissionCents: commissionTotal,
-		ReferralEnabled: referral.Enabled, CommissionRate: referral.CommissionRate, Items: items, Total: int(total),
+		AffCode:               owner.AffCode,
+		InvitedCount:          int(invitedCount),
+		TotalCommissionCents:  commissionTotal,
+		TotalRewardCredits:    rewardCreditsTotal,
+		ReferralEnabled:       referral.Enabled,
+		CommissionRate:        referral.CommissionRate,
+		RegisterRewardCredits: referralRegisterRewardCredits(referral),
+		Items:                 items,
+		Total:                 int(total),
 	}, nil
 }

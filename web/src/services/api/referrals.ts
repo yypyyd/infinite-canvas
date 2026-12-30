@@ -16,8 +16,10 @@ export type ReferralDashboard = {
     affCode: string;
     invitedCount: number;
     totalCommissionCents: number;
+    totalRewardCredits: number;
     referralEnabled: boolean;
     commissionRate: number;
+    registerRewardCredits: number;
     items: ReferralCommission[];
     total: number;
 };

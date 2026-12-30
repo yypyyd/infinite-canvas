@@ -105,13 +105,15 @@ type ReferralCommission struct {
 }
 
 type ReferralDashboard struct {
-	AffCode              string               `json:"affCode"`
-	InvitedCount         int                  `json:"invitedCount"`
-	TotalCommissionCents int64                `json:"totalCommissionCents"`
-	ReferralEnabled      bool                 `json:"referralEnabled"`
-	CommissionRate       int                  `json:"commissionRate"`
-	Items                []ReferralCommission `json:"items"`
-	Total                int                  `json:"total"`
+	AffCode               string               `json:"affCode"`
+	InvitedCount          int                  `json:"invitedCount"`
+	TotalCommissionCents  int64                `json:"totalCommissionCents"`
+	TotalRewardCredits    int                  `json:"totalRewardCredits"`
+	ReferralEnabled       bool                 `json:"referralEnabled"`
+	CommissionRate        int                  `json:"commissionRate"`
+	RegisterRewardCredits int                  `json:"registerRewardCredits"`
+	Items                 []ReferralCommission `json:"items"`
+	Total                 int                  `json:"total"`
 }
 
 type PaymentOrderList struct {

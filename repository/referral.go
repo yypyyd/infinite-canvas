@@ -41,3 +41,16 @@ func CountUserReferrals(userID string) (int64, error) {
 	err = db.Model(&model.User{}).Where("inviter_id = ?", userID).Count(&total).Error
 	return total, err
 }
+
+func SumUserReferralRewardCredits(userID string) (int, error) {
+	db, err := DB()
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	err = db.Model(&model.CreditLog{}).
+		Where("user_id = ? AND type = ?", userID, model.CreditLogTypeReferralReward).
+		Select("COALESCE(SUM(amount), 0)").
+		Scan(&total).Error
+	return int(total), err
+}

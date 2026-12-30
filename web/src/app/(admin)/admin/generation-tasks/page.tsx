@@ -32,6 +32,7 @@ const creditLabels: Record<string, string> = {
     balance_exchange: "余额兑换",
     daily_check_in: "每日签到",
     new_user_reward: "新用户赠送",
+    referral_reward: "邀请奖励",
     organization_transfer_out: "转入企业",
     organization_transfer_in: "企业收款",
 };

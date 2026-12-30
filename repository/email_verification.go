@@ -5,16 +5,17 @@ import (
 
 	"github.com/yypyyd/infinite-canvas/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var ErrEmailVerificationUnavailable = errors.New("email verification is unavailable")
 
-func CreateVerifiedUserWithCreditLog(user model.User, organization model.Organization, membership model.OrganizationMember, audit model.OrganizationAuditLog, log *model.CreditLog, verificationID string, codeHash string, now string, maxAttempts int, inviterIDs ...string) (model.User, error) {
+func CreateVerifiedUserWithCreditLog(user model.User, organization model.Organization, membership model.OrganizationMember, audit model.OrganizationAuditLog, log *model.CreditLog, inviterRewardLog *model.CreditLog, verificationID string, codeHash string, now string, maxAttempts int, inviterIDs ...string) (model.User, error) {
 	db, err := DB()
 	if err != nil {
 		return user, err
 	}
-	err = db.Transaction(func(tx *gorm.DB) error {
+	err = transactionWithSQLiteRetry(db, func(tx *gorm.DB) error {
 		result := tx.Model(&model.EmailVerification{}).
 			Where("id = ? AND code_hash = ? AND used_at = ? AND expires_at > ? AND attempts < ?", verificationID, codeHash, "", now, maxAttempts).
 			Update("used_at", now)
@@ -31,12 +32,39 @@ func CreateVerifiedUserWithCreditLog(user model.User, organization model.Organiz
 			return err
 		}
 		if len(inviterIDs) > 0 && inviterIDs[0] != "" {
-			result := tx.Model(&model.User{}).Where("id = ? AND status = ?", inviterIDs[0], model.UserStatusActive).UpdateColumn("aff_count", gorm.Expr("aff_count + 1"))
+			inviterID := inviterIDs[0]
+			var inviter model.User
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND status = ?", inviterID, model.UserStatusActive).First(&inviter).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return errors.New("inviter not found")
+				}
+				return err
+			}
+			updates := map[string]any{
+				"aff_count": gorm.Expr("aff_count + 1"),
+			}
+			rewardCredits := 0
+			if inviterRewardLog != nil && inviterRewardLog.Amount > 0 {
+				rewardCredits = inviterRewardLog.Amount
+				updates["credits"] = gorm.Expr("credits + ?", rewardCredits)
+				updates["updated_at"] = user.CreatedAt
+			}
+			result := tx.Model(&model.User{}).Where("id = ? AND status = ?", inviterID, model.UserStatusActive).Updates(updates)
 			if result.Error != nil {
 				return result.Error
 			}
 			if result.RowsAffected != 1 {
 				return errors.New("inviter not found")
+			}
+			if rewardCredits > 0 {
+				inviterLog := *inviterRewardLog
+				inviterLog.UserID = inviter.ID
+				inviterLog.OrganizationID = inviter.OrganizationID
+				inviterLog.CreditSource = model.CreditSourcePersonal
+				inviterLog.Balance = inviter.Credits + rewardCredits
+				if err := tx.Create(&inviterLog).Error; err != nil {
+					return err
+				}
 			}
 		}
 		if err := tx.Create(&organization).Error; err != nil {
@@ -51,8 +79,9 @@ func CreateVerifiedUserWithCreditLog(user model.User, organization model.Organiz
 		if log == nil {
 			return nil
 		}
-		log.Balance = user.Credits
-		return tx.Create(log).Error
+		userLog := *log
+		userLog.Balance = user.Credits
+		return tx.Create(&userLog).Error
 	})
 	return user, err
 }

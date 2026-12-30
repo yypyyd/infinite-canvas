@@ -79,7 +79,7 @@ const emptySettings: AdminSettings = {
             packages: [],
             creditsPerYuan: 0,
         },
-        referral: { enabled: false, commissionRate: 0 },
+        referral: { enabled: false, commissionRate: 0, registerRewardCredits: 20 },
         operationsAlerts: {
             enabled: true,
             batchQueuedThreshold: 100,
@@ -776,6 +776,7 @@ function normalizePrivateSetting(setting: Partial<AdminSettings["private"]> = {}
         referral: {
             enabled: setting.referral?.enabled === true,
             commissionRate: Math.min(100, Math.max(0, Math.floor(Number(setting.referral?.commissionRate) || 0))),
+            registerRewardCredits: normalizeAlertThreshold(setting.referral?.registerRewardCredits, 20),
         },
         operationsAlerts: {
             enabled: setting.operationsAlerts?.enabled !== false,

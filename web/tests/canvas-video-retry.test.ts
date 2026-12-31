@@ -195,10 +195,7 @@ describe("canvas reference limit validation", () => {
         expect(err5).toContain("已连接 5 张");
 
         // maxMedia combined cap across supported image + video + audio
-        const combinedErr = findNodeReferenceLimitError(
-            [{ type: "image" }, { type: "image" }, { type: "image" }, { type: "video" }, { type: "video" }, { type: "audio" }],
-            omniVideoCaps,
-        );
+        const combinedErr = findNodeReferenceLimitError([{ type: "image" }, { type: "image" }, { type: "image" }, { type: "video" }, { type: "video" }, { type: "audio" }], omniVideoCaps);
         expect(combinedErr).toContain("最多支持 5 个参考素材");
         expect(combinedErr).toContain("已连接 6 个");
     });

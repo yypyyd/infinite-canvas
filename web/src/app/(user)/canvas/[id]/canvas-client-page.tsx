@@ -3885,10 +3885,7 @@ function InfiniteCanvasPage() {
                 return;
             }
 
-            const retryPromptInput =
-                sourceNode.type === CanvasNodeType.Config
-                    ? sourceNode.metadata?.composerContent || sourceNode.metadata?.prompt || node.metadata?.prompt || ""
-                    : sourceNode.metadata?.prompt || node.metadata?.prompt || "";
+            const retryPromptInput = sourceNode.type === CanvasNodeType.Config ? sourceNode.metadata?.composerContent || sourceNode.metadata?.prompt || node.metadata?.prompt || "" : sourceNode.metadata?.prompt || node.metadata?.prompt || "";
             if (retryMode === "video") {
                 const validationInputs = selectNodeGenerationInputsForValidation(sourceNode.id, nodesRef.current, connectionsRef.current, retryPromptInput, referenceCapabilities);
                 const limitError = findNodeReferenceLimitError(validationInputs, referenceCapabilities);
@@ -3897,9 +3894,7 @@ function InfiniteCanvasPage() {
                     return;
                 }
             }
-            const context = hasSavedImageMetadata
-                ? null
-                : await hydrateNodeGenerationContext(buildNodeGenerationContext(sourceNode.id, nodesRef.current, connectionsRef.current, retryPromptInput, referenceCapabilities));
+            const context = hasSavedImageMetadata ? null : await hydrateNodeGenerationContext(buildNodeGenerationContext(sourceNode.id, nodesRef.current, connectionsRef.current, retryPromptInput, referenceCapabilities));
             const prompt = (savedImageMetadata?.prompt || context?.prompt || "").trim();
             if (!prompt) {
                 message.warning("找不到提示词，无法重试");

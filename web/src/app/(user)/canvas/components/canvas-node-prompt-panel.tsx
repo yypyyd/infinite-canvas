@@ -147,10 +147,7 @@ export function CanvasNodePromptPanel({
                 <CanvasVideoReferences images={referenceImages} keyframeIds={node.metadata?.videoKeyframeIds || []} onChange={(videoKeyframeIds) => onConfigChange(node.id, { videoKeyframeIds })} />
             ) : null}
             {videoImageLimitWarning ? (
-                <div
-                    className="mt-2 flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs leading-5"
-                    style={{ background: token.colorWarningBg, borderColor: token.colorWarningBorder, color: token.colorWarningText }}
-                >
+                <div className="mt-2 flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs leading-5" style={{ background: token.colorWarningBg, borderColor: token.colorWarningBorder, color: token.colorWarningText }}>
                     <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
                     <span>{videoImageLimitWarning}</span>
                 </div>

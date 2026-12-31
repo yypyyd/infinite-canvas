@@ -180,13 +180,7 @@ export async function hydrateNodeGenerationContext(context: NodeGenerationContex
     return { ...context, referenceImages: await Promise.all(context.referenceImages.map(async (image) => ({ ...image, dataUrl: await imageToDataUrl(image) }))) };
 }
 
-export function selectNodeGenerationInputsForValidation(
-    nodeId: string,
-    nodes: CanvasNodeData[],
-    connections: CanvasConnection[],
-    prompt: string,
-    capabilities?: NodeReferenceCapabilities,
-): NodeGenerationInput[] {
+export function selectNodeGenerationInputsForValidation(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[], prompt: string, capabilities?: NodeReferenceCapabilities): NodeGenerationInput[] {
     const allInputs = buildNodeGenerationInputs(indexCanvasResources(nodes, connections).generationNodes(nodeId));
     const sourceNode = nodes.find((node) => node.id === nodeId);
     if (sourceNode?.type === CanvasNodeType.Config && Boolean(sourceNode.metadata?.composerContent?.trim())) {
@@ -241,11 +235,7 @@ export function classifySavedReferenceKind(ref: string): "image" | "video" | "au
     return "image";
 }
 
-export function shouldRestoreSavedVideoReferences(
-    node: CanvasNodeData,
-    sourceNode: CanvasNodeData,
-    directContext: Pick<NodeGenerationContext, "referenceImages" | "referenceVideos" | "referenceAudios">,
-): boolean {
+export function shouldRestoreSavedVideoReferences(node: CanvasNodeData, sourceNode: CanvasNodeData, directContext: Pick<NodeGenerationContext, "referenceImages" | "referenceVideos" | "referenceAudios">): boolean {
     if (node.type !== CanvasNodeType.Video || sourceNode.id !== node.id) return false;
     const saved = node.metadata?.references?.filter(Boolean) || [];
     if (!saved.length) return false;

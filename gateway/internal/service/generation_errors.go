@@ -68,6 +68,13 @@ func publicGenerationError(cause error) error {
 	if errors.As(cause, &museTaskErr) {
 		return musePublicError(museTaskErr)
 	}
+	if errors.Is(cause, muse.ErrConfidentialVM) {
+		return &errtext.Failure{Status: http.StatusBadGateway, Detail: "生成账号工作区加密模式暂不支持"}
+	}
+	var museStageErr *muse.StageError
+	if errors.As(cause, &museStageErr) {
+		return museStagePublicError(museStageErr)
+	}
 	switch {
 	case errors.Is(cause, ErrAdobeTrialExhausted), errors.Is(cause, adobe.ErrTrialExhausted):
 		return ErrAdobeTrialExhausted
@@ -195,6 +202,71 @@ func musePublicError(err *muse.TaskError) error {
 	}
 }
 
+func museStagePublicError(err *muse.StageError) error {
+	if err == nil {
+		return ErrProviderTemporary
+	}
+	detail := ""
+	switch err.Stage {
+	case "session_unassigned":
+		detail = "生成服务暂时不可用（工作区暂未分配）"
+	case "vm_wake":
+		if err.StatusCode > 0 {
+			detail = fmt.Sprintf("生成服务暂时不可用（工作区唤醒失败 HTTP %d）", err.StatusCode)
+		} else {
+			detail = "生成服务暂时不可用（工作区唤醒失败）"
+		}
+	case "gateway_token":
+		if err.StatusCode > 0 {
+			detail = fmt.Sprintf("生成服务暂时不可用（工作区令牌获取失败 HTTP %d）", err.StatusCode)
+		} else {
+			detail = "生成服务暂时不可用（工作区令牌获取失败）"
+		}
+	case "tunnel_dial":
+		if err.StatusCode > 0 {
+			detail = fmt.Sprintf("生成服务暂时不可用（工作区网关连接失败 HTTP %d）", err.StatusCode)
+		} else {
+			detail = "生成服务暂时不可用（工作区网关连接失败）"
+		}
+	case "tunnel_handshake":
+		detail = "生成服务暂时不可用（工作区隧道握手失败）"
+	case "egress":
+		if err.StatusCode > 0 {
+			detail = fmt.Sprintf("生成服务暂时不可用（上游出口受限 HTTP %d）", err.StatusCode)
+		} else {
+			detail = "生成服务暂时不可用（上游出口受限）"
+		}
+	case "session":
+		if err.StatusCode > 0 {
+			detail = fmt.Sprintf("生成服务暂时不可用（会话检查失败 HTTP %d）", err.StatusCode)
+		} else {
+			detail = "生成服务暂时不可用（会话检查失败）"
+		}
+	case "upload_ref":
+		if err.StatusCode > 0 {
+			detail = fmt.Sprintf("生成服务暂时不可用（参考素材上传失败 HTTP %d）", err.StatusCode)
+		} else {
+			detail = "生成服务暂时不可用（参考素材上传失败）"
+		}
+	case "chat_subscribe", "chat_stream":
+		if err.StatusCode > 0 {
+			detail = fmt.Sprintf("生成服务暂时不可用（上游拒绝受理 HTTP %d）", err.StatusCode)
+		} else {
+			detail = "生成服务暂时不可用（上游会话流异常）"
+		}
+	case "submission_unknown":
+		detail = "生成服务暂时不可用（提交后连接中断，结果未知）"
+	default:
+		if err.StatusCode > 0 {
+			detail = fmt.Sprintf("生成服务暂时不可用（上游返回 HTTP %d）", err.StatusCode)
+		}
+	}
+	if detail == "" {
+		return ErrProviderTemporary
+	}
+	return errors.Join(ErrProviderTemporary, &errtext.Failure{Status: http.StatusServiceUnavailable, Detail: detail})
+}
+
 func grokRejectionPublicError(err *grok.RejectionError) error {
 	reason := sanitizeUpstreamReason(err.Reason)
 	if err.IsContentPolicy {
@@ -231,6 +303,10 @@ func storedGenerationError(cause error) string {
 }
 
 func displayGenerationError(safe error) string {
+	var detail *errtext.Failure
+	if errors.As(safe, &detail) {
+		return detail.Error()
+	}
 	switch safe {
 	case nil:
 		return ""

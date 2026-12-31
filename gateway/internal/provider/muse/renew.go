@@ -132,7 +132,9 @@ func (e *SessionUnavailableError) Error() string {
 	return fmt.Sprintf("%s: session status %q", ErrTemporaryUpstream, e.Status)
 }
 
-func (e *SessionUnavailableError) Unwrap() error { return ErrTemporaryUpstream }
+func (e *SessionUnavailableError) Unwrap() error {
+	return &StageError{Cause: ErrTemporaryUpstream, Stage: "session_unassigned", Detail: e.Status}
+}
 
 // ParseCookies parses a normalized Cookie header into a map while preserving
 // exact cookie names (case-sensitive for __Host- prefixes).
@@ -676,9 +678,14 @@ func (c *Client) RenewSession(ctx context.Context, cookie string, opts RenewOpti
 	case resp.StatusCode == http.StatusUnauthorized:
 		return buildResult(false, "", ""), ErrAuth
 	case resp.StatusCode == http.StatusForbidden, resp.StatusCode == http.StatusProxyAuthRequired:
-		return nil, fmt.Errorf("%w: upstream refused the egress (HTTP %d)", ErrTemporaryUpstream, resp.StatusCode)
+		if resp.StatusCode == http.StatusForbidden {
+			if reason, ok := isAdmissionInvalidated(raw); ok {
+				return buildResult(false, "", ""), fmt.Errorf("%w: %s", ErrNotActivated, reason)
+			}
+		}
+		return nil, &StageError{Cause: ErrTemporaryUpstream, Stage: "egress", StatusCode: resp.StatusCode}
 	case resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("%w: /api/session HTTP %d", ErrTemporaryUpstream, resp.StatusCode)
+		return nil, &StageError{Cause: ErrTemporaryUpstream, Stage: "session", StatusCode: resp.StatusCode}
 	}
 
 	var session vmSession

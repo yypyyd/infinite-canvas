@@ -297,6 +297,22 @@ func (s *TokenService) renewMuseAccount(ctx context.Context, accountID, failedCo
 			return current, unavail.Result, renewErr
 		}
 
+		if errors.Is(renewErr, muse.ErrNotActivated) {
+			metaPatch := map[string]any{
+				museRenewCheckedAtMetaKey:   checkedAt.Unix(),
+				museRenewFailuresMetaKey:    0,
+				museRenewNextRetryAtMetaKey: int64(0),
+				museRenewErrorMetaKey:       "账号未激活或工作区准入已失效，请更换有效账号",
+				museRenewNoteMetaKey:        "上游返回未激活/准入失效，已自动停用该账号",
+			}
+			patch := map[string]any{
+				"status": "disabled",
+				"dead":   true,
+			}
+			recordBookkeepingError("mark muse unactivated dead", s.tokens.UpdateMergingMeta(bookCtx, "muse", current.ID, metaPatch, patch))
+			return nil, res, renewErr
+		}
+
 		if errors.Is(renewErr, muse.ErrAuth) {
 			cookieToSave := current.Value
 			expToSave := exp

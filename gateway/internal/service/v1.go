@@ -3533,7 +3533,9 @@ func (s *V1Service) generateMuseImage(ctx context.Context, eventID string, model
 	data, err := s.runPoolWithFailover(ctx, eventID, "muse", active, "image", func(token model.TokenAccount) ([]byte, error) {
 		failedCookie = token.Value
 		result, meta, genErr := s.muse.GenerateImage(s.museRequestContext(ctx, token), token.Value, request)
-		if genErr == nil {
+		if genErr != nil {
+			log.Printf("account pool: muse image event=%s account=%s failed (%s)", eventID, token.ID, muse.FailureSummary(genErr))
+		} else {
 			imageURL = strings.TrimSpace(stringValue(meta["image_url"]))
 		}
 		return result, genErr
@@ -3583,7 +3585,9 @@ func (s *V1Service) generateMuseVideo(ctx context.Context, eventID string, model
 	data, err := s.runPoolWithFailover(ctx, eventID, "muse", active, "video", func(token model.TokenAccount) ([]byte, error) {
 		failedCookie = token.Value
 		result, meta, genErr := s.muse.GenerateVideo(s.museRequestContext(ctx, token), token.Value, request)
-		if genErr == nil {
+		if genErr != nil {
+			log.Printf("account pool: muse video event=%s account=%s failed (%s)", eventID, token.ID, muse.FailureSummary(genErr))
+		} else {
 			videoURL = strings.TrimSpace(stringValue(meta["video_url"]))
 		}
 		return result, genErr
@@ -3596,6 +3600,9 @@ func (s *V1Service) generateMuseVideo(ctx context.Context, eventID string, model
 func museErrClass(err error) (isAuth, isQuota, isTemporary, isDead bool) {
 	if errors.Is(err, muse.ErrTaskSubmissionUnknown) || errors.Is(err, muse.ErrTaskFailed) || errors.Is(err, muse.ErrContentPolicy) {
 		return false, false, false, false
+	}
+	if errors.Is(err, muse.ErrNotActivated) || errors.Is(err, muse.ErrConfidentialVM) {
+		return false, false, false, true
 	}
 	return errors.Is(err, muse.ErrAuth), errors.Is(err, muse.ErrQuotaExhausted), errors.Is(err, muse.ErrTemporaryUpstream), false
 }

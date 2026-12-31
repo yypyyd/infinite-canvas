@@ -38,6 +38,7 @@ const (
 var (
 	ErrAuth               = errors.New("muse auth failed")
 	ErrNotActivated       = errors.New("muse account not activated")
+	ErrConfidentialVM     = errors.New("muse confidential VM unsupported")
 	ErrQuotaExhausted     = errors.New("muse quota exhausted")
 	ErrInvalidParams      = errors.New("muse invalid parameters")
 	ErrTemporaryUpstream  = errors.New("muse upstream temporary error")
@@ -53,6 +54,150 @@ var (
 	// a second generation, so callers must not resubmit.
 	ErrTaskSubmissionUnknown = fmt.Errorf("%w: turn submission outcome unknown; do not resubmit", ErrTemporaryUpstream)
 )
+
+// StageError records a credential-free Muse connection or submission failure
+// stage (plus HTTP status when applicable) while preserving sentinel errors
+// through Unwrap so retry, failover, and logging logic share one source of truth.
+type StageError struct {
+	Cause      error
+	Stage      string
+	StatusCode int
+	Detail     string
+}
+
+func (e *StageError) Error() string {
+	base := ErrTemporaryUpstream
+	if e != nil && e.Cause != nil {
+		base = e.Cause
+	}
+	if e == nil {
+		return base.Error()
+	}
+	parts := []string{base.Error()}
+	if e.Stage != "" {
+		parts = append(parts, e.Stage)
+	}
+	if e.StatusCode > 0 {
+		parts = append(parts, fmt.Sprintf("HTTP %d", e.StatusCode))
+	}
+	if d := sanitizeStageDetail(e.Detail); d != "" {
+		parts = append(parts, d)
+	}
+	return strings.Join(parts, ": ")
+}
+
+func (e *StageError) Unwrap() error {
+	if e == nil || e.Cause == nil {
+		return ErrTemporaryUpstream
+	}
+	return e.Cause
+}
+
+// IsSessionUnassigned reports whether the Muse account currently has no
+// assigned VM workspace (e.g., /api/session returned a non-"assigned" status).
+func IsSessionUnassigned(err error) bool {
+	var stage *StageError
+	return errors.As(err, &stage) && stage.Stage == "session_unassigned"
+}
+
+// FailureSummary returns a credential-free operator summary describing why a
+// Muse turn failed. It emits only error classes, fixed stage identifiers, HTTP
+// status codes, and short enum tokens — never raw bodies, URLs, or cookies.
+func FailureSummary(err error) string {
+	if err == nil {
+		return ""
+	}
+	var stage *StageError
+	if errors.As(err, &stage) {
+		var parts []string
+		if stage.Stage != "" {
+			parts = append(parts, stage.Stage)
+		} else {
+			parts = append(parts, "temporary")
+		}
+		if stage.StatusCode > 0 {
+			parts = append(parts, fmt.Sprintf("http=%d", stage.StatusCode))
+		}
+		if d := sanitizeStageDetail(stage.Detail); d != "" {
+			parts = append(parts, "detail="+d)
+		}
+		return strings.Join(parts, " ")
+	}
+	var task *TaskError
+	if errors.As(err, &task) {
+		if task.Stage != "" {
+			return fmt.Sprintf("task:%s(%s)", task.Stage, task.Cause)
+		}
+		return fmt.Sprintf("task(%s)", task.Cause)
+	}
+	switch {
+	case errors.Is(err, ErrNotActivated):
+		return "not_activated"
+	case errors.Is(err, ErrConfidentialVM):
+		return "confidential_vm"
+	case errors.Is(err, ErrAuth):
+		return "auth"
+	case errors.Is(err, ErrQuotaExhausted):
+		return "quota"
+	case errors.Is(err, ErrContentPolicy):
+		return "content_policy"
+	case errors.Is(err, ErrTaskSubmissionUnknown):
+		return "submission_unknown"
+	case errors.Is(err, ErrTaskFailed):
+		return "task_failed"
+	case errors.Is(err, ErrTemporaryUpstream):
+		return "temporary"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	default:
+		return "error"
+	}
+}
+
+func stageForAPIPath(apiPath string) string {
+	switch apiPath {
+	case "/api/session":
+		return "session"
+	case "/api/hatch/vm/wake":
+		return "vm_wake"
+	case "/api/hatch/token":
+		return "gateway_token"
+	case "/api/auth/check":
+		return "auth_check"
+	default:
+		return "api"
+	}
+}
+
+func isAdmissionInvalidated(raw []byte) (string, bool) {
+	var denied struct {
+		Type   string `json:"type"`
+		Reason string `json:"reason"`
+	}
+	if json.Unmarshal(raw, &denied) == nil && strings.EqualFold(strings.TrimSpace(denied.Type), "hatchAdmissionInvalidated") {
+		return strings.TrimSpace(denied.Reason), true
+	}
+	return "", false
+}
+
+func sanitizeStageDetail(raw string) string {
+	raw = strings.TrimSpace(strings.ToLower(raw))
+	if raw == "" {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range raw {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			b.WriteRune(r)
+			if b.Len() >= 32 {
+				break
+			}
+		}
+	}
+	return b.String()
+}
 
 // TaskError preserves the objective failure stage and any explanation actually
 // returned by the upstream VM agent (assistant reply text or task/event error).
@@ -201,14 +346,15 @@ func (c *Client) apiJSONWithJar(ctx context.Context, method, path, cookie string
 	if err != nil {
 		return false, err
 	}
+	stage := stageForAPIPath(path)
 	resp, err := client.Do(req)
 	if err != nil {
-		return false, fmt.Errorf("%w: %v", ErrTemporaryUpstream, err)
+		return false, &StageError{Cause: ErrTemporaryUpstream, Stage: stage, Detail: "transport"}
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes))
 	if err != nil {
-		return false, fmt.Errorf("%w: read response: %v", ErrTemporaryUpstream, err)
+		return false, &StageError{Cause: ErrTemporaryUpstream, Stage: stage, Detail: "read"}
 	}
 	rotated := false
 	if jar != nil && resp.StatusCode >= 200 && resp.StatusCode <= 299 {
@@ -219,27 +365,23 @@ func (c *Client) apiJSONWithJar(ctx context.Context, method, path, cookie string
 		return rotated, ErrAuth
 	case resp.StatusCode == http.StatusForbidden, resp.StatusCode == http.StatusProxyAuthRequired:
 		if resp.StatusCode == http.StatusForbidden {
-			var denied struct {
-				Type   string `json:"type"`
-				Reason string `json:"reason"`
-			}
-			if json.Unmarshal(raw, &denied) == nil && strings.EqualFold(strings.TrimSpace(denied.Type), "hatchAdmissionInvalidated") {
-				return rotated, fmt.Errorf("%w: %s", ErrNotActivated, strings.TrimSpace(denied.Reason))
+			if reason, ok := isAdmissionInvalidated(raw); ok {
+				return rotated, fmt.Errorf("%w: %s", ErrNotActivated, reason)
 			}
 		}
 		// muse answers 403 for egress and region problems, not for an expired
 		// session, so it must never mark the account dead.
-		return rotated, fmt.Errorf("%w: upstream refused the egress (HTTP %d)", ErrTemporaryUpstream, resp.StatusCode)
+		return rotated, &StageError{Cause: ErrTemporaryUpstream, Stage: "egress", StatusCode: resp.StatusCode}
 	case resp.StatusCode >= 500 && resp.StatusCode < 600:
-		return rotated, fmt.Errorf("%w: %s HTTP %d", errGatewayUnavailable, path, resp.StatusCode)
+		return rotated, &StageError{Cause: errGatewayUnavailable, Stage: stage, StatusCode: resp.StatusCode}
 	case resp.StatusCode < 200 || resp.StatusCode > 299:
-		return rotated, fmt.Errorf("%w: HTTP %d", ErrTemporaryUpstream, resp.StatusCode)
+		return rotated, &StageError{Cause: ErrTemporaryUpstream, Stage: stage, StatusCode: resp.StatusCode}
 	}
 	if out == nil {
 		return rotated, nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return rotated, fmt.Errorf("%w: decode response: %v", ErrTemporaryUpstream, err)
+		return rotated, &StageError{Cause: ErrTemporaryUpstream, Stage: stage, Detail: "decode"}
 	}
 	return rotated, nil
 }
@@ -301,7 +443,7 @@ func (c *Client) fetchSession(ctx context.Context, cookie string) (*vmSession, e
 		return nil, err
 	}
 	if session.Status != "assigned" || strings.TrimSpace(session.VMID) == "" {
-		return nil, fmt.Errorf("%w: session status %q", ErrTemporaryUpstream, session.Status)
+		return nil, &StageError{Cause: ErrTemporaryUpstream, Stage: "session_unassigned", Detail: session.Status}
 	}
 	return &session, nil
 }
@@ -346,7 +488,7 @@ func (c *Client) gatewayTokens(ctx context.Context, cookie, vmID string) (string
 		return "", "", err
 	}
 	if strings.TrimSpace(reply.Token) == "" {
-		return "", "", fmt.Errorf("%w: gateway token missing from response", ErrTemporaryUpstream)
+		return "", "", &StageError{Cause: ErrTemporaryUpstream, Stage: "gateway_token", Detail: "empty_token"}
 	}
 	notary := reply.NotaryToken
 	if notary == "" {
@@ -389,7 +531,7 @@ func (c *Client) openTunnel(ctx context.Context, cookie string) (*tunnel, error)
 				return nil, err
 			}
 			if resolved.Status != "assigned" || strings.TrimSpace(resolved.VMID) == "" {
-				return nil, fmt.Errorf("%w: session status %q", ErrTemporaryUpstream, resolved.Status)
+				return nil, &StageError{Cause: ErrTemporaryUpstream, Stage: "session_unassigned", Detail: resolved.Status}
 			}
 			if !strings.EqualFold(resolved.VMState, "RUNNING") {
 				payload := map[string]any{
@@ -417,7 +559,7 @@ func (c *Client) openTunnel(ctx context.Context, cookie string) (*tunnel, error)
 			return nil, err
 		}
 		if strings.TrimSpace(tokenReply.Token) == "" {
-			return nil, fmt.Errorf("%w: gateway token missing from response", ErrTemporaryUpstream)
+			return nil, &StageError{Cause: ErrTemporaryUpstream, Stage: "gateway_token", Detail: "empty_token"}
 		}
 		notary := tokenReply.NotaryToken
 		if notary == "" {

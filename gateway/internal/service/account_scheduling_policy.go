@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/adobe"
 	"github.com/yypyyd/infinite-canvas/gateway/internal/provider/byteplus"
@@ -37,6 +38,13 @@ func tempFailureSignature(err error) string {
 	case errors.Is(err, grok.ErrTemporaryUpstream):
 		return "grok.temporary"
 	case errors.Is(err, muse.ErrTemporaryUpstream):
+		var stage *muse.StageError
+		if errors.As(err, &stage) && stage.Stage != "" {
+			if stage.StatusCode > 0 {
+				return fmt.Sprintf("muse.%s.%d", stage.Stage, stage.StatusCode)
+			}
+			return "muse." + stage.Stage
+		}
 		return "muse.temporary"
 
 	default:

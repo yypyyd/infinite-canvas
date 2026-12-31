@@ -130,7 +130,11 @@ func adminTestError(c *gin.Context, err error) {
 	case errors.Is(err, service.ErrAdobeUpstreamBusy):
 		c.JSON(http.StatusServiceUnavailable, gin.H{"detail": "Adobe 上游服务暂时繁忙，请稍后重试", "code": "adobe_upstream_busy"})
 	case errors.Is(err, service.ErrProviderTemporary):
-		c.JSON(http.StatusServiceUnavailable, gin.H{"detail": "上游服务暂时不可用，请稍后重试"})
+		detail := service.PublicGenerationMessage(err)
+		if detail == "" || detail == "生成服务暂时不可用" {
+			detail = "上游服务暂时不可用，请稍后重试"
+		}
+		c.JSON(http.StatusServiceUnavailable, gin.H{"detail": detail})
 	case errors.Is(err, service.ErrProviderDisabled):
 		c.JSON(http.StatusServiceUnavailable, gin.H{"detail": "该账号所属平台已在系统设置中停用，请在账号池设置中重新启用", "code": "provider_disabled"})
 	case errors.Is(err, service.ErrNoProviderAccount):

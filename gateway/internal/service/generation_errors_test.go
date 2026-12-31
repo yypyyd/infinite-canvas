@@ -82,6 +82,94 @@ func TestMuseAndGrokUpstreamErrorsSurviveStorage(t *testing.T) {
 	}
 }
 
+func TestMuseStageErrorsFailoverAndDisplay(t *testing.T) {
+	cases := []struct {
+		name       string
+		err        error
+		wantSubstr string
+		wantTemp   bool
+		wantSig    string
+	}{
+		{
+			name:       "session unassigned",
+			err:        &muse.StageError{Cause: muse.ErrTemporaryUpstream, Stage: "session_unassigned", Detail: "unassigned"},
+			wantSubstr: "工作区暂未分配",
+			wantTemp:   true,
+			wantSig:    "muse.session_unassigned",
+		},
+		{
+			name:       "tunnel 502",
+			err:        &muse.StageError{Cause: muse.ErrTemporaryUpstream, Stage: "tunnel_dial", StatusCode: 502},
+			wantSubstr: "工作区网关连接失败 HTTP 502",
+			wantTemp:   true,
+			wantSig:    "muse.tunnel_dial.502",
+		},
+		{
+			name:       "egress 403",
+			err:        &muse.StageError{Cause: muse.ErrTemporaryUpstream, Stage: "egress", StatusCode: 403},
+			wantSubstr: "上游出口受限 HTTP 403",
+			wantTemp:   true,
+			wantSig:    "muse.egress.403",
+		},
+		{
+			name:       "submission unknown",
+			err:        &muse.StageError{Cause: muse.ErrTaskSubmissionUnknown, Stage: "submission_unknown", Detail: "stream_ended"},
+			wantSubstr: "提交后连接中断，结果未知",
+			wantTemp:   true,
+			wantSig:    "muse.submission_unknown",
+		},
+		{
+			name:       "confidential VM",
+			err:        muse.ErrConfidentialVM,
+			wantSubstr: "加密模式暂不支持",
+			wantTemp:   false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pub := publicGenerationError(tc.err)
+			if tc.wantTemp && !errors.Is(pub, ErrProviderTemporary) {
+				t.Fatalf("publicGenerationError(%v) lost ErrProviderTemporary: %v", tc.err, pub)
+			}
+			msg := PublicGenerationMessage(tc.err)
+			if !strings.Contains(msg, tc.wantSubstr) {
+				t.Fatalf("PublicGenerationMessage = %q, want %q", msg, tc.wantSubstr)
+			}
+			stored := storedGenerationError(tc.err)
+			if got := safeStoredGenerationError(stored); got != msg {
+				t.Fatalf("safeStoredGenerationError(%q) = %q, want %q", stored, got, msg)
+			}
+			if tc.wantSig != "" {
+				if sig := tempFailureSignature(tc.err); sig != tc.wantSig {
+					t.Fatalf("tempFailureSignature = %q, want %q", sig, tc.wantSig)
+				}
+			}
+		})
+	}
+
+	for _, deadErr := range []error{muse.ErrNotActivated, muse.ErrConfidentialVM} {
+		isAuth, isQuota, isTemp, isDead := museErrClass(deadErr)
+		if isAuth || isQuota || isTemp || !isDead {
+			t.Fatalf("museErrClass(%v) = (%t,%t,%t,%t), want dead", deadErr, isAuth, isQuota, isTemp, isDead)
+		}
+		if !routeFailoverSafe(deadErr) {
+			t.Fatalf("%v must allow failover to another account", deadErr)
+		}
+	}
+
+	var state tempFailoverState
+	if state.note(&muse.StageError{Cause: muse.ErrTemporaryUpstream, Stage: "session_unassigned"}) {
+		t.Fatal("first failure must not stop failover")
+	}
+	if state.note(&muse.StageError{Cause: muse.ErrTemporaryUpstream, Stage: "tunnel_dial", StatusCode: 502}) {
+		t.Fatal("mixed stage second failure must not stop failover")
+	}
+	if state.note(&muse.StageError{Cause: muse.ErrTemporaryUpstream, Stage: "egress", StatusCode: 403}) {
+		t.Fatal("mixed stage third failure must not trip correlated stop")
+	}
+}
+
 func checkImageFailureReplay(t rapid.TB, detail *errtext.Failure) {
 	stored := detail.Stored()
 	message := safeStoredGenerationError(stored)

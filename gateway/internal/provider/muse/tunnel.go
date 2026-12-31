@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -245,11 +246,11 @@ func dialTunnel(ctx context.Context, wsURL, proxyURL string) (*tunnel, error) {
 		if resp != nil {
 			resp.Body.Close()
 			if resp.StatusCode >= 500 && resp.StatusCode < 600 {
-				return nil, fmt.Errorf("%w: websocket HTTP %d", errGatewayUnavailable, resp.StatusCode)
+				return nil, &StageError{Cause: errGatewayUnavailable, Stage: "tunnel_dial", StatusCode: resp.StatusCode}
 			}
-			return nil, fmt.Errorf("%w: websocket HTTP %d", errTunnel, resp.StatusCode)
+			return nil, &StageError{Cause: errTunnel, Stage: "tunnel_dial", StatusCode: resp.StatusCode}
 		}
-		return nil, fmt.Errorf("%w: dial gateway: %v", errTunnel, err)
+		return nil, &StageError{Cause: errTunnel, Stage: "tunnel_dial", Detail: "transport"}
 	}
 	conn.SetReadDeadline(time.Now().Add(handshakeTimeout))
 	defer conn.SetReadDeadline(time.Time{})
@@ -305,7 +306,7 @@ func dialTunnel(ctx context.Context, wsURL, proxyURL string) (*tunnel, error) {
 	}
 	if confidentialVM(challenge) {
 		conn.Close()
-		return nil, fmt.Errorf("%w: confidential VM sessions require a browser-held recovery key", errTunnel)
+		return nil, ErrConfidentialVM
 	}
 
 	message3, send, recv, err := state.WriteMessage(nil, nil)
@@ -400,7 +401,7 @@ func (t *tunnel) request(ctx context.Context, verb, path string, headers []heade
 		t.mu.Unlock()
 		// A partial write may have submitted the turn. Never send it twice.
 		if path == "/chat/stream" {
-			return nil, fmt.Errorf("%w: %v", ErrTaskSubmissionUnknown, err)
+			return nil, &StageError{Cause: ErrTaskSubmissionUnknown, Stage: "submission_unknown", Detail: "stream_write"}
 		}
 		return nil, err
 	}
@@ -441,7 +442,11 @@ func (t *tunnel) callJSON(ctx context.Context, verb, path string, body []byte) (
 		return nil, err
 	}
 	if status < 200 || status > 299 {
-		return nil, fmt.Errorf("%w: %s %s returned %d", errTunnel, verb, path, status)
+		stage := "tunnel_call"
+		if strings.HasPrefix(path, "/fs/") {
+			stage = "upload_ref"
+		}
+		return nil, &StageError{Cause: errTunnel, Stage: stage, StatusCode: status}
 	}
 	return payload, nil
 }

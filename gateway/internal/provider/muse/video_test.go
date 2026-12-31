@@ -228,3 +228,70 @@ func TestMuseUpstreamFailureReasonCapture(t *testing.T) {
 		}
 	})
 }
+
+func TestMuseStageErrorsAndFailureSummary(t *testing.T) {
+	t.Run("session unassigned carries stage and preserves ErrTemporaryUpstream", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"unassigned","vm_id":""}`))
+		}))
+		defer srv.Close()
+		c := NewClient("")
+		c.baseURL = srv.URL
+		_, err := c.fetchSession(t.Context(), "hatch_sess=secret-token-value")
+		if !errors.Is(err, ErrTemporaryUpstream) || !IsSessionUnassigned(err) {
+			t.Fatalf("expected unassigned StageError, got %v", err)
+		}
+		summary := FailureSummary(err)
+		if summary != "session_unassigned detail=unassigned" {
+			t.Fatalf("unexpected summary: %q", summary)
+		}
+		if strings.Contains(summary, "secret-token") || strings.Contains(summary, srv.URL) {
+			t.Fatalf("summary leaked private data: %q", summary)
+		}
+	})
+
+	t.Run("renew detects hatchAdmissionInvalidated as ErrNotActivated", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"type":"hatchAdmissionInvalidated","reason":"waitlist_revoked"}`))
+		}))
+		defer srv.Close()
+		c := NewClient("")
+		c.baseURL = srv.URL
+		_, err := c.RenewSession(t.Context(), "hatch_sess=tok", RenewOptions{AllowOneTap: false})
+		if !errors.Is(err, ErrNotActivated) {
+			t.Fatalf("expected ErrNotActivated, got %v", err)
+		}
+		if got := FailureSummary(err); got != "not_activated" {
+			t.Fatalf("FailureSummary = %q, want not_activated", got)
+		}
+	})
+
+	t.Run("egress 403 and tunnel 502 expose exact stage and status", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`<html>Access Denied</html>`))
+		}))
+		defer srv.Close()
+		c := NewClient("")
+		c.baseURL = srv.URL
+		_, err := c.fetchSession(t.Context(), "hatch_sess=tok")
+		if !errors.Is(err, ErrTemporaryUpstream) || errors.Is(err, ErrNotActivated) {
+			t.Fatalf("expected temporary egress error, got %v", err)
+		}
+		if got := FailureSummary(err); got != "egress http=403" {
+			t.Fatalf("FailureSummary = %q, want egress http=403", got)
+		}
+
+		wsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+		defer wsSrv.Close()
+		_, wsErr := dialTunnel(t.Context(), "ws"+strings.TrimPrefix(wsSrv.URL, "http"), "")
+		if !errors.Is(wsErr, errGatewayUnavailable) {
+			t.Fatalf("expected errGatewayUnavailable, got %v", wsErr)
+		}
+		if got := FailureSummary(wsErr); got != "tunnel_dial http=502" {
+			t.Fatalf("FailureSummary = %q, want tunnel_dial http=502", got)
+		}
+	})
+}

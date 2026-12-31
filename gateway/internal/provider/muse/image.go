@@ -144,7 +144,11 @@ func (c *Client) runMediaTurn(ctx context.Context, cookie, promptText string, re
 	for index, raw := range references {
 		refPath, mimeType, err := t.uploadReference(ctx, index, raw)
 		if err != nil {
-			return nil, nil, err
+			var stageErr *StageError
+			if errors.As(err, &stageErr) {
+				return nil, nil, err
+			}
+			return nil, nil, &StageError{Cause: ErrTemporaryUpstream, Stage: "upload_ref", Detail: "transport"}
 		}
 		items = append(items, map[string]any{
 			"type":      "file_ref",
@@ -182,12 +186,12 @@ func (c *Client) runMediaTurn(ctx context.Context, cookie, promptText string, re
 		"chat_event_seq": 0,
 	}))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, &StageError{Cause: ErrTemporaryUpstream, Stage: "chat_subscribe", Detail: "transport"}
 	}
 	if head, err := subscription.waitHead(turnCtx); err != nil {
-		return nil, nil, err
+		return nil, nil, &StageError{Cause: ErrTemporaryUpstream, Stage: "chat_subscribe", Detail: "head"}
 	} else if head.status < 200 || head.status > 299 {
-		return nil, nil, fmt.Errorf("%w: chat subscription returned %d", ErrTemporaryUpstream, head.status)
+		return nil, nil, &StageError{Cause: ErrTemporaryUpstream, Stage: "chat_subscribe", StatusCode: head.status}
 	}
 	go collect(subscription)
 
@@ -203,12 +207,12 @@ func (c *Client) runMediaTurn(ctx context.Context, cookie, promptText string, re
 	}
 	head, err := turn.waitHead(turnCtx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %v", ErrTaskSubmissionUnknown, err)
+		return nil, nil, &StageError{Cause: ErrTaskSubmissionUnknown, Stage: "submission_unknown", Detail: "stream_head"}
 	}
 	if head.status < 200 || head.status > 299 {
 		// The VM refused the turn, so nothing was generated and the caller may
 		// fail over to another route.
-		return nil, nil, fmt.Errorf("%w: chat stream returned %d", ErrTemporaryUpstream, head.status)
+		return nil, nil, &StageError{Cause: ErrTemporaryUpstream, Stage: "chat_stream", StatusCode: head.status}
 	}
 
 	// chat.stream stays open as a subscription, so drain it while capturing the
@@ -236,10 +240,10 @@ func (c *Client) runMediaTurn(ctx context.Context, cookie, promptText string, re
 	select {
 	case ack = <-ackCh:
 		if ack.MessageID == "" {
-			return nil, nil, fmt.Errorf("%w: chat stream ended without turn ack", ErrTaskSubmissionUnknown)
+			return nil, nil, &StageError{Cause: ErrTaskSubmissionUnknown, Stage: "submission_unknown", Detail: "no_ack"}
 		}
 	case <-turnCtx.Done():
-		return nil, nil, fmt.Errorf("%w: %v", ErrTaskSubmissionUnknown, turnCtx.Err())
+		return nil, nil, &StageError{Cause: ErrTaskSubmissionUnknown, Stage: "submission_unknown", Detail: "ack_timeout"}
 	}
 
 	artifact, status, err := waitMediaTurn(turnCtx, events, ack, wantKind)
@@ -313,11 +317,11 @@ func waitMediaTurn(ctx context.Context, events <-chan chatEvent, ack turnAck, wa
 		select {
 		case next, ok := <-events:
 			if !ok {
-				return nil, "", fmt.Errorf("%w: subscription ended before result", ErrTaskSubmissionUnknown)
+				return nil, "", &StageError{Cause: ErrTaskSubmissionUnknown, Stage: "submission_unknown", Detail: "stream_ended"}
 			}
 			event = next
 		case <-ctx.Done():
-			return nil, "", fmt.Errorf("%w: %v", ErrTaskSubmissionUnknown, ctx.Err())
+			return nil, "", &StageError{Cause: ErrTaskSubmissionUnknown, Stage: "submission_unknown", Detail: "timeout"}
 		case <-grace:
 			reason := firstNonEmpty(taskErrText, eventErrText, curText.String(), lastText)
 			return nil, "", newMuseTaskError(wantKind, museTaskStage("", failedTaskStatus), reason)
@@ -339,7 +343,7 @@ func waitMediaTurn(ctx context.Context, events <-chan chatEvent, ack turnAck, wa
 		}
 		switch event.Event {
 		case "message.user":
-			return nil, "", fmt.Errorf("%w: another turn started", ErrTaskSubmissionUnknown)
+			return nil, "", &StageError{Cause: ErrTaskSubmissionUnknown, Stage: "submission_unknown", Detail: "another_turn"}
 		case "delta.text_append":
 			appendBoundedText(&curText, firstNonEmpty(payload.Text, payload.Delta, payload.Content), 1200)
 		case "error", "delta.error", "task.error":
@@ -392,7 +396,7 @@ func waitMediaTurn(ctx context.Context, events <-chan chatEvent, ack turnAck, wa
 			if artifact != nil {
 				return artifact, payload.Status, nil
 			}
-			if payload.Status != "completed" || (len(active) == 0 && grace == nil) {
+			if payload.Status != "completed" || len(active) == 0 {
 				doneErr := extractMuseEventDetail(event.Payload)
 				reply := firstNonEmpty(curText.String(), payload.Text, payload.Content, lastText)
 				reason := firstNonEmpty(doneErr, taskErrText, eventErrText, reply)

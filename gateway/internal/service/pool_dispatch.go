@@ -72,6 +72,12 @@ const adobePointsConcurrencyPerAccount = 4
 // rotation, and a pool where every account is cooling behaves exactly as before.
 const accountFailureCooldown = 45 * time.Second
 
+// Unassigned Muse accounts lack an active VM workspace; demote them behind
+// healthy accounts for 10 minutes instead of letting them bounce back to the
+// head of rotation every 45s while still keeping them alive if Muse assigns a
+// workspace later.
+const museSessionUnassignedCooldown = 10 * time.Minute
+
 const providerAccountQueueWait = 90 * time.Second
 
 const providerAccountQueuePoll = 300 * time.Millisecond
@@ -548,6 +554,10 @@ func (s *V1Service) tryAccount(ctx context.Context, eventID, pool string, token 
 			s.coolDownAccountWithToken(pool, token)
 			return nil, true, false, err
 		}
+		if errors.Is(err, muse.ErrNotActivated) || errors.Is(err, muse.ErrConfidentialVM) {
+			s.markTokenDead(ctx, pool, token, kind)
+			return nil, true, false, err
+		}
 		// Fatal / temporary-under-failover-policy upstream error.
 		if isDead || (isTemp && tempFailover) {
 			if tempFailover {
@@ -558,7 +568,12 @@ func (s *V1Service) tryAccount(ctx context.Context, eventID, pool string, token 
 				// disable/dead). The caller excludes this credential and stops
 				// after identical temporary signatures or the unique-account cap.
 				s.markTokenUpstreamFailure(ctx, pool, token)
-				s.coolDownAccountWithToken(pool, token)
+				if pool == "muse" && muse.IsSessionUnassigned(err) {
+					s.coolDownAccountFor(pool, token.ID, museSessionUnassignedCooldown)
+					s.rotateAccountProxy(pool, token)
+				} else {
+					s.coolDownAccountWithToken(pool, token)
+				}
 				return nil, true, true, err
 			}
 			s.markTokenDead(ctx, pool, token, kind)
@@ -873,10 +888,14 @@ func routeBookkeepingAfterDispatch(state, failureClass string, err error) (class
 // coolDownAccount demotes an account in its pool's rotation for a short window
 // after an upstream failure (see acctCooldowns).
 func (s *V1Service) coolDownAccount(pool, accountID string) {
+	s.coolDownAccountFor(pool, accountID, accountFailureCooldown)
+}
+
+func (s *V1Service) coolDownAccountFor(pool, accountID string, duration time.Duration) {
 	if accountID == "" {
 		return
 	}
-	s.acctCooldowns.Store(pool+":"+accountID, time.Now().Add(accountFailureCooldown))
+	s.acctCooldowns.Store(pool+":"+accountID, time.Now().Add(duration))
 }
 
 func (s *V1Service) coolDownAccountWithToken(pool string, token model.TokenAccount) {

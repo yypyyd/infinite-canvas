@@ -13,9 +13,29 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yypyyd/infinite-canvas/gateway"
 	"github.com/yypyyd/infinite-canvas/model"
 	"github.com/yypyyd/infinite-canvas/service"
 )
+
+// releasePoolImageArtifact is replaceable in tests.
+var releasePoolImageArtifact = func(ctx context.Context, requestID string) error {
+	if module := gateway.Current(); module != nil {
+		return module.ReleaseImageArtifact(ctx, requestID)
+	}
+	return nil
+}
+
+func releaseArchivedPoolImage(ctx context.Context, task model.GenerationTask) {
+	if !service.IsBuiltinPoolTask(task) || strings.TrimSpace(task.RequestID) == "" {
+		return
+	}
+	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := releasePoolImageArtifact(releaseCtx, task.RequestID); err != nil {
+		log.Printf("AI image archive: release pool copy failed task=%s err=%v", task.ID, err)
+	}
+}
 
 func archiveImageGenerationResponseWithOptions(ctx context.Context, user model.AuthUser, task model.GenerationTask, body []byte, responseFormat, authorization string) ([]byte, []string) {
 	var payload map[string]any
@@ -69,6 +89,9 @@ func archiveImageGenerationResponseWithOptions(ctx context.Context, user model.A
 	}
 	if !transformed && len(storageKeys) == 0 {
 		return body, nil
+	}
+	if len(storageKeys) > 0 && len(storageKeys) == len(items) {
+		releaseArchivedPoolImage(ctx, task)
 	}
 	archived, err := json.Marshal(payload)
 	if err != nil {

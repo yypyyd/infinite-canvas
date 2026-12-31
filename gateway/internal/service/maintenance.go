@@ -568,6 +568,10 @@ func (m *MaintenanceService) pruneMedia(ctx context.Context) {
 		return
 	}
 	cutoff := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
+	shortCutoff := time.Now().Add(-builtinArtifactRetention)
+	if shortCutoff.Before(cutoff) {
+		shortCutoff = cutoff
+	}
 	objs, err := m.store.List(ctx, "")
 	if err != nil {
 		log.Printf("maintenance: list media failed")
@@ -576,7 +580,11 @@ func (m *MaintenanceService) pruneMedia(ctx context.Context) {
 	removed := 0
 	var clearedKeys []string
 	for _, o := range objs {
-		if !o.LastModified.Before(cutoff) {
+		limit := cutoff
+		if shortRetentionArtifact(o.Key) {
+			limit = shortCutoff
+		}
+		if !o.LastModified.Before(limit) {
 			continue
 		}
 		if err := m.store.Delete(ctx, o.Key); err != nil {

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yypyyd/infinite-canvas/gateway"
 	"github.com/yypyyd/infinite-canvas/model"
 	"github.com/yypyyd/infinite-canvas/repository"
 )
@@ -379,8 +380,29 @@ func archiveReconciledVideoTask(ctx context.Context, task model.GenerationTask, 
 		return false, err
 	}
 	videoArchiveCooldowns.Delete(task.ID)
+	releaseArchivedPoolVideo(task)
 	logWorkerInfo("generation_task", "video_reconciled", "task_id", task.ID, "storage_key", file.StorageKey)
 	return true, nil
+}
+
+// releasePoolVideoArtifact is replaceable in tests.
+var releasePoolVideoArtifact = func(ctx context.Context, eventID string) error {
+	if module := gateway.Current(); module != nil {
+		return module.ReleaseVideoArtifact(ctx, eventID)
+	}
+	return nil
+}
+
+func releaseArchivedPoolVideo(task model.GenerationTask) {
+	eventID := strings.TrimSpace(task.UpstreamTaskID)
+	if !IsBuiltinPoolTask(task) || !strings.HasPrefix(eventID, "evt-") {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := releasePoolVideoArtifact(ctx, eventID); err != nil {
+		logWorkerError("generation_task", "pool_video_release_failed", err, "task_id", task.ID)
+	}
 }
 
 func generationTaskChannel(name string) (model.ModelChannel, error) {

@@ -41,6 +41,23 @@ func (m *Module) AbandonVideoJob(ctx context.Context, jobID string) (map[string]
 	return m.app.V1.AbandonVideoJob(ctx, m.principal(), jobID)
 }
 
+// ReleaseImageArtifact drops the pool's copy of a completed image once 幻图
+// has archived the bytes into its own file storage.
+func (m *Module) ReleaseImageArtifact(ctx context.Context, requestID string) error {
+	if m == nil || m.app == nil || m.app.V1 == nil {
+		return nil
+	}
+	return m.app.V1.ReleaseImageArtifact(ctx, requestID)
+}
+
+// ReleaseVideoArtifact drops the pool's cached video copy once 幻图 archived it.
+func (m *Module) ReleaseVideoArtifact(ctx context.Context, eventID string) error {
+	if m == nil || m.app == nil || m.app.V1 == nil {
+		return nil
+	}
+	return m.app.V1.ReleaseVideoArtifact(ctx, eventID)
+}
+
 // IsTaskNotFound reports a missing pool task.
 func IsTaskNotFound(err error) bool {
 	return errors.Is(err, service.ErrImageTaskNotFound) || errors.Is(err, service.ErrVideoJobNotFound)

@@ -122,6 +122,15 @@ func TestReleaseVideoArtifactDeletesOnDemandCache(t *testing.T) {
 	}
 }
 
+func TestShouldStoreImageThumbnail(t *testing.T) {
+	if shouldStoreImageThumbnail(&APIPrincipal{Credential: &model.APICredential{ID: model.BuiltinCredentialID}}) {
+		t.Fatal("built-in caller images are archived by 幻图 and must not leave pool thumbnails")
+	}
+	if !shouldStoreImageThumbnail(&APIPrincipal{TokenType: "admin"}) || !shouldStoreImageThumbnail(nil) {
+		t.Fatal("admin tests should keep thumbnails for the pool gallery")
+	}
+}
+
 func TestPruneMediaUsesShortRetentionForBuiltinCopies(t *testing.T) {
 	db := artifactReleaseDB(t)
 	root := t.TempDir()

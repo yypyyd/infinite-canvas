@@ -27,6 +27,14 @@ func shortRetentionArtifact(key string) bool {
 		strings.HasPrefix(key, "cache/vid/") || strings.HasPrefix(key, "cache/img/")
 }
 
+// shouldStoreImageThumbnail skips pool-side thumbnails for the built-in caller:
+// 幻图 archives every image into its own variant storage and releases the pool
+// copy right after, so a pool thumbnail would only race the release and leave
+// an orphan. Admin tests still get thumbnails for the pool gallery.
+func shouldStoreImageThumbnail(principal *APIPrincipal) bool {
+	return principal == nil || principal.Credential == nil || principal.Credential.ID != model.BuiltinCredentialID
+}
+
 // ReleaseImageArtifact drops the pool's copy of a completed built-in image
 // after 幻图 archived the bytes. The event row stays for accounting/logs but no
 // longer points at a missing object. Safe to call repeatedly.

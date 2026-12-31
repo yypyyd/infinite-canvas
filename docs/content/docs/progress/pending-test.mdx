@@ -7,7 +7,7 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 ## 账号池产物单份存储与副本自动释放
 
-- **图片归档后释放账号池副本（`TestReleaseImageArtifact*` / `TestArchivePoolImageReleasesGatewayCopyOnlyAfterSuccess` / `TestPruneMediaUsesShortRetentionForBuiltinCopies` 已通过，待线上生成一次图片核对 `pool-objects/api-credhuantubuiltin` 不再长期增长）**：主站成功归档账号池图片后立即调用网关释放该请求在 `pool-objects/api-credhuantubuiltin` 下的原图与缩略图，并清空日志行的 `file` 引用（避免悬空预览），事件行仍保留模型、状态、耗时等统计字段；归档失败或非账号池渠道不会触发释放，后续重试仍可读取池内副本。网关兜底保留窗口：内置凭据图片与 `cache/vid`、`cache/img` 对象超过 **6 小时**自动清理（覆盖主站 40 分钟任务最晚归档窗口与 2 小时延迟送达补扣，且不等待全局 30 天产物保留期）；部署后首次维护巡检会自动清掉现有 `api-credhuantubuiltin` 中超过 6 小时的存量副本，可在线上核对 `pool-objects` 体积明显回落，且账号池后台日志不再展示已释放图片的缩略图（以幻图归档的「生成记录」为准）。
+- **图片归档后释放账号池副本（`TestReleaseImageArtifact*` / `TestArchivePoolImageReleasesGatewayCopyOnlyAfterSuccess` / `TestPruneMediaUsesShortRetentionForBuiltinCopies` 已通过，待线上生成一次图片核对 `pool-objects/api-credhuantubuiltin` 不再长期增长）**：主站成功归档账号池图片后立即调用网关释放该请求在 `pool-objects/api-credhuantubuiltin` 下的原图与缩略图，并清空日志行的 `file` 引用（避免悬空预览），同时停止为内置调用异步生成账号池侧缩略图（避免写入竞态残留孤儿缩略图），事件行仍保留模型、状态、耗时等统计字段；归档失败或非账号池渠道不会触发释放，后续重试仍可读取池内副本。网关兜底保留窗口：内置凭据图片与 `cache/vid`、`cache/img` 对象超过 **6 小时**自动清理（覆盖主站 40 分钟任务最晚归档窗口与 2 小时延迟送达补扣，且不等待全局 30 天产物保留期）；部署后首次维护巡检会自动清掉现有 `api-credhuantubuiltin` 中超过 6 小时的存量副本，可在线上核对 `pool-objects` 体积明显回落，且账号池后台日志不再展示已释放图片的缩略图（以幻图归档的「生成记录」为准）。
 - **视频归档后释放账号池缓存副本（`TestReleaseVideoArtifactDeletesOnDemandCache` / `TestReleaseArchivedPoolVideoOnlyForPoolEvents` 已通过，待线上生成一次 `muse-video` 核对 `pool-objects/cache/vid` 不再堆积）**：主站归档 Muse 视频成功后立即删除账号池按需写入的 `cache/vid/<evt>` 缓存；若后台再次查看该视频会按需重新拉取并缓存（超过 6 小时自动清理）。
 
 ## 漫剧专业导演级品质改造（逐字保真、外观声线锁、镜头硬伤墙、预览与导出一致）

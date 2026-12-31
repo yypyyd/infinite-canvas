@@ -1739,13 +1739,15 @@ func (s *V1Service) prepareImageExecution(ctx context.Context, principal *APIPri
 		thumbKey := ThumbKey(relativePath)
 		thumbBytes := imageBytes
 		store := s.store
-		go func() {
-			if thumb, terr := makeThumbnail(thumbBytes); terr == nil {
-				thumbCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				_ = store.Put(thumbCtx, thumbKey, thumb, "image/jpeg")
-			}
-		}()
+		if shouldStoreImageThumbnail(principal) {
+			go func() {
+				if thumb, terr := makeThumbnail(thumbBytes); terr == nil {
+					thumbCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					_ = store.Put(thumbCtx, thumbKey, thumb, "image/jpeg")
+				}
+			}()
+		}
 	}
 	elapsedMS := int(time.Since(startedAt).Milliseconds())
 	if err := s.events.UpdateStatus(ctx, eventID, "success", "", elapsedMS); err != nil {

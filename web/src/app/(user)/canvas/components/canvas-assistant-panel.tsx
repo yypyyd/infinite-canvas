@@ -64,6 +64,7 @@ import { failAgentMediaPresentation, finishAgentMediaPresentation, startAgentMed
 import { CanvasAgentConfirmCard, CanvasAgentDecisionCard, CanvasAgentPlanPill } from "./canvas-agent-prompt-cards";
 import { CanvasAgentTrace } from "./canvas-agent-trace";
 import { CanvasResourceMentionTextarea } from "./canvas-resource-mention-textarea";
+import { hasMentionLabel, removeMentionLabel } from "../utils/canvas-mention-editor";
 import {
     CANVAS_AGENT_RUN_REVERTED_EVENT,
     CanvasNodeType,
@@ -1868,7 +1869,7 @@ function AssistantComposer({
                             event.preventDefault();
                             onPasteImage(file);
                         }}
-                        className="thin-scrollbar h-full w-full resize-none border-0 bg-transparent px-1 py-1 text-sm leading-5 outline-none placeholder:text-muted-foreground"
+                        className="thin-scrollbar h-full w-full resize-none border-0 bg-transparent px-1 py-1 text-sm leading-6 outline-none placeholder:text-muted-foreground"
                         style={{ color: theme.node.text }}
                         placeholder={canAnswer ? "在这里回答上面的问题" : isRunning ? "可先写下新要求，停止或完成后发送" : references.length ? "描述目标，或输入 @ 引用其他节点" : "描述目标，输入 @ 引用画布节点"}
                     />
@@ -2260,18 +2261,11 @@ function hasAssistantPromptText(value: string, references: CanvasResourceReferen
 }
 
 function removeAssistantReferenceLabel(value: string, label: string) {
-    return value
-        .replace(new RegExp(`(^|\\s)${escapeRegExp(label)}(?=\\s|$)`, "g"), "$1")
-        .replace(/ {2,}/g, " ")
-        .trimStart();
-}
-
-function escapeRegExp(value: string) {
-    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return removeMentionLabel(value, label);
 }
 
 function hasAssistantReferenceLabel(value: string, label: string) {
-    return new RegExp(`(^|\\s)${escapeRegExp(label)}(?=\\s|$)`).test(value);
+    return hasMentionLabel(value, label);
 }
 
 // 正文按 Markdown 渲染：只去掉内部措辞和节点 id，保留缩进与换行。

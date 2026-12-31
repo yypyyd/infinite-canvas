@@ -133,7 +133,7 @@ export function CanvasNodePromptPanel({
                 mentionMenuDisabled={mentionMenuDisabled}
                 onChange={updatePrompt}
                 onSubmit={submit}
-                className="thin-scrollbar h-24 w-full resize-none rounded-xl border px-3 py-2 text-sm leading-5 outline-none"
+                className="thin-scrollbar h-24 w-full resize-none rounded-xl border px-3 py-2 text-sm leading-6 outline-none"
                 style={{ background: theme.node.fill, borderColor: theme.node.stroke, color: theme.node.text }}
                 placeholder={promptPlaceholder(mode, hasImageContent, hasTextContent, imageSupportsReferences)}
             />

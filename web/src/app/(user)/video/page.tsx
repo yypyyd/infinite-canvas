@@ -158,7 +158,13 @@ export default function VideoPage() {
     const imageCount = references.length + keyframes.length;
     const hasAnyReference = Boolean(keyframes.length || references.length || videoReferences.length || audioReferences.length);
     const supportsAnyMediaReference = referenceCapabilities.image || referenceCapabilities.video || referenceCapabilities.audio;
-    const referenceAccept = [referenceCapabilities.image ? "image/*" : "", referenceCapabilities.video ? "video/mp4,video/quicktime" : "", referenceCapabilities.audio ? "audio/mpeg,audio/wav,audio/x-wav,.mp3,.wav" : ""].filter(Boolean).join(",");
+    const referenceAccept = [
+        referenceCapabilities.image ? "image/*" : "",
+        referenceCapabilities.video ? "video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" : "",
+        referenceCapabilities.audio ? "audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/aac,audio/x-m4a,audio/ogg,audio/flac,.mp3,.wav,.m4a,.aac,.ogg,.flac" : "",
+    ]
+        .filter(Boolean)
+        .join(",");
     const canGenerate = Boolean(prompt.trim()) && !uploading;
     const creditQuote = requestCreditQuote({
         pricingRules,
@@ -269,16 +275,13 @@ export default function VideoPage() {
                     return { id: nanoid(), name: file.name, type: video.mimeType, url: video.url, storageKey: video.storageKey, bytes: video.bytes, width: video.width, height: video.height, durationMs: video.durationMs };
                 }),
             );
-            const nextAudioReferences = filterAudioReferencesByDuration(
-                audioReferences,
-                await Promise.all(
-                    audioFiles.map(async (file) => {
-                        const audio = await uploadMediaFile(file, "audio-reference");
-                        return { id: nanoid(), name: file.name, type: audio.mimeType, url: audio.url, storageKey: audio.storageKey, durationMs: audio.durationMs };
-                    }),
-                ),
-                message.warning,
+            const uploadedAudioReferences = await Promise.all(
+                audioFiles.map(async (file) => {
+                    const audio = await uploadMediaFile(file, "audio-reference");
+                    return { id: nanoid(), name: file.name, type: audio.mimeType, url: audio.url, storageKey: audio.storageKey, durationMs: audio.durationMs };
+                }),
             );
+            const nextAudioReferences = model.toLowerCase().includes("seedance") ? filterAudioReferencesByDuration(audioReferences, uploadedAudioReferences, message.warning) : uploadedAudioReferences;
             if (target === "keyframes") setKeyframes((value) => [...value, ...nextReferences]);
             else setReferences((value) => [...value, ...nextReferences]);
             setVideoReferences((value) => [...value, ...nextVideoReferences].slice(0, referenceCapabilities.maxVideos));
@@ -496,6 +499,7 @@ export default function VideoPage() {
         referenceCapabilities.image ? `图片(最多${imageReferenceLimit}张)` : "",
         referenceCapabilities.video ? `视频(最多${referenceCapabilities.maxVideos}个)` : "",
         referenceCapabilities.audio ? `音频(最多${referenceCapabilities.maxAudios}个)` : "",
+        referenceCapabilities.maxMedia > 0 ? `合计最多${referenceCapabilities.maxMedia}个` : "",
     ]
         .filter(Boolean)
         .join(" / ");
@@ -1120,7 +1124,18 @@ function serializeLog(log: GenerationLog): GenerationLog {
 }
 
 function isSupportedAudioFile(file: File) {
-    return file.type === "audio/mpeg" || file.type === "audio/mp3" || file.type === "audio/wav" || file.type === "audio/x-wav" || /\.(mp3|wav)$/i.test(file.name);
+    return (
+        file.type === "audio/mpeg" ||
+        file.type === "audio/mp3" ||
+        file.type === "audio/wav" ||
+        file.type === "audio/x-wav" ||
+        file.type === "audio/mp4" ||
+        file.type === "audio/aac" ||
+        file.type === "audio/x-m4a" ||
+        file.type === "audio/ogg" ||
+        file.type === "audio/flac" ||
+        /\.(mp3|wav|m4a|aac|ogg|flac)$/i.test(file.name)
+    );
 }
 
 function filterAudioReferencesByDuration(existing: ReferenceAudio[], next: ReferenceAudio[], warn: (content: string) => void) {

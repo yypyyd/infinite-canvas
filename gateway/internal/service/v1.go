@@ -3546,8 +3546,9 @@ func (s *V1Service) generateMuseImage(ctx context.Context, eventID string, model
 }
 
 // generateMuseVideo runs one Muse video turn through the normal account-pool
-// scheduler. Muse generates ~10s 720p MP4 with synthesized audio inside the
-// account's cloud VM and accepts up to 4 reference images.
+// scheduler. Muse generates 4s–30s 720p MP4 with synthesized audio inside the
+// account's cloud VM and accepts up to 20 reference images, 5 reference videos,
+// and 5 reference audios (30 total).
 func (s *V1Service) generateMuseVideo(ctx context.Context, eventID string, modelItem *model.ModelConfig, in V1VideoRequest, aspectRatio, resolution string, durationSeconds int, downloadResult bool) ([]byte, string, error) {
 	if s.muse == nil {
 		return nil, "", errors.New("muse client not configured")
@@ -3561,7 +3562,7 @@ func (s *V1Service) generateMuseVideo(ctx context.Context, eventID string, model
 	}
 	refLimit := modelItem.MaxReferenceImages
 	if refLimit <= 0 {
-		refLimit = 4
+		refLimit = 20
 	}
 	rawRefs := make([]string, 0, len(in.ReferenceImages)+len(in.Keyframes))
 	rawRefs = append(rawRefs, in.ReferenceImages...)
@@ -3569,6 +3570,14 @@ func (s *V1Service) generateMuseVideo(ctx context.Context, eventID string, model
 	refs, err := decodeReferenceImages(rawRefs, refLimit)
 	if err != nil {
 		return nil, "", err
+	}
+	videoRefs := make([]muse.MediaReference, 0, len(in.ReferenceVideos))
+	for _, ref := range in.ReferenceVideos {
+		videoRefs = append(videoRefs, muse.MediaReference{Data: ref.Data, ContentType: ref.ContentType, Filename: ref.Filename})
+	}
+	audioRefs := make([]muse.MediaReference, 0, len(in.ReferenceAudios))
+	for _, ref := range in.ReferenceAudios {
+		audioRefs = append(audioRefs, muse.MediaReference{Data: ref.Data, ContentType: ref.ContentType, Filename: ref.Filename})
 	}
 	request := muse.VideoRequest{
 		Model:           modelItem.ID,
@@ -3578,6 +3587,8 @@ func (s *V1Service) generateMuseVideo(ctx context.Context, eventID string, model
 		DurationSeconds: durationSeconds,
 		GenerateAudio:   in.GenerateAudio,
 		References:      refs,
+		VideoReferences: videoRefs,
+		AudioReferences: audioRefs,
 		DownloadResult:  downloadResult,
 	}
 	var videoURL string
@@ -3815,15 +3826,15 @@ func validateMediaReferences(inputs []MediaReference, kind string) error {
 			if len(ref.Data) > maxReferenceVideoBytes {
 				return ErrReferenceVideoTooLarge
 			}
-			if contentType != "video/mp4" && contentType != "video/quicktime" && contentType != "video/mov" {
-				return fmt.Errorf("%w: reference video must be MP4 or MOV", ErrUnsupportedParams)
+			if contentType != "video/mp4" && contentType != "video/quicktime" && contentType != "video/mov" && contentType != "video/webm" {
+				return fmt.Errorf("%w: reference video must be MP4, MOV, or WebM", ErrUnsupportedParams)
 			}
 		case "audio":
 			if len(ref.Data) > maxReferenceAudioBytes {
 				return ErrReferenceAudioTooLarge
 			}
 			switch contentType {
-			case "audio/mpeg", "audio/wav", "audio/x-wav", "audio/mp4", "audio/aac", "audio/x-m4a":
+			case "audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/mp4", "audio/aac", "audio/x-m4a", "audio/ogg", "audio/flac":
 			default:
 				return fmt.Errorf("%w: unsupported reference audio format", ErrUnsupportedParams)
 			}

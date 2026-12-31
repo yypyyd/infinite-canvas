@@ -314,3 +314,53 @@ func TestMuseStageErrorsAndFailureSummary(t *testing.T) {
 		}
 	})
 }
+
+func TestMuseMultimodalVideoPromptAndAttachmentMIME(t *testing.T) {
+	prompt := buildVideoPrompt("按@视频1动作衔接，角色音色参考@音频1", VideoRequest{
+		AspectRatio:     "21:9",
+		DurationSeconds: 4,
+		GenerateAudio:   true,
+		References:      [][]byte{[]byte("img1"), []byte("img2")},
+		VideoReferences: []MediaReference{{Data: []byte("vid1"), ContentType: "video/mp4", Filename: "clip.mp4"}},
+		AudioReferences: []MediaReference{{Data: []byte("aud1"), ContentType: "audio/mpeg", Filename: "voice.mp3"}, {Data: []byte("aud2"), ContentType: "audio/wav", Filename: "sfx.wav"}},
+	})
+	for _, want := range []string{"画面比例：21:9", "原生单段输出 4 秒", "附带的 2 张图片", "附带 1 段参考视频", "附带 2 段参考音频"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt missing %q: %s", want, prompt)
+		}
+	}
+
+	cases := []struct {
+		kind, ct, name string
+		data           []byte
+		wantMIME       string
+		wantExt        string
+	}{
+		{"video", "video/mp4", "a.mp4", []byte("mp4"), "video/mp4", ".mp4"},
+		{"video", "video/mov", "a.mov", []byte("mov"), "video/quicktime", ".mov"},
+		{"video", "application/octet-stream", "clip.webm", []byte("webm"), "video/webm", ".webm"},
+		{"audio", "audio/mp3", "v.mp3", []byte("mp3"), "audio/mpeg", ".mp3"},
+		{"audio", "audio/x-wav", "v.wav", []byte("wav"), "audio/x-wav", ".wav"},
+		{"audio", "", "voice.m4a", []byte("m4a"), "audio/mp4", ".m4a"},
+		{"audio", "", "bg.flac", []byte("flac"), "audio/flac", ".flac"},
+		{"image", "image/jpeg", "p.jpg", []byte{0xff, 0xd8, 0xff, 0xe0}, "image/jpeg", ".jpg"},
+	}
+	for _, tc := range cases {
+		gotMIME := detectAttachmentMIME(tc.kind, tc.data, tc.ct, tc.name)
+		if gotMIME != tc.wantMIME {
+			t.Fatalf("detectAttachmentMIME(%s,%q,%q) = %q, want %q", tc.kind, tc.ct, tc.name, gotMIME, tc.wantMIME)
+		}
+		gotExt := extensionForKind(tc.kind, gotMIME, tc.name)
+		if gotExt != tc.wantExt {
+			t.Fatalf("extensionForKind(%s,%q,%q) = %q, want %q", tc.kind, gotMIME, tc.name, gotExt, tc.wantExt)
+		}
+	}
+
+	c := NewClient("")
+	if _, _, err := c.runMediaTurn(t.Context(), "hatch_sess=tok", "test", nil, []MediaReference{{Data: nil}}, nil, time.Second, "video", false); !errors.Is(err, ErrInvalidParams) {
+		t.Fatalf("empty video ref must return ErrInvalidParams, got %v", err)
+	}
+	if _, _, err := c.runMediaTurn(t.Context(), "hatch_sess=tok", "test", nil, nil, []MediaReference{{Data: nil}}, time.Second, "video", false); !errors.Is(err, ErrInvalidParams) {
+		t.Fatalf("empty audio ref must return ErrInvalidParams, got %v", err)
+	}
+}

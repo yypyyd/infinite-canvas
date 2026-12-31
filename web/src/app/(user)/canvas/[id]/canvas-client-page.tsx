@@ -4998,25 +4998,35 @@ function InfiniteCanvasPage() {
                     }
                 />
             ) : (
-                <CanvasNodePromptPanel
-                    node={panelNode}
-                    isRunning={runningNodeId === panelNode.id}
-                    mentionReferences={canvasMentionReferences.filter((reference) => reference.nodeId !== panelNode.id)}
-                    referenceImages={buildNodeGenerationInputs(resources.generationNodes(panelNode.id)).flatMap((input) => (input.image ? [input.image] : []))}
-                    onMentionReference={(reference) => connectNodes({ nodeId: reference.nodeId, handleType: "source" }, panelNode.id)}
-                    onPromptChange={handleNodePromptChange}
-                    onConfigChange={handleConfigNodeChange}
-                    onGenerate={handleGenerateNode}
-                    onStop={confirmStopGeneration}
-                    mentionMenuDisabled={promptEditorNodeId === panelNode.id}
-                    onOpenPromptEditor={(nodeId) => setPromptEditorNodeId(nodeId)}
-                    onImageSettingsOpenChange={(open) => {
-                        setNodeImageSettingsOpen(open);
-                        if (open) setToolbarNodeId(null);
-                    }}
-                />
+                (() => {
+                    const panelInputs = buildNodeGenerationInputs(resources.generationNodes(panelNode.id));
+                    const panelLimitWarning =
+                        panelNode.type === CanvasNodeType.Video
+                            ? findNodeReferenceLimitError(panelInputs, nodeReferenceCapabilities("video", resolveCanvasVideoConfig(buildGenerationConfig(effectiveConfig, panelNode, "video"), managedModels, pricingRules).model, managedModels)) || undefined
+                            : undefined;
+                    return (
+                        <CanvasNodePromptPanel
+                            node={panelNode}
+                            isRunning={runningNodeId === panelNode.id}
+                            mentionReferences={canvasMentionReferences.filter((reference) => reference.nodeId !== panelNode.id)}
+                            referenceImages={panelInputs.flatMap((input) => (input.image ? [input.image] : []))}
+                            referenceLimitWarning={panelLimitWarning}
+                            onMentionReference={(reference) => connectNodes({ nodeId: reference.nodeId, handleType: "source" }, panelNode.id)}
+                            onPromptChange={handleNodePromptChange}
+                            onConfigChange={handleConfigNodeChange}
+                            onGenerate={handleGenerateNode}
+                            onStop={confirmStopGeneration}
+                            mentionMenuDisabled={promptEditorNodeId === panelNode.id}
+                            onOpenPromptEditor={(nodeId) => setPromptEditorNodeId(nodeId)}
+                            onImageSettingsOpenChange={(open) => {
+                                setNodeImageSettingsOpen(open);
+                                if (open) setToolbarNodeId(null);
+                            }}
+                        />
+                    );
+                })()
             ),
-        [resources, canvasMentionReferences, configInputsById, confirmStopGeneration, connectNodes, effectiveConfig, managedModels, handleConfigNodeChange, handleGenerateNode, handleNodePromptChange, promptEditorNodeId, runningNodeId],
+        [resources, canvasMentionReferences, configInputsById, confirmStopGeneration, connectNodes, effectiveConfig, managedModels, pricingRules, handleConfigNodeChange, handleGenerateNode, handleNodePromptChange, promptEditorNodeId, runningNodeId],
     );
 
     const renderCanvasConfigNode = useCallback(

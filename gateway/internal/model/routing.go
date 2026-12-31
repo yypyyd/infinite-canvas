@@ -315,9 +315,10 @@ func CanonicalRoutingCatalog() []CanonicalModelDefinition {
 			// Adobe free Firefly supply only exposes GPT Image 2 at 1K/2K.
 			route("image.gpt-image-2.adobe", "gpt-image-2", "adobe", "firefly-gpt-image-2", "", imageProfile(adobeWideRatios, []string{"1K", "2K"}, 6)),
 		}},
-		// Adobe's current video endpoint accepts only these aspect ratios.
+		// Adobe's current video endpoint accepts 16:9/1:1/9:16, 4–8s 720p, up to
+		// 10 reference images/keyframes and 1 source reference video (total <= 10).
 		{Model: LogicalModel{ID: "kling-4.0", Kind: "video", Name: "Kling 4.0", Enabled: true}, Routes: []ModelRoute{
-			route("video.kling-4.0.adobe", "kling-4.0", "adobe", "firefly-kling-4", "", videoProfile([]string{"16:9", "1:1", "9:16"}, []string{"720p"}, []string{"4s", "5s", "6s", "7s", "8s"}, 10, 0, 0, 10, true, "mixed")),
+			route("video.kling-4.0.adobe", "kling-4.0", "adobe", "firefly-kling-4", "", videoProfile([]string{"16:9", "1:1", "9:16"}, []string{"720p"}, []string{"4s", "5s", "6s", "7s", "8s"}, 10, 1, 0, 10, true, "mixed")),
 		}},
 		{Model: LogicalModel{ID: "seedream-5.0-pro", Kind: "image", Name: "Seedream 5.0 Pro", Enabled: true}, Routes: []ModelRoute{
 			route("image.seedream-5.0-pro.byteplus", "seedream-5.0-pro", "byteplus", "lumina-seedream-5.0-pro", "7657401949175693322", imageProfile(commonImageRatios, []string{"1K", "2K"}, 10)),
@@ -335,17 +336,18 @@ func CanonicalRoutingCatalog() []CanonicalModelDefinition {
 			route("image.grok-imagine-image.grok", "grok-imagine-image", "grok", "grok-imagine-image", "grok-imagine-image", imageProfile([]string{"2:3", "3:2", "1:1", "9:16", "16:9"}, []string{"1K"}, 0)),
 		}},
 		{Model: LogicalModel{ID: "grok-imagine-video", Kind: "video", Name: "Grok Imagine Video", Enabled: true}, Routes: []ModelRoute{
-			route("video.grok-imagine-video.grok", "grok-imagine-video", "grok", "grok-video", "grok-imagine-video", videoProfile([]string{"2:3", "3:2", "1:1", "9:16", "16:9"}, []string{"720p"}, []string{"6s", "10s"}, 6, 0, 0, 0, false, "asset")),
+			route("video.grok-imagine-video.grok", "grok-imagine-video", "grok", "grok-video", "grok-imagine-video", videoProfile([]string{"2:3", "3:2", "1:1", "9:16", "16:9"}, []string{"720p"}, []string{"6s", "10s", "15s"}, 7, 0, 0, 0, false, "asset")),
 		}},
 		// Muse has no structured generation parameters: the VM agent fulfils a
-		// natural-language turn, so only the aspect ratio and duration are
-		// expressed in the prompt. Native video outputs ~5s–30s 720p with
-		// audio and accepts up to 4 reference images.
+		// natural-language turn, so aspect ratio, duration, and multimodal file_ref
+		// attachments are expressed in the turn. Official Muse Video 2 supports
+		// 4s–30s 720p with native audio, 6 ratios, and up to 20 images, 5 videos,
+		// and 5 audios (30 combined).
 		{Model: LogicalModel{ID: "muse-image", Kind: "image", Name: "Muse Image", Enabled: true}, Routes: []ModelRoute{
 			route("image.muse-image.muse", "muse-image", "muse", "muse-image", "", imageProfile(commonImageRatios, []string{"1K"}, 1)),
 		}},
 		{Model: LogicalModel{ID: "muse-video", Kind: "video", Name: "Muse Video", Enabled: true}, Routes: []ModelRoute{
-			route("video.muse-video.muse", "muse-video", "muse", "muse-video", "", videoProfile(commonImageRatios, []string{"720p"}, durationRange(5, 30), 4, 0, 0, 0, true, "asset")),
+			route("video.muse-video.muse", "muse-video", "muse", "muse-video", "", videoProfile([]string{"1:1", "16:9", "9:16", "4:3", "3:4", "21:9"}, []string{"720p"}, durationRange(4, 30), 20, 5, 5, 30, true, "asset")),
 		}},
 	}
 }

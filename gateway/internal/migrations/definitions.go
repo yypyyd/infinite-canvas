@@ -2299,4 +2299,23 @@ SET capabilities = (
 ), updated_at = NOW()
 WHERE id = 'video.muse-video.muse';
 `,
+	"000057_video_models_official_capabilities.sql": `-- Align active built-in video routes with official multimodal capabilities:
+-- - muse-video: 4s..30s, 6 ratios (incl. 21:9), up to 20 images / 5 videos / 5 audios (30 total)
+-- - kling-4.0: keep 4s..8s & 10 images, enable 1 source reference video (total <= 10)
+-- - grok-imagine-video: 6s/10s/15s, up to 7 reference images
+UPDATE model_routes
+SET capabilities = '[{"operations":["generation"],"ratios":["1:1","16:9","9:16","4:3","3:4","21:9"],"resolutions":["720p"],"durations":["4s","5s","6s","7s","8s","9s","10s","11s","12s","13s","14s","15s","16s","17s","18s","19s","20s","21s","22s","23s","24s","25s","26s","27s","28s","29s","30s"],"max_reference_images":20,"max_reference_videos":5,"max_reference_audios":5,"max_reference_media":30,"reference_mode":"asset","supports_audio_output":true}]'::jsonb,
+    updated_at = NOW()
+WHERE id = 'video.muse-video.muse';
+
+UPDATE model_routes
+SET capabilities = '[{"operations":["generation"],"ratios":["16:9","1:1","9:16"],"resolutions":["720p"],"durations":["4s","5s","6s","7s","8s"],"max_reference_images":10,"max_reference_videos":1,"max_reference_media":10,"reference_mode":"mixed","supports_audio_output":true}]'::jsonb,
+    updated_at = NOW()
+WHERE id = 'video.kling-4.0.adobe';
+
+UPDATE model_routes
+SET capabilities = '[{"operations":["generation"],"ratios":["2:3","3:2","1:1","9:16","16:9"],"resolutions":["720p"],"durations":["6s","10s","15s"],"max_reference_images":7,"reference_mode":"asset"}]'::jsonb,
+    updated_at = NOW()
+WHERE id = 'video.grok-imagine-video.grok';
+`,
 }

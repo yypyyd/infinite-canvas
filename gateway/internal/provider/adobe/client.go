@@ -464,7 +464,7 @@ func isUnsupportedVideoModel(err error, body []byte) bool {
 }
 
 func (c *Client) GenerateVideo(ctx context.Context, sessionKey, token, arpSessionToken, engine, prompt, aspectRatio string, durationSeconds int, resolution, referenceMode, upstreamModel string, inputs VideoInputs, downloadResult bool) ([]byte, map[string]any, error) {
-	if len(inputs.ImageBlobIDs)+len(inputs.KeyframeBlobIDs) > 10 || (referenceMode != "" && referenceMode != "mixed" && referenceMode != "asset" && referenceMode != "frame") {
+	if len(inputs.ImageBlobIDs)+len(inputs.KeyframeBlobIDs)+len(inputs.VideoBlobIDs) > 10 || len(inputs.VideoBlobIDs) > 1 || (referenceMode != "" && referenceMode != "mixed" && referenceMode != "asset" && referenceMode != "frame") {
 		return nil, nil, ErrInvalidParams
 	}
 	submitSess, err := c.newSubmitTLSClient(sessionKey)

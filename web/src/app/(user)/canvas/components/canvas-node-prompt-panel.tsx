@@ -38,6 +38,7 @@ type CanvasNodePromptPanelProps = {
     onStop: (nodeId: string) => void;
     mentionReferences?: CanvasResourceReference[];
     referenceImages?: ReferenceImage[];
+    referenceLimitWarning?: string;
     onMentionReference?: (reference: CanvasResourceReference) => void;
     mentionMenuDisabled?: boolean;
     onImageSettingsOpenChange?: (open: boolean) => void;
@@ -53,6 +54,7 @@ export function CanvasNodePromptPanel({
     onStop,
     mentionReferences = [],
     referenceImages = [],
+    referenceLimitWarning,
     onMentionReference,
     mentionMenuDisabled = false,
     onImageSettingsOpenChange,
@@ -76,10 +78,11 @@ export function CanvasNodePromptPanel({
     const config = mode === "video" ? resolveCanvasVideoConfig(baseConfig, managedModels, pricingRules) : baseConfig;
     const imageSupportsReferences = supportsImageReferences(config.model, managedModels);
     const referenceCapabilities = mode === "video" ? videoReferenceCapabilities(config.model, managedModels) : { image: mode === "text" || (mode === "image" && imageSupportsReferences), video: false, audio: false };
-    const videoImageLimitWarning =
-        mode === "video" && referenceCapabilities.image && "maxImages" in referenceCapabilities && referenceCapabilities.maxImages > 0 && referenceImages.length > referenceCapabilities.maxImages
+    const videoReferenceLimitWarning =
+        referenceLimitWarning ||
+        (mode === "video" && referenceCapabilities.image && "maxImages" in referenceCapabilities && referenceCapabilities.maxImages > 0 && referenceImages.length > referenceCapabilities.maxImages
             ? `当前模型最多支持 ${referenceCapabilities.maxImages} 张参考图，已连接 ${referenceImages.length} 张，请断开多余连线或切换模型`
-            : null;
+            : null);
     const visibleMentionReferences = mentionReferences.filter(
         (reference) => reference.kind === "text" || (reference.kind === "image" && referenceCapabilities.image) || (reference.kind === "video" && referenceCapabilities.video) || (reference.kind === "audio" && referenceCapabilities.audio),
     );
@@ -146,10 +149,10 @@ export function CanvasNodePromptPanel({
             {mode === "video" && videoReferenceCapabilities(config.model, managedModels).referenceMode === "mixed" ? (
                 <CanvasVideoReferences images={referenceImages} keyframeIds={node.metadata?.videoKeyframeIds || []} onChange={(videoKeyframeIds) => onConfigChange(node.id, { videoKeyframeIds })} />
             ) : null}
-            {videoImageLimitWarning ? (
+            {videoReferenceLimitWarning ? (
                 <div className="mt-2 flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs leading-5" style={{ background: token.colorWarningBg, borderColor: token.colorWarningBorder, color: token.colorWarningText }}>
                     <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                    <span>{videoImageLimitWarning}</span>
+                    <span>{videoReferenceLimitWarning}</span>
                 </div>
             ) : null}
             <div className="mt-2 grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2">

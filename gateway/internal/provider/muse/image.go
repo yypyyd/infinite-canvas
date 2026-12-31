@@ -18,11 +18,13 @@ import (
 )
 
 const (
-	uploadChunkBytes   = 512 << 10
-	maxReferenceBytes  = 25 << 20
-	maxAssetBytes      = 128 << 20
-	defaultTurnTimeout = 10 * time.Minute
-	assetDownloadWait  = 3 * time.Minute
+	uploadChunkBytes       = 512 << 10
+	maxReferenceBytes      = 25 << 20
+	maxReferenceVideoBytes = 200 << 20
+	maxReferenceAudioBytes = 50 << 20
+	maxAssetBytes          = 128 << 20
+	defaultTurnTimeout     = 10 * time.Minute
+	assetDownloadWait      = 3 * time.Minute
 )
 
 // ImageRequest mirrors the provider-neutral image request used by the other
@@ -98,10 +100,10 @@ func (c *Client) GenerateImage(ctx context.Context, cookie string, request Image
 	if prompt == "" {
 		return nil, nil, fmt.Errorf("%w: prompt is required", ErrInvalidParams)
 	}
-	return c.runMediaTurn(ctx, cookie, buildPrompt(prompt, request), request.References, defaultTurnTimeout, "image", request.DownloadResult)
+	return c.runMediaTurn(ctx, cookie, buildPrompt(prompt, request), request.References, nil, nil, defaultTurnTimeout, "image", request.DownloadResult)
 }
 
-func (c *Client) runMediaTurn(ctx context.Context, cookie, promptText string, references [][]byte, timeout time.Duration, wantKind string, downloadResult bool) ([]byte, map[string]any, error) {
+func (c *Client) runMediaTurn(ctx context.Context, cookie, promptText string, references [][]byte, videoReferences, audioReferences []MediaReference, timeout time.Duration, wantKind string, downloadResult bool) ([]byte, map[string]any, error) {
 	cookie = normalizeCookie(cookie)
 	if !IsMuseCookie(cookie) {
 		return nil, nil, ErrAuth
@@ -112,6 +114,22 @@ func (c *Client) runMediaTurn(ctx context.Context, cookie, promptText string, re
 		}
 		if len(raw) > maxReferenceBytes {
 			return nil, nil, fmt.Errorf("%w: reference image %d exceeds %d MiB", ErrInvalidParams, index+1, maxReferenceBytes>>20)
+		}
+	}
+	for index, ref := range videoReferences {
+		if len(ref.Data) == 0 {
+			return nil, nil, fmt.Errorf("%w: reference video %d is empty", ErrInvalidParams, index+1)
+		}
+		if len(ref.Data) > maxReferenceVideoBytes {
+			return nil, nil, fmt.Errorf("%w: reference video %d exceeds %d MiB", ErrInvalidParams, index+1, maxReferenceVideoBytes>>20)
+		}
+	}
+	for index, ref := range audioReferences {
+		if len(ref.Data) == 0 {
+			return nil, nil, fmt.Errorf("%w: reference audio %d is empty", ErrInvalidParams, index+1)
+		}
+		if len(ref.Data) > maxReferenceAudioBytes {
+			return nil, nil, fmt.Errorf("%w: reference audio %d exceeds %d MiB", ErrInvalidParams, index+1, maxReferenceAudioBytes>>20)
 		}
 	}
 
@@ -141,14 +159,14 @@ func (c *Client) runMediaTurn(ctx context.Context, cookie, promptText string, re
 	defer t.close()
 
 	items := []map[string]any{{"type": "text", "text": promptText}}
-	for index, raw := range references {
-		refPath, mimeType, err := t.uploadReference(ctx, index, raw)
+	appendUpload := func(kind string, index int, data []byte, contentType, filename string) error {
+		refPath, mimeType, err := t.uploadFile(ctx, kind, index, data, contentType, filename)
 		if err != nil {
 			var stageErr *StageError
 			if errors.As(err, &stageErr) {
-				return nil, nil, err
+				return err
 			}
-			return nil, nil, &StageError{Cause: ErrTemporaryUpstream, Stage: "upload_ref", Detail: "transport"}
+			return &StageError{Cause: ErrTemporaryUpstream, Stage: "upload_ref", Detail: "transport"}
 		}
 		items = append(items, map[string]any{
 			"type":      "file_ref",
@@ -156,6 +174,22 @@ func (c *Client) runMediaTurn(ctx context.Context, cookie, promptText string, re
 			"path":      refPath,
 			"filename":  path.Base(refPath),
 		})
+		return nil
+	}
+	for index, raw := range references {
+		if err := appendUpload("image", index+1, raw, "", ""); err != nil {
+			return nil, nil, err
+		}
+	}
+	for index, ref := range videoReferences {
+		if err := appendUpload("video", index+1, ref.Data, ref.ContentType, ref.Filename); err != nil {
+			return nil, nil, err
+		}
+	}
+	for index, ref := range audioReferences {
+		if err := appendUpload("audio", index+1, ref.Data, ref.ContentType, ref.Filename); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	turnCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -793,11 +827,11 @@ func encodeJSON(payload any) []byte {
 	return encoded
 }
 
-// uploadReference writes one reference image into the VM workspace and returns
-// its workspace path and detected MIME type.
-func (t *tunnel) uploadReference(ctx context.Context, index int, data []byte) (string, string, error) {
-	mimeType := http.DetectContentType(data)
-	target := fmt.Sprintf("workspace/user/files/reference_%d_%s%s", index, randomSuffix(), extensionFor(mimeType))
+// uploadFile writes one reference image, video, or audio into the VM workspace
+// and returns its workspace path and resolved MIME type.
+func (t *tunnel) uploadFile(ctx context.Context, kind string, index int, data []byte, contentType, filename string) (string, string, error) {
+	mimeType := detectAttachmentMIME(kind, data, contentType, filename)
+	target := fmt.Sprintf("workspace/user/files/reference_%s_%d_%s%s", kind, index, randomSuffix(), extensionForKind(kind, mimeType, filename))
 	chunks := (len(data) + uploadChunkBytes - 1) / uploadChunkBytes
 	if chunks == 0 {
 		chunks = 1
@@ -876,6 +910,103 @@ func fileserverURL(workspacePath string) string {
 		workspacePath = "workspace/" + workspacePath
 	}
 	return origin + "/api/session/fileserver-read?path=" + url.QueryEscape(workspacePath)
+}
+
+func detectAttachmentMIME(kind string, data []byte, contentType, filename string) string {
+	ct := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+	if ct == "video/mov" {
+		ct = "video/quicktime"
+	} else if ct == "audio/mp3" {
+		ct = "audio/mpeg"
+	}
+	switch kind {
+	case "video":
+		if strings.HasPrefix(ct, "video/") {
+			return ct
+		}
+		ext := strings.ToLower(path.Ext(strings.TrimSpace(filename)))
+		switch ext {
+		case ".mov":
+			return "video/quicktime"
+		case ".webm":
+			return "video/webm"
+		case ".mp4", ".m4v":
+			return "video/mp4"
+		}
+		if detected := http.DetectContentType(data); strings.HasPrefix(detected, "video/") {
+			return detected
+		}
+		return "video/mp4"
+	case "audio":
+		if strings.HasPrefix(ct, "audio/") {
+			return ct
+		}
+		ext := strings.ToLower(path.Ext(strings.TrimSpace(filename)))
+		switch ext {
+		case ".wav":
+			return "audio/wav"
+		case ".m4a":
+			return "audio/mp4"
+		case ".aac":
+			return "audio/aac"
+		case ".ogg":
+			return "audio/ogg"
+		case ".flac":
+			return "audio/flac"
+		case ".mp3":
+			return "audio/mpeg"
+		}
+		if detected := http.DetectContentType(data); strings.HasPrefix(detected, "audio/") {
+			return detected
+		}
+		return "audio/mpeg"
+	default:
+		if detected := http.DetectContentType(data); strings.HasPrefix(detected, "image/") {
+			return detected
+		}
+		if strings.HasPrefix(ct, "image/") {
+			return ct
+		}
+		return "image/png"
+	}
+}
+
+func extensionForKind(kind, mimeType, filename string) string {
+	mt := strings.ToLower(mimeType)
+	switch kind {
+	case "video":
+		switch {
+		case strings.Contains(mt, "quicktime"), strings.Contains(mt, "mov"):
+			return ".mov"
+		case strings.Contains(mt, "webm"):
+			return ".webm"
+		default:
+			if ext := strings.ToLower(path.Ext(strings.TrimSpace(filename))); ext == ".mov" || ext == ".webm" || ext == ".mp4" {
+				return ext
+			}
+			return ".mp4"
+		}
+	case "audio":
+		switch {
+		case strings.Contains(mt, "wav"):
+			return ".wav"
+		case strings.Contains(mt, "m4a"), strings.Contains(mt, "mp4"):
+			return ".m4a"
+		case strings.Contains(mt, "aac"):
+			return ".aac"
+		case strings.Contains(mt, "ogg"):
+			return ".ogg"
+		case strings.Contains(mt, "flac"):
+			return ".flac"
+		default:
+			if ext := strings.ToLower(path.Ext(strings.TrimSpace(filename))); ext == ".wav" || ext == ".m4a" || ext == ".aac" || ext == ".ogg" || ext == ".flac" || ext == ".mp3" {
+				return ext
+			}
+			return ".mp3"
+		}
+	default:
+		return extensionFor(mt)
+	}
 }
 
 func extensionFor(mimeType string) string {

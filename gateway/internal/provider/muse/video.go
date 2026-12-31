@@ -9,9 +9,18 @@ import (
 
 const defaultVideoTurnTimeout = 15 * time.Minute
 
+// MediaReference carries one uploaded reference video or audio payload for a
+// Muse multimodal video turn.
+type MediaReference struct {
+	Data        []byte
+	ContentType string
+	Filename    string
+}
+
 // VideoRequest mirrors the provider-neutral video request. muse's native video
-// tool produces a ~5s–30s 720p clip with synthesized audio and accepts
-// natural-language aspect ratio, duration, and reference images (up to 4).
+// tool produces a 4s–30s 720p clip with synthesized audio and accepts
+// natural-language aspect ratio, duration, and multimodal references (up to
+// 20 images, 5 videos, and 5 audios).
 type VideoRequest struct {
 	Model           string
 	Prompt          string
@@ -20,6 +29,8 @@ type VideoRequest struct {
 	DurationSeconds int
 	GenerateAudio   bool
 	References      [][]byte
+	VideoReferences []MediaReference
+	AudioReferences []MediaReference
 	DownloadResult  bool
 }
 
@@ -30,7 +41,7 @@ func (c *Client) GenerateVideo(ctx context.Context, cookie string, request Video
 	if prompt == "" {
 		return nil, nil, fmt.Errorf("%w: prompt is required", ErrInvalidParams)
 	}
-	return c.runMediaTurn(ctx, cookie, buildVideoPrompt(prompt, request), request.References, defaultVideoTurnTimeout, "video", request.DownloadResult)
+	return c.runMediaTurn(ctx, cookie, buildVideoPrompt(prompt, request), request.References, request.VideoReferences, request.AudioReferences, defaultVideoTurnTimeout, "video", request.DownloadResult)
 }
 
 func buildVideoPrompt(prompt string, request VideoRequest) string {
@@ -61,6 +72,12 @@ func buildVideoPrompt(prompt string, request VideoRequest) string {
 		} else {
 			fmt.Fprintf(&b, "\n请参考附带的 %d 张图片素材中的主体外观、服装与场景进行视频生成，保持参考主体一致。", len(request.References))
 		}
+	}
+	if len(request.VideoReferences) > 0 {
+		fmt.Fprintf(&b, "\n本次同时附带 %d 段参考视频（按附件顺序对应视频1至视频%d），请参考其中的动作、运镜、画面衔接或风格进行视频生成。", len(request.VideoReferences), len(request.VideoReferences))
+	}
+	if len(request.AudioReferences) > 0 {
+		fmt.Fprintf(&b, "\n本次同时附带 %d 段参考音频（按附件顺序对应音频1至音频%d），请参考其中的人声音色、节奏或音效氛围进行视频生成。", len(request.AudioReferences), len(request.AudioReferences))
 	}
 	if !request.GenerateAudio {
 		b.WriteString("\n音频设置：本条视频不需要任何人声说话或旁白（若视频生成工具支持关闭人声/配音选项请关闭），只保留轻微自然的环境音。")

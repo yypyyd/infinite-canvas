@@ -354,6 +354,14 @@ var dramaVOVisualUnshieldReplacer = strings.NewReplacer(
 )
 
 var dramaVOVisualMouthReplacer = strings.NewReplacer(
+	"唇部自然开合贴合本镜台词", "双唇紧闭",
+	"唇部开合贴合本镜台词", "双唇紧闭",
+	"唇部自然开合贴合后半句台词", "双唇紧闭",
+	"唇部开合贴合后半句台词", "双唇紧闭",
+	"唇部开合贴合台词", "双唇紧闭",
+	"薄唇自然开合", "双唇紧闭",
+	"薄唇开合", "双唇紧闭",
+	"照原台词开口说话", "双唇紧闭",
 	"唇部开合说话", "双唇紧闭不语",
 	"嘴唇开合说话", "双唇紧闭不语",
 	"唇部自然开合贴合台词", "嘴唇紧闭",
@@ -400,7 +408,7 @@ func dramaCleanVoiceoverVisualText(s string) string {
 	s = dramaVOVisualShieldReplacer.Replace(s)
 	s = dramaVOVisualMouthReplacer.Replace(s)
 	s = dramaVOVisualUnshieldReplacer.Replace(s)
-	s = strings.NewReplacer("紧闭说话", "紧闭", "紧闭开口", "紧闭", "闭合说话", "闭合", "紧抿说话", "紧抿", "紧闭地说", "紧闭", "紧闭下说", "紧闭").Replace(s)
+	s = strings.NewReplacer("紧闭说话", "紧闭", "紧闭开口", "紧闭", "闭合说话", "闭合", "紧抿说话", "紧抿", "紧闭地说", "紧闭", "紧闭下说", "紧闭", "贴合本镜台词", "", "贴合后半句台词", "", "贴合台词", "", "照原台词", "", "语气里带一点沙砾感", "").Replace(s)
 	for _, dup := range []string{
 		"双唇紧闭，嘴唇紧闭", "嘴唇紧闭，双唇紧闭", "双唇紧闭，双唇紧闭", "嘴唇紧闭，嘴唇紧闭", "双唇紧闭，双唇自然闭合",
 	} {
@@ -956,10 +964,10 @@ func (c *dramaScriptAlignContext) charKnown(n string) bool {
 	return c.isKnownChar(n) || c.isKnownChar(dramaAssetShortAlias(n))
 }
 
-// dramaStripCrossSceneLeakedCharacters 清洗大模型拆镜把「其他场次才登场的角色」幻觉写进本场镜头提示词与出镜名单的问题。
+// dramaStripCrossSceneNames 对齐前仅做跨场人名与名单剥离（不动闭唇/唱名声等声画线索，避免干扰逐字对齐器的声画模式判定）。
 // 判定条件刻意保守：该角色在剧本其它场有台词、在本场所有原始剧本行（含动作描述与台词正文）中均未被提及。
 // 清洗时从首帧/视频提示词中彻底移除其姓名子句（不写「不要出现X」等否定提示，避免生图模型被角色名 token 反向诱导）。
-func dramaStripCrossSceneLeakedCharacters(p *dramaScriptPlan, script string, rawLines []dramaScriptLine) {
+func dramaStripCrossSceneNames(p *dramaScriptPlan, script string, rawLines []dramaScriptLine) {
 	if p == nil || len(p.Shots) == 0 || len(rawLines) == 0 {
 		return
 	}
@@ -1016,56 +1024,6 @@ func dramaStripCrossSceneLeakedCharacters(p *dramaScriptPlan, script string, raw
 		speakers = append(speakers, sp)
 	}
 
-	stripPromptNames := func(prompt string, banned map[string]bool, keepNames []string) string {
-		p := strings.TrimSpace(prompt)
-		if p == "" || len(banned) == 0 {
-			return p
-		}
-		trailStop := strings.HasSuffix(p, "。")
-		clauses := strings.Split(strings.TrimRight(p, "。"), "，")
-		outCl := []string{}
-		for _, cl := range clauses {
-			cl = strings.TrimSpace(cl)
-			if cl == "" {
-				continue
-			}
-			hit := false
-			for bn := range banned {
-				if strings.Contains(cl, bn) {
-					hit = true
-					break
-				}
-			}
-			if !hit {
-				outCl = append(outCl, cl)
-				continue
-			}
-			hasOther := false
-			for _, kn := range keepNames {
-				if kn != "" && !banned[kn] && strings.Contains(cl, kn) {
-					hasOther = true
-					break
-				}
-			}
-			if !hasOther {
-				continue // 纯泄露角色描述子句：整句剥离，避免残留无主语半句
-			}
-			for bn := range banned {
-				cl = strings.ReplaceAll(cl, bn, "")
-			}
-			cl = strings.NewReplacer("与，", "，", "、，", "，", "和，", "，", "与。", "。", "、。", "。", "和。", "。", "与", "", "和", "").Replace(cl)
-			cl = strings.Trim(cl, "，、与和 ")
-			if cl != "" {
-				outCl = append(outCl, cl)
-			}
-		}
-		res := strings.Join(outCl, "，")
-		if res != "" && trailStop {
-			res += "。"
-		}
-		return res
-	}
-
 	for i := range p.Shots {
 		s := &p.Shots[i]
 		scName := strings.TrimSpace(s.SceneName)
@@ -1090,13 +1048,14 @@ func dramaStripCrossSceneLeakedCharacters(p *dramaScriptPlan, script string, raw
 			rawText = strings.Join(parts, "\n")
 		}
 		banned := map[string]bool{}
+		allVis := strings.Join([]string{s.KeyframePrompt, s.VisualPrompt, s.Staging, s.Performance, s.EndState, s.CameraMove}, " ")
 		for _, sp := range speakers {
 			if sp == s.SpeakerName {
 				continue
 			}
 			if !strings.Contains(rawText, sp) {
 				// 只剥离画面提示/名单，不动该镜头自身的台词文本（Dialogue 由逐字对齐保证）
-				if slices.Contains(s.CharacterNames, sp) || strings.Contains(s.KeyframePrompt, sp) || strings.Contains(s.VisualPrompt, sp) {
+				if slices.Contains(s.CharacterNames, sp) || strings.Contains(allVis, sp) {
 					banned[sp] = true
 				}
 			}
@@ -1111,8 +1070,14 @@ func dramaStripCrossSceneLeakedCharacters(p *dramaScriptPlan, script string, raw
 			}
 		}
 		s.CharacterNames = newChars
-		s.KeyframePrompt = stripPromptNames(s.KeyframePrompt, banned, newChars)
-		s.VisualPrompt = stripPromptNames(s.VisualPrompt, banned, newChars)
+		s.KeyframePrompt, _ = dramaDropForeignCharClauses(s.KeyframePrompt, banned, newChars)
+		s.VisualPrompt, _ = dramaDropForeignCharClauses(s.VisualPrompt, banned, newChars)
+		s.Staging, _ = dramaDropForeignCharClauses(s.Staging, banned, newChars)
+		s.Performance, _ = dramaDropForeignCharClauses(s.Performance, banned, newChars)
+		s.EndState, _ = dramaDropForeignCharClauses(s.EndState, banned, newChars)
+		if cmClean, cmDropped := dramaDropForeignCharClauses(s.CameraMove, banned, newChars); cmDropped {
+			s.CameraMove = cleanDramaCameraMoveText(cmClean)
+		}
 		if strings.TrimSpace(s.KeyframePrompt) == "" {
 			if len(newChars) > 0 {
 				s.KeyframePrompt = scName + "场景画面，" + strings.Join(newChars, "、") + "自然入画"
@@ -1122,6 +1087,399 @@ func dramaStripCrossSceneLeakedCharacters(p *dramaScriptPlan, script string, raw
 		}
 	}
 }
+
+// dramaStripCrossSceneLeakedCharacters 清洗大模型拆镜把「其他场次才登场的角色」幻觉写进本场镜头提示词与出镜名单的问题。
+// 判定条件刻意保守：该角色在剧本其它场有台词、在本场所有原始剧本行（含动作描述与台词正文）中均未被提及。
+// 清洗时从首帧/视频/站位/微表情/落幅/运镜提示词中彻底移除其姓名子句（不写「不要出现X」等否定提示，避免生图模型被角色名 token 反向诱导），
+// 同时消除唇形自相矛盾；只做剥离与闭唇收敛，保留原画面细节，绝不凭空写入说话人名字。
+func dramaStripCrossSceneLeakedCharacters(p *dramaScriptPlan, script string, rawLines []dramaScriptLine) {
+	if p == nil || len(p.Shots) == 0 || strings.TrimSpace(script) == "" {
+		return
+	}
+	sceneOrder := []string{}
+	sceneRaw := map[string][]string{}
+	curScene := ""
+	for _, rawLine := range strings.Split(script, "\n") {
+		ln := strings.TrimSpace(rawLine)
+		if ln == "" || strings.HasPrefix(ln, "#") {
+			continue
+		}
+		if strings.HasPrefix(ln, "【") {
+			if m := dramaBracketScenePattern.FindStringSubmatch(ln); m != nil {
+				curScene = strings.TrimSpace(m[1])
+				if _, ok := sceneRaw[curScene]; !ok {
+					sceneOrder = append(sceneOrder, curScene)
+					sceneRaw[curScene] = []string{}
+				}
+			}
+			continue
+		}
+		if m := dramaBracketLinePattern.FindStringSubmatch(ln); m == nil {
+			if sepIdx := strings.IndexAny(ln, "：:"); sepIdx > 0 {
+				speaker := strings.TrimSpace(ln[:sepIdx])
+				if speaker == "场景" {
+					body := strings.TrimSpace(ln[sepIdx+1:])
+					curScene = body
+					if _, ok := sceneRaw[curScene]; !ok {
+						sceneOrder = append(sceneOrder, curScene)
+						sceneRaw[curScene] = []string{}
+					}
+					continue
+				}
+			}
+		}
+		if curScene != "" {
+			if _, ok := sceneRaw[curScene]; !ok {
+				sceneOrder = append(sceneOrder, curScene)
+			}
+			sceneRaw[curScene] = append(sceneRaw[curScene], ln)
+		}
+	}
+	speakerSet := map[string]bool{}
+	speakers := []string{}
+	for _, l := range rawLines {
+		sp := strings.TrimSpace(l.Speaker)
+		if sp == "" || dramaIsNonCharacterSpeakerLabel(sp) || len([]rune(sp)) < 2 || speakerSet[sp] {
+			continue
+		}
+		speakerSet[sp] = true
+		speakers = append(speakers, sp)
+	}
+
+	for i := range p.Shots {
+		s := &p.Shots[i]
+		scName := strings.TrimSpace(s.SceneName)
+		scPrefix := ""
+		if scName != "" {
+			scPrefix = scName + "，"
+		}
+		banned := map[string]bool{}
+		if len(sceneOrder) >= 2 && scName != "" {
+			matchedScenes := []string{}
+			for _, k := range sceneOrder {
+				if k == scName || (len([]rune(k)) >= 2 && strings.Contains(scName, k)) || (len([]rune(scName)) >= 2 && strings.Contains(k, scName)) {
+					matchedScenes = append(matchedScenes, k)
+				}
+			}
+			if len(matchedScenes) > 0 {
+				rawParts := make([]string, 0, len(matchedScenes))
+				for _, k := range matchedScenes {
+					rawParts = append(rawParts, strings.Join(sceneRaw[k], "\n"))
+				}
+				rawText := strings.Join(rawParts, "\n")
+				for _, sp := range speakers {
+					if sp == s.SpeakerName || strings.Contains(rawText, sp) {
+						continue
+					}
+					allText := strings.Join([]string{s.KeyframePrompt, s.VisualPrompt, s.Staging, s.Performance, s.EndState, s.CameraMove}, " ")
+					if slices.Contains(s.CharacterNames, sp) || strings.Contains(allText, sp) {
+						banned[sp] = true
+					}
+				}
+				// 跨场说话人原句在本场画面上必须走画外音，且其本人不得作为本场画面人物残留
+				if spk := strings.TrimSpace(s.SpeakerName); spk != "" && !strings.Contains(rawText, spk) && strings.TrimSpace(s.Dialogue) != "" {
+					s.DialogueMode = "voiceover"
+					s.CharacterNames = filterCharsExcludingSpeaker(s.CharacterNames, spk)
+					banned[spk] = true
+				}
+			}
+		}
+		newChars := make([]string, 0, len(s.CharacterNames))
+		for _, cn := range s.CharacterNames {
+			if cn = strings.TrimSpace(cn); cn != "" && !banned[cn] && !slices.Contains(newChars, cn) {
+				newChars = append(newChars, cn)
+			}
+		}
+		s.CharacterNames = newChars
+		stageBan := map[string]bool{}
+		for k := range banned {
+			stageBan[k] = true
+		}
+		if s.DialogueMode == "voiceover" && strings.TrimSpace(s.SpeakerName) != "" && !slices.Contains(s.CharacterNames, s.SpeakerName) {
+			stageBan[s.SpeakerName] = true
+		}
+
+		idx := i % 3
+		prof := dramaDialogueActingProfile(s.Dialogue, s.Dialogue)
+		isOnscreenSpeech := s.DialogueMode != "voiceover" && strings.TrimSpace(s.Dialogue) != "" && s.SpeakerName != "" && slices.Contains(s.CharacterNames, s.SpeakerName)
+
+		// 1. 站位 staging（也进首帧与视频提示词，必须与最终出镜名单和唇形状态一致）
+		stClean, _ := dramaDropForeignCharClauses(s.Staging, stageBan, s.CharacterNames)
+		if isOnscreenSpeech {
+			stClean = dramaEnsureOnscreenSpeechLips(stClean, false)
+			if dramaHanOnlyCount(stClean) < 4 {
+				stClean = "画面主体人物保持当前站位与对话朝向"
+			}
+			s.Staging = stClean
+		} else {
+			s.Staging = dramaCleanVoiceoverVisualText(stClean)
+			if dramaHanOnlyCount(s.Staging) < 4 {
+				if len(s.CharacterNames) > 0 {
+					names := s.CharacterNames
+					if len(names) > 2 {
+						names = names[:2]
+					}
+					s.Staging = strings.Join(names, "、") + "位于画面主体位置，保持当前站位，双唇紧闭"
+				} else {
+					s.Staging = firstPricingNonEmpty(scName, "画面") + "环境陈设保持当前构图，光影自然流动"
+				}
+			}
+		}
+
+		// 2. 首帧与动态提示词（只做污染剥离与唇形互斥，保留原画面细节，绝不凭空写入说话人名字）
+		kfClean, _ := dramaDropForeignCharClauses(s.KeyframePrompt, stageBan, s.CharacterNames)
+		vpClean, _ := dramaDropForeignCharClauses(s.VisualPrompt, stageBan, s.CharacterNames)
+		if isOnscreenSpeech {
+			kfClean = dramaEnsureOnscreenSpeechLips(kfClean, false)
+			if dramaHanOnlyCount(kfClean) < 5 {
+				kfClean = dramaEnsureOnscreenSpeechLips(scPrefix+"画面主体人物"+prof.kfPoses[idx]+"，"+prof.emotion, false)
+			}
+			s.KeyframePrompt = kfClean
+			vpClean = dramaEnsureOnscreenSpeechLips(vpClean, true)
+			if dramaHanOnlyCount(vpClean) < 5 {
+				vpClean = dramaEnsureOnscreenSpeechLips(scPrefix+prof.vpActs[idx]+"，衣摆与发丝随动作自然起伏", true)
+			}
+			s.VisualPrompt = vpClean
+		} else {
+			kfClean = dramaCleanVoiceoverVisualText(kfClean)
+			if dramaHanOnlyCount(kfClean) < 4 {
+				namesText := strings.Join(s.CharacterNames, "、")
+				if namesText != "" {
+					s.KeyframePrompt = scPrefix + namesText + "入画，双唇紧闭，保持当前姿态与站位构图，画面稳定"
+				} else {
+					s.KeyframePrompt = scPrefix + "环境陈设与光影自然流动，画面安静稳定"
+				}
+			} else {
+				if len(s.CharacterNames) > 0 && !dramaClosedMouthCueInText(kfClean) {
+					kfClean = strings.TrimRight(kfClean, "。；; ") + "，双唇紧闭"
+				}
+				s.KeyframePrompt = kfClean
+			}
+			vpClean = dramaCleanVoiceoverVisualText(vpClean)
+			if dramaHanOnlyCount(vpClean) < 4 {
+				namesText := strings.Join(s.CharacterNames, "、")
+				if namesText != "" {
+					namesText += "保持当前动作与站位，"
+				}
+				s.VisualPrompt = dramaCleanVoiceoverVisualText(scPrefix + namesText + "双唇紧闭神色专注，环境光影自然流动")
+			} else {
+				if !dramaClosedMouthCueInText(vpClean) {
+					vpClean = strings.TrimRight(vpClean, "。；; ") + "，双唇紧闭"
+				}
+				s.VisualPrompt = vpClean
+			}
+		}
+
+		// 3. 微表情 performance 与落幅 endState（均会拼入视频提示词，同样不能残留泄露人物或冲突唇形）
+		pfClean, _ := dramaDropForeignCharClauses(s.Performance, stageBan, s.CharacterNames)
+		edClean, _ := dramaDropForeignCharClauses(s.EndState, stageBan, s.CharacterNames)
+		if isOnscreenSpeech {
+			pfClean = dramaEnsureOnscreenSpeechLips(pfClean, false)
+			if dramaHanOnlyCount(pfClean) < 4 {
+				pfClean = dramaEnsureOnscreenSpeechLips(prof.emotion, false)
+			}
+			edClean = dramaEnsureOnscreenSpeechLips(edClean, false)
+			if dramaHanOnlyCount(edClean) < 4 {
+				edClean = dramaEnsureOnscreenSpeechLips(prof.endState[idx], false)
+			}
+		} else {
+			pfClean = dramaCleanVoiceoverVisualText(pfClean)
+			if dramaHanOnlyCount(pfClean) < 4 {
+				pfClean = "眉心与眼神随对话内容细微牵动，双唇紧闭"
+			}
+			edClean = dramaCleanVoiceoverVisualText(edClean)
+			if dramaHanOnlyCount(edClean) < 4 {
+				edClean = dramaCleanVoiceoverVisualText(prof.endState[idx] + "，双唇紧闭")
+			}
+		}
+		s.Performance, s.EndState = pfClean, edClean
+
+		// 4. 运镜 cameraMove 若带泄露角色名前缀，清理后归一到合法运镜动词
+		if len(stageBan) > 0 {
+			if cmClean, cmDropped := dramaDropForeignCharClauses(s.CameraMove, stageBan, s.CharacterNames); cmDropped {
+				s.CameraMove = cleanDramaCameraMoveText(cmClean)
+			}
+		}
+	}
+}
+
+func dramaClosedMouthCueInText(s string) bool {
+	return containsDramaAny(s, "双唇紧闭", "嘴唇紧闭", "双唇闭合", "嘴唇闭合", "唇部紧闭", "全程闭口", "始终闭口", "保持闭口", "闭口不语")
+}
+
+// dramaCleanClausesAfterNameRemoval 清理从共用子句中挖掉角色名后残留的连词与悬空动词（如「柳青禾望向」「与对峙」）。
+func dramaCleanClausesAfterNameRemoval(cl string) string {
+	cl = strings.NewReplacer(
+		"与，", "，", "、，", "，", "和，", "，",
+		"与对峙", "对峙", "与对视", "对视", "与并肩", "并肩", "与相", "相", "与争", "争", "与交", "交", "与同", "同",
+		"和对峙", "对峙", "和对视", "对视", "和并肩", "并肩", "和相", "相", "和争", "争", "和交", "交", "和同", "同",
+	).Replace(cl)
+	cl = strings.Trim(cl, "，、与和 ")
+	for i := 0; i < 2; i++ {
+		for _, tail := range []string{"以及", "望向", "看向", "望着", "看着", "盯着", "凝视着", "凝视", "对着", "朝向", "面向", "与", "和", "同", "跟", "向", "朝"} {
+			if strings.HasSuffix(cl, tail) {
+				cl = strings.Trim(strings.TrimSpace(strings.TrimSuffix(cl, tail)), "，、与和 ")
+				break
+			}
+		}
+	}
+	return cl
+}
+
+// dramaEnsureOnscreenSpeechLips 消除出镜说话镜头提示词里的闭口命令（如「全程闭口」与「唇部开合贴合台词」并存），
+// ensureCue=true 时确保存在自然开唇提示；不触碰「牙关咬紧」「紧咬嘴唇」等咬字动作。
+func dramaEnsureOnscreenSpeechLips(s string, ensureCue bool) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		if ensureCue {
+			return "唇部自然开合贴合台词"
+		}
+		return ""
+	}
+	s = strings.NewReplacer(
+		"全程双唇紧闭不动口型", "", "双唇紧闭不动口型", "", "双唇紧闭不语", "",
+		"嘴唇紧闭不动口型", "", "嘴唇紧闭不语", "", "嘴唇紧闭不说话", "", "双唇紧闭不说话", "",
+		"双唇始终紧闭", "", "嘴唇全程紧闭", "", "全程双唇紧闭", "", "全程双唇闭合", "",
+		"嘴唇全程闭合", "", "双唇自然闭合", "", "双唇紧闭", "", "嘴唇紧闭", "",
+		"双唇闭合", "", "嘴唇闭合", "", "唇部紧闭", "",
+		"全程闭口不言", "", "全程保持闭口", "", "全程闭口", "", "始终闭口不言", "",
+		"始终闭口", "", "始终不开口", "", "保持闭口不语", "", "保持闭口", "", "闭口不语", "",
+		"不张嘴不做说话口型", "", "不做说话口型", "", "不对口型", "",
+		"语气里带一点沙砾感", "", "照原台词", "",
+	).Replace(s)
+	for k := 0; k < 4; k++ {
+		s = strings.NewReplacer("，，", "，", "。。", "。", "，。", "。", "。，", "。", "，；", "；", "；，", "；", "、，", "、", "，、", "、").Replace(s)
+	}
+	s = strings.Trim(s, "，,、。；; ")
+	if !ensureCue {
+		return s
+	}
+	if s != "" && !containsDramaAny(s, "唇部自然开合", "唇部开合", "嘴唇自然开合", "嘴唇开合", "薄唇开合", "唇形随话语") {
+		s += "，唇部自然开合贴合台词"
+	}
+	return s
+}
+
+// dramaDropForeignCharClauses 剔除含禁用角色名的子句；若同一句内被剔除人物后紧跟无保留角色名与景物名词的修饰从句，
+// 一并剔除，避免「裴玄，玄黑厚缎长袍，银冠束起…」只剩无主语服装句被算到别人头上。
+// 返回值 changed 表示原文是否含禁用角色名；清洗结果绝不再包含禁用角色名，保证二次运行幂等。
+func dramaDropForeignCharClauses(text string, banned map[string]bool, keepNames []string) (string, bool) {
+	p := strings.TrimSpace(text)
+	if p == "" || len(banned) == 0 {
+		return p, false
+	}
+	bannedList := make([]string, 0, len(banned))
+	for bn := range banned {
+		if bn = strings.TrimSpace(bn); bn != "" {
+			bannedList = append(bannedList, bn)
+		}
+	}
+	if len(bannedList) == 0 {
+		return p, false
+	}
+	keepList := []string{}
+	for _, kn := range keepNames {
+		if kn = strings.TrimSpace(kn); kn != "" && !banned[kn] {
+			keepList = append(keepList, kn)
+		}
+	}
+	byLenDesc := func(list []string) {
+		slices.SortFunc(list, func(a, b string) int {
+			if d := len([]rune(b)) - len([]rune(a)); d != 0 {
+				return d
+			}
+			return strings.Compare(a, b)
+		})
+	}
+	byLenDesc(bannedList)
+	byLenDesc(keepList)
+	changed := false
+	for _, bn := range bannedList {
+		if strings.Contains(p, bn) {
+			changed = true
+			break
+		}
+	}
+	if !changed {
+		return p, false
+	}
+	// 只用二字及以上的纯环境/建筑名词：严禁单字「雪/月/云/竹/光」等（会误命中服装色「雪白/月白/云纹」与「目光」）
+	sceneryWords := []string{
+		"石碑", "碑面", "碑身", "碑刻", "碑文", "刻字", "墙壁", "墙面", "窗棂", "窗格", "窗纸",
+		"长廊", "回廊", "廊柱", "石柱", "飞檐", "屋檐", "殿檐", "青瓦", "瓦片", "石桥", "拱桥",
+		"凉亭", "亭柱", "台阶", "石阶", "广场", "擂台", "高台", "看台", "牌坊", "树影", "竹影",
+		"暮色", "晨光", "夕照", "薄暮", "夜色", "背景", "远景", "陈设", "建筑",
+	}
+	sentences := strings.FieldsFunc(p, func(r rune) bool { return r == '。' || r == '；' || r == ';' || r == '\n' })
+	outSents := []string{}
+	for _, sent := range sentences {
+		sent = strings.TrimSpace(sent)
+		if sent == "" {
+			continue
+		}
+		clauses := strings.Split(sent, "，")
+		outCl := []string{}
+		droppedPerson := false
+		for _, cl := range clauses {
+			cl = strings.TrimSpace(cl)
+			if cl == "" {
+				continue
+			}
+			hasBan := false
+			for _, bn := range bannedList {
+				if strings.Contains(cl, bn) {
+					hasBan = true
+					break
+				}
+			}
+			hasKeep := false
+			for _, kn := range keepList {
+				if strings.Contains(cl, kn) {
+					hasKeep = true
+					break
+				}
+			}
+			if hasBan {
+				if !hasKeep {
+					droppedPerson = true
+					continue
+				}
+				for _, bn := range bannedList {
+					cl = strings.ReplaceAll(cl, bn, "")
+				}
+				cl = dramaCleanClausesAfterNameRemoval(cl)
+				if cl == "" {
+					droppedPerson = true
+					continue
+				}
+				outCl = append(outCl, cl)
+				droppedPerson = false
+				continue
+			}
+			if hasKeep {
+				droppedPerson = false
+			}
+			if droppedPerson && !hasKeep {
+				hasScenery := false
+				for _, sw := range sceneryWords {
+					if strings.Contains(cl, sw) {
+						hasScenery = true
+						break
+					}
+				}
+				if !hasScenery {
+					continue
+				}
+			}
+			outCl = append(outCl, cl)
+		}
+		if len(outCl) > 0 {
+			outSents = append(outSents, strings.Join(outCl, "，")+"。")
+		}
+	}
+	return strings.Join(outSents, ""), changed
+}
+
 func (c *dramaScriptAlignContext) modeAndSpeaker(line dramaScriptLine, matchedShot *dramaScriptShot) (mode, speakerName string) {
 	speaker := strings.TrimSpace(line.Speaker)
 	if speaker == "旁白" || speaker == "" {
@@ -1315,7 +1673,7 @@ func alignDramaVerbatimScriptLines(p *dramaScriptPlan, script string, isKnownCha
 		return
 	}
 	rawLines := dramaScriptSpokenLines(script)
-	dramaStripCrossSceneLeakedCharacters(p, script, rawLines)
+	dramaStripCrossSceneNames(p, script, rawLines)
 	lines := []dramaScriptLine{}
 	lineSpeakers := []string{}
 	for _, ln := range rawLines {

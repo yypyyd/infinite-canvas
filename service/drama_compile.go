@@ -502,8 +502,20 @@ func compileDramaKeyframePrompt(project model.DramaProject, shot model.DramaShot
 		spaceText += fmt.Sprintf("；所属场景为「%s」，背景局部材质与时代特征与该场景统一即可", scene.Name)
 	}
 	parts = append(parts, spaceText+"。")
+	isVoLine := strings.EqualFold(strings.TrimSpace(shot.DialogueMode), "voiceover") && strings.TrimSpace(shot.Dialogue) != ""
+	foreignBan, keepChars := dramaCompileFrameForeignChars(shot, assets)
 	if staging := strings.TrimSpace(shot.Staging); staging != "" {
-		parts = append(parts, "人物站位与相对距离锁定（胸口身体朝向与头部转向分开写；人物之间的实际间距、前后遮挡关系与视角透视严格照此绘制，禁止把隔两三步的人画成相距十几米）："+truncateDramaClauses(staging, 200))
+		stCl, _ := dramaDropForeignCharClauses(staging, foreignBan, keepChars)
+		if isVoLine || strings.TrimSpace(shot.Dialogue) == "" {
+			stCl = dramaCleanVoiceoverVisualText(stCl)
+		} else {
+			stCl = dramaEnsureOnscreenSpeechLips(stCl, false)
+		}
+		if stText := truncateDramaClauses(stCl, 200); stText != "" {
+			parts = append(parts, "人物站位与相对距离锁定（胸口身体朝向与头部转向分开写；人物之间的实际间距、前后遮挡关系与视角透视严格照此绘制，禁止把隔两三步的人画成相距十几米）："+stText)
+		} else {
+			parts = append(parts, "人物站位要求：每个入画角色的站位左右顺序、胸口朝向、头部转向、视线落点与双手位置明确且互不重叠遮挡。")
+		}
 	} else {
 		parts = append(parts, "人物站位要求：每个入画角色的站位左右顺序、胸口朝向、头部转向、视线落点与双手位置明确且互不重叠遮挡。")
 	}
@@ -556,7 +568,6 @@ func compileDramaKeyframePrompt(project model.DramaProject, shot model.DramaShot
 		}
 	}
 	// 口型与人物在场约束：严格区分「说话人真在画面内的内心独白」与「说话人不在画面的画外音」，绝不同一句又写他面部特写又严禁画他。
-	isVoLine := strings.EqualFold(strings.TrimSpace(shot.DialogueMode), "voiceover") && strings.TrimSpace(shot.Dialogue) != ""
 	if isVoLine && shot.SpeakerAssetID != "" && !slices.Contains(shot.CharacterAssetIDs, shot.SpeakerAssetID) {
 		spName := "旁白角色"
 		if sp, ok := assets[shot.SpeakerAssetID]; ok && strings.TrimSpace(sp.Name) != "" {
@@ -593,8 +604,11 @@ func compileDramaKeyframePrompt(project model.DramaProject, shot model.DramaShot
 	if staticDesc == "" {
 		staticDesc = firstStaticMoment(shot.VisualPrompt)
 	}
+	staticDesc, _ = dramaDropForeignCharClauses(staticDesc, foreignBan, keepChars)
 	if isVoLine || strings.TrimSpace(shot.Dialogue) == "" {
 		staticDesc = dramaCleanVoiceoverVisualText(staticDesc)
+	} else {
+		staticDesc = dramaEnsureOnscreenSpeechLips(staticDesc, false)
 	}
 	lighting := strings.TrimSpace(shot.LightingNote)
 	if lighting != "" {
@@ -602,10 +616,15 @@ func compileDramaKeyframePrompt(project model.DramaProject, shot model.DramaShot
 	}
 	parts = append(parts, "第0秒起幅定格动作与姿态（只画这一个瞬间，绝不画动作先后过程）："+cleanDramaStaticStart(staticDesc))
 	if perf := strings.TrimSpace(shot.Performance); perf != "" {
+		perf, _ = dramaDropForeignCharClauses(perf, foreignBan, keepChars)
 		if isVoLine || strings.TrimSpace(shot.Dialogue) == "" {
 			perf = dramaCleanVoiceoverVisualText(perf)
+		} else {
+			perf = dramaEnsureOnscreenSpeechLips(perf, false)
 		}
-		parts = append(parts, "定格神情与肌肉状态（眉眼嘴角与眼神焦点的静态紧绷感，不写情绪变化过程）："+truncateDramaClauses(perf, 100))
+		if perfText := truncateDramaClauses(perf, 100); perfText != "" {
+			parts = append(parts, "定格神情与肌肉状态（眉眼嘴角与眼神焦点的静态紧绷感，不写情绪变化过程）："+perfText)
+		}
 	}
 	parts = append(parts, "画风与媒介材质锁定："+dramaKeyframeMediumLock(project)+"。")
 
@@ -636,6 +655,32 @@ func dramaVoiceoverRule(shot model.DramaShot) string {
 		return "旁白者本人在画面中按动作表演，内心独白不动嘴、不对口型。"
 	}
 	return "旁白者不在本镜出镜名单内，保持画外，不添加人物或对口型。"
+}
+
+// dramaCompileFrameForeignChars 给首帧/视频编译器返回不得写入站位、神情与落幅描述的非出镜具名角色集合，
+// 避免「本帧只画柳青禾」与「站位：裴玄在右前景」并存把模型提示词撕裂。
+func dramaCompileFrameForeignChars(shot model.DramaShot, assets map[string]model.DramaAsset) (map[string]bool, []string) {
+	keep := make([]string, 0, len(shot.CharacterAssetIDs))
+	for _, cid := range shot.CharacterAssetIDs {
+		if c, ok := assets[cid]; ok && strings.TrimSpace(c.Name) != "" {
+			keep = append(keep, strings.TrimSpace(c.Name))
+		}
+	}
+	banned := map[string]bool{}
+	for cid, a := range assets {
+		if a.Kind != model.DramaAssetKindCharacter || slices.Contains(shot.CharacterAssetIDs, cid) || dramaIsGroupAsset(a) {
+			continue
+		}
+		name := strings.TrimSpace(a.Name)
+		if len([]rune(name)) < 2 {
+			continue
+		}
+		if cid == shot.SpeakerAssetID && !strings.EqualFold(strings.TrimSpace(shot.DialogueMode), "voiceover") {
+			continue
+		}
+		banned[name] = true
+	}
+	return banned, keep
 }
 
 type dramaVideoPromptOptions struct {
@@ -717,13 +762,18 @@ func compileDramaVideoPromptWithOptions(project model.DramaProject, shot model.D
 	repair := dramaVisualOnlyRepairNote(opts.RepairNote)
 
 	hasDialogueInShot := strings.TrimSpace(shot.Dialogue) != ""
+	vidForeignBan, vidKeepChars := dramaCompileFrameForeignChars(shot, assets)
 	hasKF := opts.KeyframeSeparate || slices.ContainsFunc(imgRefs, func(r dramaRefEntry) bool { return dramaInferRefKind(r, assets) == "keyframe" })
 	visualBody := stripDramaSpeechQuotes(cleanDramaContinuousVisual(shot.VisualPrompt))
+	visualBody, _ = dramaDropForeignCharClauses(visualBody, vidForeignBan, vidKeepChars)
 	// TTS 原片不由视频模型发声：唇形描述必须与发声模式一致（画外音闭嘴不动口，出镜贴配音唇形但不发原声）
 	if isTTS && isVoiceover {
 		visualBody = strings.NewReplacer("唇部自然开合贴合台词", "嘴唇闭合不说话", "嘴唇自然活动", "嘴唇闭合", "唇部自然开合", "嘴唇闭合").Replace(visualBody)
 	} else if isTTS && hasDialogueInShot && !isVoiceover {
 		visualBody = strings.NewReplacer("嘴唇闭合不说话", "唇部自然开合贴合台词", "全程嘴唇闭合不动口型", "唇部自然开合", "不张嘴不做说话口型", "唇部自然开合").Replace(visualBody)
+	}
+	if !isVoiceover && hasDialogueInShot {
+		visualBody = dramaEnsureOnscreenSpeechLips(visualBody, isTTS)
 	}
 	visualBody = strings.TrimSpace(visualBody)
 	// 道具纯视觉锁词只在本镜画面动作真正提到该道具时补入，避免无关道具尺寸细节串进无关镜头
@@ -759,20 +809,32 @@ func compileDramaVideoPromptWithOptions(project model.DramaProject, shot model.D
 		visualBody = strings.TrimSpace(visualBody + " 外观参考：" + strings.Join(charAnchors, "；"))
 	}
 	if perf != "" {
-		perfClean := strings.TrimRight(truncateDramaClauses(perf, 70), "。；;，, ")
-		if perfClean != "" {
+		pCl, _ := dramaDropForeignCharClauses(perf, vidForeignBan, vidKeepChars)
+		if isVoiceover || !hasDialogueInShot {
+			pCl = dramaCleanVoiceoverVisualText(pCl)
+		} else {
+			pCl = dramaEnsureOnscreenSpeechLips(pCl, false)
+		}
+		if perfClean := strings.TrimRight(truncateDramaClauses(pCl, 70), "。；;，, "); perfClean != "" {
 			visualBody = strings.TrimSpace(visualBody + "。神情细节：" + perfClean)
 		}
 	}
 	if end := strings.TrimSpace(shot.EndState); end != "" {
-		endClean := strings.TrimRight(truncateDramaClauses(end, 40), "。；;，, ")
-		if endClean != "" {
+		eCl, _ := dramaDropForeignCharClauses(end, vidForeignBan, vidKeepChars)
+		if isVoiceover || !hasDialogueInShot {
+			eCl = dramaCleanVoiceoverVisualText(eCl)
+		} else {
+			eCl = dramaEnsureOnscreenSpeechLips(eCl, false)
+		}
+		if endClean := strings.TrimRight(truncateDramaClauses(eCl, 40), "。；;，, "); endClean != "" {
 			visualBody = strings.TrimRight(visualBody, "。；; ") + "。收尾落幅在：" + endClean
 		}
 	}
 	// 画外音/内心独白以及无台词纯动作镜，画面描述绝不留「张口说话/开口说道/唇部开合」等张嘴词（防默片张嘴对空气说话）
 	if isVoiceover || !hasDialogueInShot {
 		visualBody = dramaCleanVoiceoverVisualText(visualBody)
+	} else {
+		visualBody = dramaEnsureOnscreenSpeechLips(visualBody, isTTS)
 	}
 
 	repairLead := ""
@@ -780,9 +842,12 @@ func compileDramaVideoPromptWithOptions(project model.DramaProject, shot model.D
 		repairLead = "画面重点修正（仅修画面动作与质感，不改变台词内容）：" + strings.TrimRight(repair, "。；; ") + "。"
 	}
 	if staging != "" {
-		stagingClean := strings.TrimRight(truncateDramaClauses(staging, 90), "。；;，, ")
+		stClean, _ := dramaDropForeignCharClauses(staging, vidForeignBan, vidKeepChars)
+		stagingClean := strings.TrimRight(truncateDramaClauses(stClean, 90), "。；;，, ")
 		if isVoiceover || !hasDialogueInShot {
 			stagingClean = dramaCleanVoiceoverVisualText(stagingClean)
+		} else {
+			stagingClean = dramaEnsureOnscreenSpeechLips(stagingClean, false)
 		}
 		if stagingClean != "" {
 			repairLead += "站位与朝向：" + stagingClean + "。"

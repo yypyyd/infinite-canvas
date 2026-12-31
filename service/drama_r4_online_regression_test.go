@@ -95,6 +95,7 @@ func TestDramaR4RealOnlineScriptFailuresFixed(t *testing.T) {
 		normalizeDramaPlanDurations(&p, "fast")
 		fillMissingDramaScriptLines(&p, dramaRealOnlineScript, isKnown, "fast", allow)
 		normalizeDramaPlanDurations(&p, "fast")
+		dramaStripCrossSceneLeakedCharacters(&p, dramaRealOnlineScript, dramaScriptSpokenLines(dramaRealOnlineScript))
 		for i := 0; i < len(p.Shots); i++ {
 			if i == 0 || !dramaContinueShotTailCompatible(&p.Shots[i-1], &p.Shots[i]) {
 				p.Shots[i].ContinueFromPrev = false

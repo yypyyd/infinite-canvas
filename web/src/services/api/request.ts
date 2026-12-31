@@ -100,7 +100,17 @@ async function apiRequest<T>(config: { url: string; method: "GET" | "POST" | "PA
             timeout: config.timeout,
             validateStatus: () => true,
         });
-    } catch {
+    } catch (err) {
+        if (
+            axios.isAxiosError(err) &&
+            (err.code === "ECONNABORTED" ||
+                err.code === "ETIMEDOUT" ||
+                String(err.message || "")
+                    .toLowerCase()
+                    .includes("timeout"))
+        ) {
+            throw new Error("请求等待超时：服务端任务可能仍在后台执行并落库，请稍后刷新页面查看结果，避免立即重复提交");
+        }
         throw new Error("接口连接失败，请确认后端服务已启动");
     }
 

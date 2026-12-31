@@ -2110,23 +2110,38 @@ JSON 结构：
 	userPromptParts = append(userPromptParts, fmt.Sprintf("当前分集：第%d集《%s》\n剧本原文：\n%s", ep.EpisodeNo, ep.Title, ep.Script))
 
 	userPrompt := strings.Join(userPromptParts, "\n\n")
-	content, err := callDramaTextLLM(ctx, user, models.TextModel, sysPrompt, userPrompt, "drama-parse:"+ep.ID+":"+newID("p"))
+	// LLM 拆镜总预算封顶 330s（首拆 240s）；脱离浏览器请求生命周期，避免前端超时或断连取消服务端 LLM 导致零落库。
+	llmCtx, cancelLLM := context.WithTimeout(context.WithoutCancel(ctx), 330*time.Second)
+	defer cancelLLM()
+	llmDeadline := time.Now().Add(330 * time.Second)
+	initCtx, cancelInit := context.WithTimeout(llmCtx, 240*time.Second)
+	content, err := callDramaTextLLM(initCtx, user, models.TextModel, sysPrompt, userPrompt, "drama-parse:"+ep.ID+":"+newID("p"))
 	if err != nil {
+		cancelInit()
+		if errors.Is(err, context.DeadlineExceeded) || initCtx.Err() != nil {
+			return model.DramaEpisodeDetail{}, safeMessageError{message: "拆镜模型响应超时（首拆超过 240 秒未完成）。剧本与已有分镜未受影响，可稍后重试或切换响应更快的文本模型。"}
+		}
 		return model.DramaEpisodeDetail{}, err
 	}
 	parsed, err := decodeDramaScriptPlan(content)
 	if err != nil {
 		// Retry once on malformed JSON before aborting the breakdown.
 		retryPrompt := userPrompt + "\n\n注意：上次返回未能解析为有效分镜 JSON，请严格只输出一个合法 JSON 对象，确保 shots 非空且不超过 28 镜。"
-		retryContent, retryErr := callDramaTextLLM(ctx, user, models.TextModel, sysPrompt, retryPrompt, "drama-parse:"+ep.ID+":"+newID("p"))
+		retryContent, retryErr := callDramaTextLLM(initCtx, user, models.TextModel, sysPrompt, retryPrompt, "drama-parse:"+ep.ID+":"+newID("p"))
 		if retryErr != nil {
+			cancelInit()
+			if initCtx.Err() != nil {
+				return model.DramaEpisodeDetail{}, safeMessageError{message: "拆镜模型响应超时（首拆超过 240 秒未完成）。剧本与已有分镜未受影响，可稍后重试或切换响应更快的文本模型。"}
+			}
 			return model.DramaEpisodeDetail{}, err
 		}
 		parsed, err = decodeDramaScriptPlan(retryContent)
 		if err != nil {
+			cancelInit()
 			return model.DramaEpisodeDetail{}, err
 		}
 	}
+	cancelInit()
 
 	normalizePlanDurations := func(p *dramaScriptPlan) {
 		normalizeDramaPlanDurations(p, paceStyle)
@@ -2175,6 +2190,7 @@ JSON 结构：
 		normalizePlanDurations(p)
 		fillMissingDramaScriptLines(p, ep.Script, isKnownChar, paceStyle, allowOnscreen)
 		normalizePlanDurations(p)
+		dramaStripCrossSceneLeakedCharacters(p, ep.Script, dramaScriptSpokenLines(ep.Script))
 		for i := range p.Shots {
 			if i == 0 || !dramaContinueShotTailCompatible(&p.Shots[i-1], &p.Shots[i]) {
 				p.Shots[i].ContinueFromPrev = false
@@ -2189,23 +2205,34 @@ JSON 结构：
 	if len([]rune(issueHint)) > 1100 {
 		issueHint = string([]rune(issueHint)[:1100])
 	}
-	reviewed, reviewErr := runDramaPlanReview(ctx, user, models.TextModel, ep.ID, reviewBrief, parsed, issueHint)
-	if reviewErr != nil {
-		logWorkerError("drama_review", "review_failed_keep_plan", reviewErr, "episode_id", ep.ID)
-	} else {
-		runDet(&reviewed)
-		// LLM 复审只允许在仍能保住全部逐字台词与说话人归属时生效
-		if errAfter := validateDramaPlanWithScript(reviewed, ep.Script, isKnownChar); errAfter == nil {
-			parsed = reviewed
+	if rem := time.Until(llmDeadline); rem >= 45*time.Second {
+		revCtx, cancelRev := context.WithTimeout(llmCtx, rem)
+		reviewed, reviewErr := runDramaPlanReview(revCtx, user, models.TextModel, ep.ID, reviewBrief, parsed, issueHint)
+		cancelRev()
+		if reviewErr != nil {
+			logWorkerError("drama_review", "review_failed_keep_plan", reviewErr, "episode_id", ep.ID)
+		} else {
+			runDet(&reviewed)
+			// LLM 复审只允许在仍能保住全部逐字台词与说话人归属时生效
+			if errAfter := validateDramaPlanWithScript(reviewed, ep.Script, isKnownChar); errAfter == nil {
+				parsed = reviewed
+			}
 		}
+	} else {
+		logWorkerError("drama_review", "review_skipped_budget_low", safeMessageError{message: "拆镜剩余预算不足45秒，保留确定性对齐后的首拆"}, "episode_id", ep.ID)
 	}
 	normalizePlanDurations(&parsed)
 	if err := validateDramaPlanWithScript(parsed, ep.Script, isKnownChar); err != nil {
-		if repaired, fixErr := runDramaPlanReview(ctx, user, models.TextModel, ep.ID, reviewBrief, parsed, dramaErrMessage(err)); fixErr == nil {
-			runDet(&repaired)
-			if validateDramaPlanWithScript(repaired, ep.Script, isKnownChar) == nil {
-				parsed = repaired
-				err = nil
+		if rem := time.Until(llmDeadline); rem >= 30*time.Second {
+			revCtx, cancelRev := context.WithTimeout(llmCtx, rem)
+			repaired, fixErr := runDramaPlanReview(revCtx, user, models.TextModel, ep.ID, reviewBrief, parsed, dramaErrMessage(err))
+			cancelRev()
+			if fixErr == nil {
+				runDet(&repaired)
+				if validateDramaPlanWithScript(repaired, ep.Script, isKnownChar) == nil {
+					parsed = repaired
+					err = nil
+				}
 			}
 		}
 		if err != nil {

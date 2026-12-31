@@ -82,6 +82,7 @@ export type CanvasNodeMetadata = {
     groupId?: string;
     groupColor?: string;
     posterUrl?: string;
+    resourceLabel?: string;
 };
 
 export type CanvasNodeData = {

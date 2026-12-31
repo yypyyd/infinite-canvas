@@ -38,6 +38,7 @@ const (
 var (
 	ErrAuth               = errors.New("muse auth failed")
 	ErrNotActivated       = errors.New("muse account not activated")
+	ErrVMDisabled         = errors.New("muse VM disabled")
 	ErrConfidentialVM     = errors.New("muse confidential VM unsupported")
 	ErrQuotaExhausted     = errors.New("muse quota exhausted")
 	ErrInvalidParams      = errors.New("muse invalid parameters")
@@ -133,6 +134,8 @@ func FailureSummary(err error) string {
 	switch {
 	case errors.Is(err, ErrNotActivated):
 		return "not_activated"
+	case errors.Is(err, ErrVMDisabled):
+		return "vm_disabled"
 	case errors.Is(err, ErrConfidentialVM):
 		return "confidential_vm"
 	case errors.Is(err, ErrAuth):
@@ -445,6 +448,9 @@ func (c *Client) fetchSession(ctx context.Context, cookie string) (*vmSession, e
 	if session.Status != "assigned" || strings.TrimSpace(session.VMID) == "" {
 		return nil, &StageError{Cause: ErrTemporaryUpstream, Stage: "session_unassigned", Detail: session.Status}
 	}
+	if strings.EqualFold(strings.TrimSpace(session.VMState), "DISABLED") {
+		return nil, ErrVMDisabled
+	}
 	return &session, nil
 }
 
@@ -532,6 +538,9 @@ func (c *Client) openTunnel(ctx context.Context, cookie string) (*tunnel, error)
 			}
 			if resolved.Status != "assigned" || strings.TrimSpace(resolved.VMID) == "" {
 				return nil, &StageError{Cause: ErrTemporaryUpstream, Stage: "session_unassigned", Detail: resolved.Status}
+			}
+			if strings.EqualFold(strings.TrimSpace(resolved.VMState), "DISABLED") {
+				return nil, ErrVMDisabled
 			}
 			if !strings.EqualFold(resolved.VMState, "RUNNING") {
 				payload := map[string]any{

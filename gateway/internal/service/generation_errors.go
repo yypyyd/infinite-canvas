@@ -68,6 +68,9 @@ func publicGenerationError(cause error) error {
 	if errors.As(cause, &museTaskErr) {
 		return musePublicError(museTaskErr)
 	}
+	if errors.Is(cause, muse.ErrVMDisabled) {
+		return &errtext.Failure{Status: http.StatusBadGateway, Detail: "生成账号工作区已被上游停用"}
+	}
 	if errors.Is(cause, muse.ErrConfidentialVM) {
 		return &errtext.Failure{Status: http.StatusBadGateway, Detail: "生成账号工作区加密模式暂不支持"}
 	}

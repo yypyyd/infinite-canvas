@@ -297,6 +297,23 @@ func (s *TokenService) renewMuseAccount(ctx context.Context, accountID, failedCo
 			return current, unavail.Result, renewErr
 		}
 
+		if errors.Is(renewErr, muse.ErrVMDisabled) {
+			metaPatch := map[string]any{
+				museVMStateMetaKey:          "DISABLED",
+				museRenewCheckedAtMetaKey:   checkedAt.Unix(),
+				museRenewFailuresMetaKey:    0,
+				museRenewNextRetryAtMetaKey: int64(0),
+				museRenewErrorMetaKey:       "云端工作区已被上游停用 (VM DISABLED)",
+				museRenewNoteMetaKey:        "上游 VM 已停用，已自动停用该账号",
+			}
+			patch := map[string]any{
+				"status": "disabled",
+				"dead":   true,
+			}
+			recordBookkeepingError("mark muse vm disabled dead", s.tokens.UpdateMergingMeta(bookCtx, "muse", current.ID, metaPatch, patch))
+			return nil, res, renewErr
+		}
+
 		if errors.Is(renewErr, muse.ErrNotActivated) {
 			metaPatch := map[string]any{
 				museRenewCheckedAtMetaKey:   checkedAt.Unix(),

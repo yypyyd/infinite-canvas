@@ -47,6 +47,7 @@ type CanvasNodeProps = {
     onResizeEnd: (nodeId: string) => void;
     onContentChange: (nodeId: string, content: string) => void;
     onTitleChange?: (nodeId: string, title: string) => void;
+    onResourceLabelChange?: (nodeId: string, label: string) => void;
     onToggleBatch?: (nodeId: string) => void;
     onSetBatchPrimary?: (node: CanvasNodeData) => void;
     onRetry?: (node: CanvasNodeData) => void;
@@ -107,6 +108,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     onResizeEnd,
     onContentChange,
     onTitleChange,
+    onResourceLabelChange,
     onToggleBatch,
     onSetBatchPrimary,
     onRetry,
@@ -456,7 +458,24 @@ export const CanvasNode = React.memo(function CanvasNode({
                 </div>
 
                 {showImageInfo && hasImageContent ? <ImageInfoBar node={data} /> : null}
-                {resourceLabel ? <ResourceLabelBadge reference={resourceLabel} /> : null}
+                <ResourceLabelBadge
+                    node={data}
+                    reference={resourceLabel}
+                    isBatchRoot={isBatchRoot}
+                    theme={theme}
+                    onRename={
+                        data.type === CanvasNodeType.Config
+                            ? onTitleChange
+                                ? (nextLabel) => {
+                                      const trimmed = nextLabel.trim();
+                                      if (trimmed && trimmed !== data.title) onTitleChange(data.id, trimmed);
+                                  }
+                                : undefined
+                            : onResourceLabelChange
+                              ? (nextLabel) => onResourceLabelChange(data.id, nextLabel)
+                              : undefined
+                    }
+                />
 
                 {!hasImageContent && !hasVideoContent && !hasAudioContent ? <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12" style={{ background: `linear-gradient(to top, ${theme.canvas.background}66, transparent)` }} /> : null}
 
@@ -604,12 +623,117 @@ function TextContent({ node, theme, isEditingContent, textareaRef, mentionRefere
     );
 }
 
-function ResourceLabelBadge({ reference }: { reference: CanvasResourceReference }) {
+function ResourceLabelBadge({
+    node,
+    reference,
+    isBatchRoot,
+    theme,
+    onRename,
+}: {
+    node: CanvasNodeData;
+    reference?: CanvasResourceReference;
+    isBatchRoot: boolean;
+    theme: (typeof canvasThemes)[keyof typeof canvasThemes];
+    onRename?: (nextLabel: string) => void;
+}) {
+    const [editing, setEditing] = useState(false);
+    const [draft, setDraft] = useState("");
+    const canceledRef = useRef(false);
+    const displayLabel = reference?.label || node.metadata?.resourceLabel?.trim() || node.title || defaultNodeBadgeTitle(node.type);
+    const positionClass = node.type === CanvasNodeType.Text ? "left-3 top-2.5" : node.type === CanvasNodeType.Config ? "left-3 top-1.5" : isBatchRoot ? "left-2 top-2" : "right-2 top-2";
+
+    const stopEvent = (event: React.SyntheticEvent) => event.stopPropagation();
+
+    const startEditing = (event: React.MouseEvent) => {
+        event.stopPropagation();
+        event.preventDefault();
+        if (!onRename) return;
+        canceledRef.current = false;
+        setDraft(reference ? node.metadata?.resourceLabel?.trim() || reference.label : node.metadata?.resourceLabel?.trim() || node.title || "");
+        setEditing(true);
+    };
+
+    const commit = () => {
+        if (canceledRef.current) {
+            canceledRef.current = false;
+            setEditing(false);
+            return;
+        }
+        setEditing(false);
+        const trimmed = draft.trim();
+        const currentRaw = reference ? node.metadata?.resourceLabel?.trim() || reference.label : node.metadata?.resourceLabel?.trim() || node.title || "";
+        if (trimmed === currentRaw) return;
+        if (reference?.defaultLabel && trimmed === reference.defaultLabel) {
+            onRename?.("");
+            return;
+        }
+        onRename?.(trimmed);
+    };
+
+    if (editing) {
+        return (
+            <input
+                autoFocus
+                data-canvas-no-zoom
+                data-node-label-input="true"
+                maxLength={24}
+                value={draft}
+                placeholder={reference?.defaultLabel || "输入名称"}
+                className={`absolute ${positionClass} z-40 h-6 w-28 rounded-md border px-1.5 font-mono text-[11px] font-medium shadow-md outline-none select-text`}
+                style={{ background: theme.toolbar.panel, borderColor: theme.node.activeStroke, color: theme.node.text }}
+                onFocus={(event) => event.currentTarget.select()}
+                onChange={(event) => setDraft(event.target.value)}
+                onMouseDown={stopEvent}
+                onPointerDown={stopEvent}
+                onClick={stopEvent}
+                onDoubleClick={stopEvent}
+                onBlur={commit}
+                onKeyDown={(event) => {
+                    event.stopPropagation();
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                    if (event.key === "Enter") {
+                        event.preventDefault();
+                        event.currentTarget.blur();
+                    } else if (event.key === "Escape") {
+                        event.preventDefault();
+                        canceledRef.current = true;
+                        setEditing(false);
+                    }
+                }}
+            />
+        );
+    }
+
+    const slotHint = reference?.defaultLabel && reference.defaultLabel !== displayLabel ? ` (${reference.defaultLabel})` : "";
+    const badgeClassName = reference ? (reference.active ? "bg-primary text-primary-foreground shadow-sm" : "bg-black/50 text-white/90 backdrop-blur-sm") : "border backdrop-blur-sm";
+    const badgeStyle = reference ? undefined : { background: `${theme.toolbar.panel}cc`, borderColor: theme.node.stroke, color: theme.node.text };
+
     return (
-        <span className={`pointer-events-none absolute right-2 top-2 z-30 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-medium ${reference.active ? "bg-primary text-primary-foreground shadow-sm" : "bg-black/45 text-white/80"}`}>
-            {reference.label}
-        </span>
+        <button
+            type="button"
+            data-canvas-no-zoom
+            data-node-label-badge="true"
+            className={`absolute ${positionClass} z-30 max-w-[160px] truncate rounded-md px-1.5 py-0.5 font-mono text-[10px] font-medium transition hover:brightness-110 ${onRename ? "cursor-pointer" : "pointer-events-none"} ${badgeClassName}`}
+            style={badgeStyle}
+            title={onRename ? `${displayLabel}${slotHint} · 点击重命名` : `${displayLabel}${slotHint}`}
+            aria-label={onRename ? `重命名节点 ${displayLabel}` : displayLabel}
+            onMouseDown={stopEvent}
+            onPointerDown={stopEvent}
+            onDoubleClick={stopEvent}
+            onClick={startEditing}
+        >
+            <span className="block truncate text-[10px] font-medium leading-tight">{displayLabel}</span>
+        </button>
     );
+}
+
+function defaultNodeBadgeTitle(type: CanvasNodeType) {
+    if (type === CanvasNodeType.Image) return "图片";
+    if (type === CanvasNodeType.Video) return "视频";
+    if (type === CanvasNodeType.Audio) return "音频";
+    if (type === CanvasNodeType.Text) return "文本";
+    if (type === CanvasNodeType.Config) return "配置";
+    return "节点";
 }
 
 function ImageNodeContent(props: NodeContentRendererProps) {

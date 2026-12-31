@@ -378,6 +378,7 @@ function parseComposerTokens(value: string): Token[] {
 }
 
 function resourceLabel(input: NodeGenerationInput, inputs: NodeGenerationInput[]) {
+    if (input.resourceLabel) return input.resourceLabel;
     const sameTypeInputs = inputs.filter((item) => item.type === input.type);
     const index = Math.max(
         0,

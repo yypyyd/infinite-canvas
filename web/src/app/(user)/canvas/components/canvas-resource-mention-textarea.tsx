@@ -607,10 +607,26 @@ function createMentionChipElement(label: string, reference?: CanvasResourceRefer
     wrapper.draggable = false;
     wrapper.dataset.mentionLabel = label;
     wrapper.setAttribute("aria-label", label);
+    const hasCustomLabel = Boolean(reference?.defaultLabel && reference.defaultLabel !== label);
+    const slotSuffix = hasCustomLabel ? ` (${reference?.defaultLabel})` : "";
     const titleSuffix = reference?.title && reference.title !== label ? ` · ${reference.title}` : "";
-    wrapper.title = reference?.kind === "image" && reference.previewUrl ? `${label}${titleSuffix}（双击查看大图）` : `${label}${titleSuffix}`;
+    wrapper.title = reference?.kind === "image" && reference.previewUrl ? `${label}${slotSuffix}${titleSuffix}（双击查看大图）` : `${label}${slotSuffix}${titleSuffix}`;
 
     if (reference?.previewUrl && reference.kind === "image") {
+        if (hasCustomLabel) {
+            wrapper.className =
+                "mx-0.5 inline-flex h-6 max-w-44 translate-y-[-1px] cursor-pointer select-none items-center gap-1 overflow-hidden rounded-[5px] bg-accent-soft pr-1.5 align-middle text-xs font-medium leading-none text-primary ring-1 ring-primary/25";
+            const img = document.createElement("img");
+            img.src = reference.previewUrl;
+            img.alt = "";
+            img.draggable = false;
+            img.className = "pointer-events-none size-6 shrink-0 rounded-none object-cover";
+            const text = document.createElement("span");
+            text.className = "pointer-events-none truncate";
+            text.textContent = label;
+            wrapper.append(img, text);
+            return wrapper;
+        }
         wrapper.className = "mx-0.5 inline-flex size-6 translate-y-[-1px] cursor-pointer select-none items-center justify-center overflow-hidden rounded-[4px] bg-accent-soft align-middle text-primary ring-1 ring-primary/25";
         const img = document.createElement("img");
         img.src = reference.previewUrl;
@@ -622,6 +638,20 @@ function createMentionChipElement(label: string, reference?: CanvasResourceRefer
     }
 
     if (reference?.previewUrl && reference.kind === "video") {
+        if (hasCustomLabel) {
+            wrapper.className = "mx-0.5 inline-flex h-6 max-w-44 translate-y-[-1px] select-none items-center gap-1 overflow-hidden rounded-[5px] bg-accent-soft pr-1.5 align-middle text-xs font-medium leading-none text-primary ring-1 ring-primary/25";
+            const video = document.createElement("video");
+            video.src = reference.previewUrl;
+            video.muted = true;
+            video.preload = "metadata";
+            video.draggable = false;
+            video.className = "pointer-events-none size-6 shrink-0 rounded-none bg-black object-cover";
+            const text = document.createElement("span");
+            text.className = "pointer-events-none truncate";
+            text.textContent = label;
+            wrapper.append(video, text);
+            return wrapper;
+        }
         wrapper.className = "mx-0.5 inline-flex size-6 translate-y-[-1px] select-none items-center justify-center overflow-hidden rounded-[4px] bg-accent-soft align-middle text-primary ring-1 ring-primary/25";
         const video = document.createElement("video");
         video.src = reference.previewUrl;
@@ -633,9 +663,9 @@ function createMentionChipElement(label: string, reference?: CanvasResourceRefer
         return wrapper;
     }
 
-    wrapper.className = "mx-0.5 inline-flex h-[22px] translate-y-[-1px] select-none items-center gap-1 rounded-[5px] bg-accent-soft px-1.5 align-middle text-xs font-medium leading-none text-primary ring-1 ring-primary/25";
+    wrapper.className = "mx-0.5 inline-flex h-[22px] max-w-44 translate-y-[-1px] select-none items-center gap-1 rounded-[5px] bg-accent-soft px-1.5 align-middle text-xs font-medium leading-none text-primary ring-1 ring-primary/25";
     const text = document.createElement("span");
-    text.className = "pointer-events-none";
+    text.className = "pointer-events-none truncate";
     text.textContent = label;
     wrapper.appendChild(text);
     return wrapper;
@@ -719,7 +749,10 @@ function MentionMenu({
                     >
                         <ReferencePreview reference={reference} />
                         <span className="min-w-0 flex-1">
-                            <span className="block font-medium">{reference.label}</span>
+                            <span className="flex items-center gap-1.5 font-medium">
+                                <span className="truncate">{reference.label}</span>
+                                {reference.defaultLabel && reference.defaultLabel !== reference.label ? <span className="shrink-0 font-mono text-[10px] opacity-55">{reference.defaultLabel}</span> : null}
+                            </span>
                             <span className="block truncate opacity-65">{reference.text || reference.title}</span>
                         </span>
                     </button>
@@ -755,7 +788,7 @@ function filterMentionCandidates(activeReferences: CanvasResourceReference[], me
     if (!mention || mentionMenuDisabled) return [];
     const query = mention.query.trim().toLowerCase();
     if (!query) return activeReferences;
-    return activeReferences.filter((item) => `${item.label} ${item.title} ${item.kind} ${item.text || ""}`.toLowerCase().includes(query));
+    return activeReferences.filter((item) => `${item.label} ${item.defaultLabel || ""} ${item.title} ${item.kind} ${item.text || ""}`.toLowerCase().includes(query));
 }
 
 function notifyRemovedReferences(activeReferences: CanvasResourceReference[], prevValue: string, nextValue: string, onReferenceRemove?: (reference: CanvasResourceReference) => void) {

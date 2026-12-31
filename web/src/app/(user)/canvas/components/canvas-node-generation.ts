@@ -3,7 +3,8 @@ import { videoKeyframeLabel } from "@/lib/video-reference";
 import type { ReferenceImage } from "@/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "../types";
-import { indexCanvasResources, labelForKind } from "../utils/canvas-resource-references";
+import { indexCanvasResources, labelForKind, sanitizeCustomResourceLabel } from "../utils/canvas-resource-references";
+import { tokenizeMentionValue } from "../utils/canvas-mention-editor";
 
 export type NodeGenerationContext = {
     prompt: string;
@@ -20,6 +21,7 @@ export type NodeGenerationInput = {
     nodeId: string;
     type: "text" | "image" | "video" | "audio";
     title: string;
+    resourceLabel?: string;
     text?: string;
     image?: ReferenceImage;
     video?: ReferenceVideo;
@@ -35,11 +37,35 @@ export function buildNodeGenerationContext(nodeId: string, nodes: CanvasNodeData
         return buildComposerGenerationContext(inputs, prompt, capabilities?.referenceMode === "mixed", sourceNode.metadata?.videoKeyframeIds);
     }
 
+    const resolvedPrompt = resolveCustomMentionLabelsForModel(prompt, inputs);
     const upstreamText = inputs
         .map((input) => input.text)
         .filter(Boolean)
         .join("\n\n");
-    return generationContext(inputs, upstreamText ? `${prompt}\n\n${upstreamText}` : prompt, inputs.filter((input) => input.type === "text").length);
+    return generationContext(inputs, upstreamText ? `${resolvedPrompt}\n\n${upstreamText}` : resolvedPrompt, inputs.filter((input) => input.type === "text").length);
+}
+
+function resolveCustomMentionLabelsForModel(prompt: string, inputs: NodeGenerationInput[]) {
+    if (!prompt || !inputs.length) return prompt;
+    const counts = { image: 0, video: 0, audio: 0, text: 0 };
+    const usedLabels = new Set<string>();
+    const customToModelLabel = new Map<string, string>();
+    for (const input of inputs) {
+        const defaultLabel = labelForKind(input.type, counts[input.type]++);
+        const custom = sanitizeCustomResourceLabel(input.resourceLabel);
+        let label = custom || defaultLabel;
+        if (custom) {
+            let suffix = 2;
+            while (usedLabels.has(label)) label = `${custom}${suffix++}`;
+            if (label !== defaultLabel) {
+                customToModelLabel.set(label, `${defaultLabel}（${label}）`);
+            }
+        }
+        usedLabels.add(label);
+    }
+    if (!customToModelLabel.size) return prompt;
+    const tokens = tokenizeMentionValue(prompt, Array.from(customToModelLabel.keys()));
+    return tokens.map((token) => (token.type === "mention" ? customToModelLabel.get(token.label) || token.label : token.value)).join("");
 }
 
 function generationContext(inputs: NodeGenerationInput[], prompt: string, textCount: number): NodeGenerationContext {
@@ -115,7 +141,8 @@ function buildComposerGenerationContext(inputs: NodeGenerationInput[], prompt: s
 
 export function buildNodeGenerationInputs(resources: CanvasNodeData[]): NodeGenerationInput[] {
     return resources.flatMap(({ id, title, type, metadata }): NodeGenerationInput[] => {
-        const input = { nodeId: id, title };
+        const resourceLabel = sanitizeCustomResourceLabel(metadata?.resourceLabel) || undefined;
+        const input = { nodeId: id, title, resourceLabel };
         const name = title || id;
         const storageKey = metadata?.storageKey;
         const url = metadata?.content;

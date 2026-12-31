@@ -112,7 +112,7 @@ import { CanvasZoomControls } from "../components/canvas-zoom-controls";
 import { CANVAS_PROJECTS_REPLACED_EVENT, useCanvasStore, type CanvasProject } from "../stores/use-canvas-store";
 import { useCanvasViewportStore } from "../stores/use-canvas-viewport-store";
 import { boundsIntersect, connectionBounds } from "../utils/canvas-connection-bounds";
-import { buildCanvasMentionReferences, indexCanvasResources, type CanvasResourceReference } from "../utils/canvas-resource-references";
+import { buildCanvasMentionReferences, indexCanvasResources, replaceMentionLabelInText, sanitizeCustomResourceLabel, type CanvasResourceReference } from "../utils/canvas-resource-references";
 import { resolveCanvasVideoConfig } from "../utils/canvas-video-config";
 import {
     CANVAS_AGENT_RUN_REVERTED_EVENT,
@@ -2396,6 +2396,46 @@ function InfiniteCanvasPage() {
 
     const handleNodeTitleChange = useCallback((nodeId: string, title: string) => {
         setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, title } : node)));
+    }, []);
+
+    const handleNodeResourceLabelChange = useCallback((nodeId: string, rawLabel: string) => {
+        const nextCustom = sanitizeCustomResourceLabel(rawLabel);
+        setNodes((prev) => {
+            const oldCanvasRefs = buildCanvasMentionReferences(prev);
+            const oldRef = oldCanvasRefs.find((ref) => ref.nodeId === nodeId);
+            const oldResources = indexCanvasResources(prev, connectionsRef.current);
+            const updated = prev.map((node) => {
+                if (node.id !== nodeId) return node;
+                const prevCustom = sanitizeCustomResourceLabel(node.metadata?.resourceLabel);
+                const nextTitle = nextCustom || (prevCustom && node.title === prevCustom ? oldRef?.defaultLabel || node.title : node.title);
+                return {
+                    ...node,
+                    title: nextTitle,
+                    metadata: { ...node.metadata, resourceLabel: nextCustom || undefined },
+                };
+            });
+            const newCanvasRefs = buildCanvasMentionReferences(updated);
+            const newRef = newCanvasRefs.find((ref) => ref.nodeId === nodeId);
+            if (!oldRef || !newRef || oldRef.label === newRef.label) return updated;
+
+            const newResources = indexCanvasResources(updated, connectionsRef.current);
+            const oldGlobalLabels = oldCanvasRefs.map((ref) => ref.label);
+            return updated.map((node) => {
+                const draft = node.metadata?.promptDraft;
+                if (!draft) return node;
+                const oldLocalRefs = oldResources.mentions(node.id);
+                const newLocalRefs = newResources.mentions(node.id);
+                const oldLocal = oldLocalRefs.find((ref) => ref.nodeId === nodeId);
+                const newLocal = newLocalRefs.find((ref) => ref.nodeId === nodeId);
+                const fromLabel = oldLocal?.label || (oldLocalRefs.some((ref) => ref.label === oldRef.label) ? "" : oldRef.label);
+                const toLabel = newLocal?.label || newRef.label;
+                if (!fromLabel || !toLabel || fromLabel === toLabel) return node;
+                const scopeLabels = oldLocal ? oldLocalRefs.map((ref) => ref.label) : oldGlobalLabels;
+                const nextDraft = replaceMentionLabelInText(draft, fromLabel, toLabel, scopeLabels);
+                if (nextDraft === draft) return node;
+                return { ...node, metadata: { ...node.metadata, promptDraft: nextDraft } };
+            });
+        });
     }, []);
 
     const groupSelectedNodes = useCallback(
@@ -5003,6 +5043,7 @@ function InfiniteCanvasPage() {
                             onResizeEnd={handleNodeResizeEnd}
                             onContentChange={handleNodeContentChange}
                             onTitleChange={handleNodeTitleChange}
+                            onResourceLabelChange={handleNodeResourceLabelChange}
                             onToggleBatch={toggleBatchExpanded}
                             onSetBatchPrimary={setBatchPrimary}
                             onRetry={retryNodeGeneration}

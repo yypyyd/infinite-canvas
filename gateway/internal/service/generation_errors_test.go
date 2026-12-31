@@ -119,6 +119,12 @@ func TestMuseStageErrorsFailoverAndDisplay(t *testing.T) {
 			wantSig:    "muse.submission_unknown",
 		},
 		{
+			name:       "vm disabled",
+			err:        muse.ErrVMDisabled,
+			wantSubstr: "工作区已被上游停用",
+			wantTemp:   false,
+		},
+		{
 			name:       "confidential VM",
 			err:        muse.ErrConfidentialVM,
 			wantSubstr: "加密模式暂不支持",
@@ -148,7 +154,7 @@ func TestMuseStageErrorsFailoverAndDisplay(t *testing.T) {
 		})
 	}
 
-	for _, deadErr := range []error{muse.ErrNotActivated, muse.ErrConfidentialVM} {
+	for _, deadErr := range []error{muse.ErrNotActivated, muse.ErrVMDisabled, muse.ErrConfidentialVM} {
 		isAuth, isQuota, isTemp, isDead := museErrClass(deadErr)
 		if isAuth || isQuota || isTemp || !isDead {
 			t.Fatalf("museErrClass(%v) = (%t,%t,%t,%t), want dead", deadErr, isAuth, isQuota, isTemp, isDead)

@@ -554,8 +554,22 @@ func (s *V1Service) tryAccount(ctx context.Context, eventID, pool string, token 
 			s.coolDownAccountWithToken(pool, token)
 			return nil, true, false, err
 		}
-		if errors.Is(err, muse.ErrNotActivated) || errors.Is(err, muse.ErrConfidentialVM) {
-			s.markTokenDead(ctx, pool, token, kind)
+		if errors.Is(err, muse.ErrNotActivated) || errors.Is(err, muse.ErrVMDisabled) || errors.Is(err, muse.ErrConfidentialVM) {
+			if pool == "muse" && errors.Is(err, muse.ErrVMDisabled) {
+				recordBookkeepingError("mark muse vm disabled", s.tokens.UpdateMergingMeta(context.WithoutCancel(ctx), pool, token.ID, map[string]any{
+					"muse_vm_state":    "DISABLED",
+					"muse_renew_error": "云端工作区已被上游停用 (VM DISABLED)",
+					"muse_renew_note":  "上游 VM 已停用，已自动停用该账号",
+				}, map[string]any{
+					"last_used_at": time.Now(),
+					"fail_total":   gorm.Expr("fail_total + 1"),
+					"fails":        gorm.Expr("fails + 1"),
+					"status":       "disabled",
+					"dead":         true,
+				}))
+			} else {
+				s.markTokenDead(ctx, pool, token, kind)
+			}
 			return nil, true, false, err
 		}
 		// Fatal / temporary-under-failover-policy upstream error.

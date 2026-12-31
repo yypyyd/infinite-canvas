@@ -702,6 +702,10 @@ func (c *Client) RenewSession(ctx context.Context, cookie string, opts RenewOpti
 		res := buildResult(false, strings.TrimSpace(session.VMID), strings.TrimSpace(session.VMState))
 		return res, &SessionUnavailableError{Status: session.Status, Result: res}
 	}
+	if strings.EqualFold(strings.TrimSpace(session.VMState), "DISABLED") {
+		res := buildResult(false, strings.TrimSpace(session.VMID), strings.TrimSpace(session.VMState))
+		return res, ErrVMDisabled
+	}
 
 	if opts.WakeVM && !strings.EqualFold(session.VMState, "DISABLED") && !strings.EqualFold(session.VMState, "RUNNING") {
 		payload, _ := json.Marshal(map[string]any{

@@ -3601,7 +3601,7 @@ func museErrClass(err error) (isAuth, isQuota, isTemporary, isDead bool) {
 	if errors.Is(err, muse.ErrTaskSubmissionUnknown) || errors.Is(err, muse.ErrTaskFailed) || errors.Is(err, muse.ErrContentPolicy) {
 		return false, false, false, false
 	}
-	if errors.Is(err, muse.ErrNotActivated) || errors.Is(err, muse.ErrConfidentialVM) {
+	if errors.Is(err, muse.ErrNotActivated) || errors.Is(err, muse.ErrVMDisabled) || errors.Is(err, muse.ErrConfidentialVM) {
 		return false, false, false, true
 	}
 	return errors.Is(err, muse.ErrAuth), errors.Is(err, muse.ErrQuotaExhausted), errors.Is(err, muse.ErrTemporaryUpstream), false

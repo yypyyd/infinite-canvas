@@ -12,6 +12,9 @@ import {
     sortMentionLabels,
     tokenizeMentionValue,
 } from "../src/app/(user)/canvas/utils/canvas-mention-editor";
+import { buildCanvasMentionReferences, replaceMentionLabelInText, sanitizeCustomResourceLabel } from "../src/app/(user)/canvas/utils/canvas-resource-references";
+import { buildNodeGenerationContext } from "../src/app/(user)/canvas/components/canvas-node-generation";
+import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "../src/app/(user)/canvas/types";
 
 test("tokenizeMentionValue handles @图片1..@图片10 without splitting 图片10 or 图1", () => {
     const labels = sortMentionLabels(["图片1", "图片2", "图片10", "视频1"]);
@@ -77,4 +80,46 @@ test("removeAdjacentMentionLabel deletes complete chips even next to @ or Chines
 test("replaceTextRange and normalizePastedText preserve caret offsets cleanly", () => {
     expect(replaceTextRange("杜胖@图片1，@林小满", 7, 8, "图片2 ")).toEqual({ next: "杜胖@图片1，图片2 林小满", caret: 11 });
     expect(normalizePastedText("第一行\r\n第二行\r第三行")).toBe("第一行\n第二行\n第三行");
+});
+
+test("custom resource labels work across image/video/audio/text, deduplicate, rewrite prompts, and map to model slots", () => {
+    expect(sanitizeCustomResourceLabel("  @杜胖\n角色  ")).toBe("杜胖角色");
+    const makeNode = (id: string, type: CanvasNodeType, content: string, resourceLabel?: string): CanvasNodeData => ({
+        id,
+        type,
+        title: id,
+        position: { x: 0, y: 0 },
+        width: 240,
+        height: 240,
+        metadata: { content, resourceLabel },
+    });
+    const nodes: CanvasNodeData[] = [
+        makeNode("img-1", CanvasNodeType.Image, "data:image/png;base64,a", "杜胖"),
+        makeNode("img-2", CanvasNodeType.Image, "data:image/png;base64,b", "杜胖"),
+        makeNode("vid-1", CanvasNodeType.Video, "https://example.com/a.mp4", "开场分镜"),
+        makeNode("aud-1", CanvasNodeType.Audio, "https://example.com/a.mp3", "旁白音色"),
+        makeNode("txt-1", CanvasNodeType.Text, "夜里两条规则", "分镜台词"),
+        makeNode("out-1", CanvasNodeType.Video, ""),
+    ];
+    const refs = buildCanvasMentionReferences(nodes);
+    expect(refs.map((r) => [r.label, r.defaultLabel])).toEqual([
+        ["杜胖", "图片1"],
+        ["杜胖2", "图片2"],
+        ["开场分镜", "视频1"],
+        ["旁白音色", "音频1"],
+        ["分镜台词", "文本1"],
+    ]);
+
+    expect(replaceMentionLabelInText("@图片1 与 @图片10 对峙，图片1 先出手", "图片1", "杜胖", ["图片1", "图片10"])).toBe("@杜胖 与 @图片10 对峙，杜胖 先出手");
+
+    const connections: CanvasConnection[] = [
+        { id: "c1", fromNodeId: "img-1", toNodeId: "out-1" },
+        { id: "c2", fromNodeId: "img-2", toNodeId: "out-1" },
+        { id: "c3", fromNodeId: "vid-1", toNodeId: "out-1" },
+        { id: "c4", fromNodeId: "aud-1", toNodeId: "out-1" },
+        { id: "c5", fromNodeId: "txt-1", toNodeId: "out-1" },
+    ];
+    const ctx = buildNodeGenerationContext("out-1", nodes, connections, "@杜胖 和 @杜胖2 接续 @开场分镜，配 @旁白音色");
+    expect(ctx.prompt).toContain("@图片1（杜胖） 和 @图片2（杜胖2） 接续 @视频1（开场分镜），配 @音频1（旁白音色）");
+    expect(ctx.prompt).toContain("夜里两条规则");
 });

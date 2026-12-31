@@ -251,6 +251,25 @@ func TestMuseStageErrorsAndFailureSummary(t *testing.T) {
 		}
 	})
 
+	t.Run("session vm_state DISABLED returns ErrVMDisabled immediately", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"assigned","vm_id":"vm-123","vm_state":"DISABLED"}`))
+		}))
+		defer srv.Close()
+		c := NewClient("")
+		c.baseURL = srv.URL
+		if _, err := c.fetchSession(t.Context(), "hatch_sess=tok"); !errors.Is(err, ErrVMDisabled) {
+			t.Fatalf("fetchSession expected ErrVMDisabled, got %v", err)
+		}
+		if _, err := c.RenewSession(t.Context(), "hatch_sess=tok", RenewOptions{AllowOneTap: false}); !errors.Is(err, ErrVMDisabled) {
+			t.Fatalf("RenewSession expected ErrVMDisabled, got %v", err)
+		}
+		if got := FailureSummary(ErrVMDisabled); got != "vm_disabled" {
+			t.Fatalf("FailureSummary = %q, want vm_disabled", got)
+		}
+	})
+
 	t.Run("renew detects hatchAdmissionInvalidated as ErrNotActivated", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusForbidden)

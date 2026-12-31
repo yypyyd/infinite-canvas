@@ -1,6 +1,7 @@
 import { imageReferenceLabel } from "@/lib/image-reference-prompt";
 import { videoReferenceLabel } from "@/lib/video-reference";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "../types";
+import { tokenizeMentionValue } from "./canvas-mention-editor";
 
 export type CanvasResourceKind = "image" | "video" | "audio" | "text";
 
@@ -9,11 +10,39 @@ export type CanvasResourceReference = {
     nodeId: string;
     kind: CanvasResourceKind;
     label: string;
+    defaultLabel?: string;
     title: string;
     previewUrl?: string;
     text?: string;
     active: boolean;
 };
+
+const MAX_RESOURCE_LABEL_LENGTH = 24;
+
+export function sanitizeCustomResourceLabel(value?: string) {
+    return (value || "")
+        .replace(/[\r\n@]+/g, "")
+        .trim()
+        .slice(0, MAX_RESOURCE_LABEL_LENGTH)
+        .trim();
+}
+
+export function replaceMentionLabelInText(value: string, oldLabel: string, newLabel: string, allLabels: string[]) {
+    if (!value || !oldLabel || !newLabel || oldLabel === newLabel) return value;
+    const labels = allLabels.includes(oldLabel) ? allLabels : [...allLabels, oldLabel];
+    const tokens = tokenizeMentionValue(value, labels);
+    let changed = false;
+    const next = tokens
+        .map((token) => {
+            if (token.type === "mention" && token.label === oldLabel) {
+                changed = true;
+                return newLabel;
+            }
+            return token.type === "mention" ? token.label : token.value;
+        })
+        .join("");
+    return changed ? next : value;
+}
 
 export function indexCanvasResources(nodes: CanvasNodeData[], connections: CanvasConnection[]) {
     const nodeById = new Map(nodes.map((node) => [node.id, node]));
@@ -46,18 +75,29 @@ export function indexCanvasResources(nodes: CanvasNodeData[], connections: Canva
 
 export function buildCanvasMentionReferences(nodes: CanvasNodeData[]) {
     const counts: Record<CanvasResourceKind, number> = { image: 0, video: 0, audio: 0, text: 0 };
+    const usedLabels = new Set<string>();
     return nodes.flatMap((node): CanvasResourceReference[] => {
         const kind = resourceKind(node);
         if (!kind) return [];
         const index = counts[kind]++;
-        const label = labelForKind(kind, index);
+        const defaultLabel = labelForKind(kind, index);
+        const custom = sanitizeCustomResourceLabel(node.metadata?.resourceLabel);
+        let label = custom || defaultLabel;
+        if (custom) {
+            let suffix = 2;
+            while (usedLabels.has(label)) {
+                label = `${custom}${suffix++}`;
+            }
+        }
+        usedLabels.add(label);
         return [
             {
                 id: node.id,
                 nodeId: node.id,
                 kind,
                 label,
-                title: node.title || label,
+                defaultLabel,
+                title: custom || node.title || label,
                 previewUrl: node.metadata?.content,
                 text: node.type === CanvasNodeType.Text ? node.metadata?.content || node.metadata?.prompt : undefined,
                 active: true,

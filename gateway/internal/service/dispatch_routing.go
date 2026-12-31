@@ -600,7 +600,7 @@ func routeFailoverSafe(err error) bool {
 		errors.Is(err, byteplus.ErrAuth) || errors.Is(err, byteplus.ErrQuotaExhausted) || errors.Is(err, byteplus.ErrTemporaryUpstream) ||
 		errors.Is(err, chatgpt.ErrAuth) || errors.Is(err, chatgpt.ErrQuotaExhausted) || errors.Is(err, chatgpt.ErrTemporaryUpstream) ||
 		errors.Is(err, grok.ErrAuth) || errors.Is(err, grok.ErrQuotaExhausted) || errors.Is(err, grok.ErrTemporaryUpstream) ||
-		errors.Is(err, muse.ErrAuth) || errors.Is(err, muse.ErrNotActivated) || errors.Is(err, muse.ErrConfidentialVM) || errors.Is(err, muse.ErrQuotaExhausted) || errors.Is(err, muse.ErrTemporaryUpstream)
+		errors.Is(err, muse.ErrAuth) || errors.Is(err, muse.ErrNotActivated) || errors.Is(err, muse.ErrVMDisabled) || errors.Is(err, muse.ErrConfidentialVM) || errors.Is(err, muse.ErrQuotaExhausted) || errors.Is(err, muse.ErrTemporaryUpstream)
 }
 
 // runTextRouteFailover keeps route selection separate from account failover.
@@ -665,7 +665,7 @@ func dispatchFailureClass(err error) (state, class string) {
 	case errors.Is(err, adobe.ErrTrialExhausted):
 		// Only the requested model's free taste is exhausted.
 		return "failed", "quota"
-	case errors.Is(err, adobe.ErrEntitlement), errors.Is(err, muse.ErrConfidentialVM):
+	case errors.Is(err, adobe.ErrEntitlement), errors.Is(err, muse.ErrVMDisabled), errors.Is(err, muse.ErrConfidentialVM):
 		return "failed", "entitlement"
 	case errors.Is(err, adobe.ErrAuth), errors.Is(err, byteplus.ErrAuth), errors.Is(err, chatgpt.ErrAuth), errors.Is(err, grok.ErrAuth), errors.Is(err, muse.ErrAuth), errors.Is(err, muse.ErrNotActivated):
 		return "failed", "auth"

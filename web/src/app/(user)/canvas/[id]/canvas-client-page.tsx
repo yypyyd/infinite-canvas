@@ -100,7 +100,20 @@ import type { CanvasImageCropRect } from "../components/canvas-node-crop-dialog"
 import type { CanvasImageMaskEditPayload } from "../components/canvas-node-mask-edit-dialog";
 import type { CanvasImageSplitParams } from "../components/canvas-node-split-dialog";
 import type { CanvasImageUpscaleParams } from "../components/canvas-node-upscale-dialog";
-import { buildNodeChatMessages, buildNodeGenerationContext, buildNodeGenerationInputs, filterNodeGenerationInputs, hydrateNodeGenerationContext, type NodeGenerationInput, type NodeReferenceCapabilities } from "../components/canvas-node-generation";
+import {
+    buildNodeChatMessages,
+    buildNodeGenerationContext,
+    buildNodeGenerationInputs,
+    filterNodeGenerationInputs,
+    findNodeReferenceLimitError,
+    hasParentVideoLineageEdge,
+    hydrateNodeGenerationContext,
+    resolveSavedVideoReferences,
+    selectNodeGenerationInputsForValidation,
+    shouldRestoreSavedVideoReferences,
+    type NodeGenerationInput,
+    type NodeReferenceCapabilities,
+} from "../components/canvas-node-generation";
 import { CanvasNodeHoverToolbar, CanvasNodeInfoModal } from "../components/canvas-node-hover-toolbar";
 import { InfiniteCanvas } from "../components/infinite-canvas";
 import { Minimap } from "../components/canvas-mini-map";
@@ -3149,14 +3162,58 @@ function InfiniteCanvasPage() {
                 openConfigDialog(true);
                 return;
             }
+            if (mode === "video") {
+                const validationInputs = selectNodeGenerationInputsForValidation(nodeId, nodesRef.current, connectionsRef.current, prompt, referenceCapabilities);
+                const limitError = findNodeReferenceLimitError(validationInputs, referenceCapabilities);
+                if (limitError) {
+                    message.warning(limitError);
+                    return;
+                }
+            }
 
             setRunningNodeId(nodeId);
             const runController = startGenerationRequest(nodeId, nodeId, nodeId);
             const sourceTextContent = sourceNode?.type === CanvasNodeType.Text ? sourceNode.metadata?.content?.trim() || "" : "";
             const editingTextNode = mode === "text" && Boolean(sourceTextContent);
-            const generationContext = await hydrateNodeGenerationContext(
+            let generationContext = await hydrateNodeGenerationContext(
                 buildNodeGenerationContext(nodeId, nodesRef.current, connectionsRef.current, editingTextNode ? `请根据要求修改以下文本。\n\n原文：\n${sourceTextContent}\n\n修改要求：\n${prompt}` : prompt, referenceCapabilities),
             );
+            if (
+                mode === "video" &&
+                sourceNode?.type === CanvasNodeType.Video &&
+                !sourceNode.metadata?.content &&
+                shouldRestoreSavedVideoReferences(sourceNode, sourceNode, generationContext) &&
+                hasParentVideoLineageEdge(nodeId, nodesRef.current, connectionsRef.current, sourceNode.metadata?.references || [])
+            ) {
+                const savedRefs = await resolveSavedVideoReferences(sourceNode.metadata?.references, nodesRef.current);
+                if (!savedRefs) {
+                    finishGenerationRequest(nodeId, runController);
+                    clearRunningNodeId(nodeId);
+                    message.error("参考素材已丢失，无法继续生成");
+                    return;
+                }
+                const savedInputs: Array<{ type: "image" | "video" | "audio" }> = [
+                    ...savedRefs.referenceImages.map(() => ({ type: "image" as const })),
+                    ...savedRefs.referenceVideos.map(() => ({ type: "video" as const })),
+                    ...savedRefs.referenceAudios.map(() => ({ type: "audio" as const })),
+                ];
+                const savedLimitError = findNodeReferenceLimitError(savedInputs, referenceCapabilities);
+                if (savedLimitError) {
+                    finishGenerationRequest(nodeId, runController);
+                    clearRunningNodeId(nodeId);
+                    message.warning(savedLimitError);
+                    return;
+                }
+                generationContext = await hydrateNodeGenerationContext({
+                    ...generationContext,
+                    referenceImages: referenceCapabilities.image ? savedRefs.referenceImages : [],
+                    referenceVideos: referenceCapabilities.video ? savedRefs.referenceVideos : [],
+                    referenceAudios: referenceCapabilities.audio ? savedRefs.referenceAudios : [],
+                    imageCount: referenceCapabilities.image ? savedRefs.referenceImages.length : 0,
+                    videoCount: referenceCapabilities.video ? savedRefs.referenceVideos.length : 0,
+                    audioCount: referenceCapabilities.audio ? savedRefs.referenceAudios.length : 0,
+                });
+            }
             const effectivePrompt = generationContext.prompt.trim();
             if (runController.signal.aborted) {
                 finishGenerationRequest(nodeId, runController);
@@ -3828,29 +3885,74 @@ function InfiniteCanvasPage() {
                 return;
             }
 
+            const retryPromptInput =
+                sourceNode.type === CanvasNodeType.Config
+                    ? sourceNode.metadata?.composerContent || sourceNode.metadata?.prompt || node.metadata?.prompt || ""
+                    : sourceNode.metadata?.prompt || node.metadata?.prompt || "";
+            if (retryMode === "video") {
+                const validationInputs = selectNodeGenerationInputsForValidation(sourceNode.id, nodesRef.current, connectionsRef.current, retryPromptInput, referenceCapabilities);
+                const limitError = findNodeReferenceLimitError(validationInputs, referenceCapabilities);
+                if (limitError) {
+                    message.warning(limitError);
+                    return;
+                }
+            }
             const context = hasSavedImageMetadata
                 ? null
-                : await hydrateNodeGenerationContext(buildNodeGenerationContext(sourceNode.id, nodesRef.current, connectionsRef.current, sourceNode.metadata?.prompt || node.metadata?.prompt || "", referenceCapabilities));
+                : await hydrateNodeGenerationContext(buildNodeGenerationContext(sourceNode.id, nodesRef.current, connectionsRef.current, retryPromptInput, referenceCapabilities));
             const prompt = (savedImageMetadata?.prompt || context?.prompt || "").trim();
             if (!prompt) {
                 message.warning("找不到提示词，无法重试");
                 return;
             }
             const generationType = savedImageMetadata?.generationType;
-            const useReferenceImages = referenceCapabilities.image && (generationType ? generationType === "edit" : Boolean(context?.referenceImages.length));
-            const retryReferenceImages = useReferenceImages
-                ? hasSavedImageMetadata && savedImageMetadata
-                    ? await resolveMetadataReferences(savedImageMetadata)
-                    : context?.referenceImages.length
-                      ? context.referenceImages
-                      : sourceNodeReferenceImages(batchRoot || sourceNode)
-                : [];
-            if (useReferenceImages && !retryReferenceImages) {
-                message.error("参考图片已丢失，无法继续重试");
-                setNodes((prev) => prev.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails: "参考图片已丢失，无法继续重试" } } : item)));
-                return;
+            let retryImages: ReferenceImage[] = [];
+            let retryVideos = context?.referenceVideos || [];
+            let retryAudios = context?.referenceAudios || [];
+            let useReferenceImages = referenceCapabilities.image && (generationType ? generationType === "edit" : Boolean(context?.referenceImages.length));
+
+            if (node.type === CanvasNodeType.Video && context && shouldRestoreSavedVideoReferences(node, sourceNode, context)) {
+                const savedRefs = await resolveSavedVideoReferences(node.metadata?.references, nodesRef.current);
+                if (!savedRefs) {
+                    message.error("参考素材已丢失，无法继续重试");
+                    setNodes((prev) => prev.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails: "参考素材已丢失，无法继续重试" } } : item)));
+                    return;
+                }
+                const savedInputs: Array<{ type: "image" | "video" | "audio" }> = [
+                    ...savedRefs.referenceImages.map(() => ({ type: "image" as const })),
+                    ...savedRefs.referenceVideos.map(() => ({ type: "video" as const })),
+                    ...savedRefs.referenceAudios.map(() => ({ type: "audio" as const })),
+                ];
+                const savedLimitError = findNodeReferenceLimitError(savedInputs, referenceCapabilities);
+                if (savedLimitError) {
+                    message.warning(savedLimitError);
+                    return;
+                }
+                const hydratedSaved = await hydrateNodeGenerationContext({
+                    ...context,
+                    referenceImages: referenceCapabilities.image ? savedRefs.referenceImages : [],
+                    referenceVideos: referenceCapabilities.video ? savedRefs.referenceVideos : [],
+                    referenceAudios: referenceCapabilities.audio ? savedRefs.referenceAudios : [],
+                });
+                retryImages = hydratedSaved.referenceImages;
+                retryVideos = hydratedSaved.referenceVideos;
+                retryAudios = hydratedSaved.referenceAudios;
+                useReferenceImages = Boolean(retryImages.length);
+            } else {
+                const retryReferenceImages = useReferenceImages
+                    ? hasSavedImageMetadata && savedImageMetadata
+                        ? await resolveMetadataReferences(savedImageMetadata)
+                        : context?.referenceImages.length
+                          ? context.referenceImages
+                          : sourceNodeReferenceImages(batchRoot || sourceNode)
+                    : [];
+                if (useReferenceImages && !retryReferenceImages) {
+                    message.error("参考图片已丢失，无法继续重试");
+                    setNodes((prev) => prev.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails: "参考图片已丢失，无法继续重试" } } : item)));
+                    return;
+                }
+                retryImages = retryReferenceImages || [];
             }
-            const retryImages = retryReferenceImages || [];
 
             setRunningNodeId(node.id);
             const controller = startGenerationRequest(node.id, node.id, node.id);
@@ -3880,7 +3982,7 @@ function InfiniteCanvasPage() {
                     return;
                 }
                 if (node.type === CanvasNodeType.Video) {
-                    const video = await storeGeneratedVideo(await requestVideoGeneration(generationConfig, prompt, retryImages, context?.referenceVideos || [], context?.referenceAudios || [], { signal: controller.signal, idempotencyKey: videoRecordId }));
+                    const video = await storeGeneratedVideo(await requestVideoGeneration(generationConfig, prompt, retryImages, retryVideos, retryAudios, { signal: controller.signal, idempotencyKey: videoRecordId }));
                     throwIfGenerationCanceled(controller.signal);
                     const videoSize = fitNodeSize(video.width || node.width, video.height || node.height, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
                     setNodes((prev) =>
@@ -3902,7 +4004,7 @@ function InfiniteCanvasPage() {
                                           generateAudio: generationConfig.videoGenerateAudio,
                                           videoKeyframeIds: generationConfig.videoKeyframeIds,
                                           watermark: generationConfig.videoWatermark,
-                                          references: context ? generationReferenceUrls(context) : [],
+                                          references: generationReferenceUrls({ referenceImages: retryImages, referenceVideos: retryVideos, referenceAudios: retryAudios }),
                                       },
                                   }
                                 : item,

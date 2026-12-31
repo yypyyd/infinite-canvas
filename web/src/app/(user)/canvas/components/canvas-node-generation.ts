@@ -38,11 +38,17 @@ export function buildNodeGenerationContext(nodeId: string, nodes: CanvasNodeData
     }
 
     const resolvedPrompt = resolveCustomMentionLabelsForModel(prompt, inputs);
+    const seenTexts = new Set<string>();
     const upstreamText = inputs
-        .map((input) => input.text)
-        .filter(Boolean)
+        .map((input) => input.text?.trim())
+        .filter((text): text is string => {
+            if (!text || seenTexts.has(text) || resolvedPrompt.includes(text)) return false;
+            seenTexts.add(text);
+            return true;
+        })
         .join("\n\n");
-    return generationContext(inputs, upstreamText ? `${resolvedPrompt}\n\n${upstreamText}` : resolvedPrompt, inputs.filter((input) => input.type === "text").length);
+    const combinedPrompt = upstreamText ? (resolvedPrompt.trim() ? `${resolvedPrompt}\n\n${upstreamText}` : upstreamText) : resolvedPrompt;
+    return generationContext(inputs, combinedPrompt, inputs.filter((input) => input.type === "text").length);
 }
 
 function resolveCustomMentionLabelsForModel(prompt: string, inputs: NodeGenerationInput[]) {
@@ -172,4 +178,165 @@ export function buildNodeChatMessages(context: NodeGenerationContext): ChatCompl
 export async function hydrateNodeGenerationContext(context: NodeGenerationContext) {
     const { imageToDataUrl } = await import("@/services/image-storage");
     return { ...context, referenceImages: await Promise.all(context.referenceImages.map(async (image) => ({ ...image, dataUrl: await imageToDataUrl(image) }))) };
+}
+
+export function selectNodeGenerationInputsForValidation(
+    nodeId: string,
+    nodes: CanvasNodeData[],
+    connections: CanvasConnection[],
+    prompt: string,
+    capabilities?: NodeReferenceCapabilities,
+): NodeGenerationInput[] {
+    const allInputs = buildNodeGenerationInputs(indexCanvasResources(nodes, connections).generationNodes(nodeId));
+    const sourceNode = nodes.find((node) => node.id === nodeId);
+    if (sourceNode?.type === CanvasNodeType.Config && Boolean(sourceNode.metadata?.composerContent?.trim())) {
+        const inputByNodeId = new Map(allInputs.map((input) => [input.nodeId, input]));
+        const selected: NodeGenerationInput[] = capabilities?.referenceMode === "mixed" ? allInputs.filter((input) => input.type === "image") : [];
+        const seen = new Set(selected.map((input) => input.nodeId));
+        for (const match of prompt.matchAll(/@\[node:([^\]]+)\]/g)) {
+            const input = inputByNodeId.get(match[1]);
+            if (input && !seen.has(input.nodeId)) {
+                seen.add(input.nodeId);
+                selected.push(input);
+            }
+        }
+        return selected;
+    }
+    return allInputs;
+}
+
+export function findNodeReferenceLimitError(inputs: Pick<NodeGenerationInput, "type">[], capabilities?: NodeReferenceCapabilities): string | null {
+    if (!capabilities) return null;
+    const imageCount = inputs.filter((input) => input.type === "image").length;
+    const videoCount = inputs.filter((input) => input.type === "video").length;
+    const audioCount = inputs.filter((input) => input.type === "audio").length;
+    if (capabilities.image && capabilities.maxImages !== undefined && capabilities.maxImages > 0 && imageCount > capabilities.maxImages) {
+        return `当前视频模型最多支持 ${capabilities.maxImages} 张参考图，当前已连接 ${imageCount} 张，请断开多余连线或切换模型后再生成`;
+    }
+    if (capabilities.video && capabilities.maxVideos !== undefined && capabilities.maxVideos > 0 && videoCount > capabilities.maxVideos) {
+        return `当前视频模型最多支持 ${capabilities.maxVideos} 个参考视频，当前已连接 ${videoCount} 个，请断开多余连线或切换模型后再生成`;
+    }
+    if (capabilities.audio && capabilities.maxAudios !== undefined && capabilities.maxAudios > 0 && audioCount > capabilities.maxAudios) {
+        return `当前视频模型最多支持 ${capabilities.maxAudios} 个参考音频，当前已连接 ${audioCount} 个，请断开多余连线或切换模型后再生成`;
+    }
+    if (capabilities.maxMedia !== undefined && capabilities.maxMedia > 0) {
+        const supportedMediaCount = (capabilities.image ? imageCount : 0) + (capabilities.video ? videoCount : 0) + (capabilities.audio ? audioCount : 0);
+        if (supportedMediaCount > capabilities.maxMedia) {
+            return `当前视频模型最多支持 ${capabilities.maxMedia} 个参考素材，当前已连接 ${supportedMediaCount} 个，请断开多余连线或切换模型后再生成`;
+        }
+    }
+    return null;
+}
+
+export type SavedVideoReferences = {
+    referenceImages: ReferenceImage[];
+    referenceVideos: ReferenceVideo[];
+    referenceAudios: ReferenceAudio[];
+};
+
+export function classifySavedReferenceKind(ref: string): "image" | "video" | "audio" {
+    const value = ref.trim();
+    if (value.startsWith("video:") || value.startsWith("video-reference:") || /\.(mp4|webm|mov|m4v)(\?|$)/i.test(value)) return "video";
+    if (value.startsWith("audio:") || value.startsWith("audio-reference:") || /\.(mp3|wav|m4a|ogg|aac|flac)(\?|$)/i.test(value)) return "audio";
+    return "image";
+}
+
+export function shouldRestoreSavedVideoReferences(
+    node: CanvasNodeData,
+    sourceNode: CanvasNodeData,
+    directContext: Pick<NodeGenerationContext, "referenceImages" | "referenceVideos" | "referenceAudios">,
+): boolean {
+    if (node.type !== CanvasNodeType.Video || sourceNode.id !== node.id) return false;
+    const saved = node.metadata?.references?.filter(Boolean) || [];
+    if (!saved.length) return false;
+    const directTotal = directContext.referenceImages.length + directContext.referenceVideos.length + directContext.referenceAudios.length;
+    if (directTotal === 0) return true;
+    const savedSet = new Set(saved);
+    const directUrls = [
+        ...directContext.referenceImages.map((img) => img.storageKey || img.url || img.dataUrl),
+        ...directContext.referenceVideos.map((vid) => vid.storageKey || vid.url),
+        ...directContext.referenceAudios.map((aud) => aud.storageKey || aud.url),
+    ].filter(Boolean);
+    return directContext.referenceImages.length === 0 && directContext.referenceAudios.length === 0 && directContext.referenceVideos.length > 0 && directUrls.every((url) => !savedSet.has(url));
+}
+
+export function hasParentVideoLineageEdge(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[], savedUrls: string[]): boolean {
+    const savedSet = new Set(savedUrls);
+    const nodeById = new Map(nodes.map((item) => [item.id, item]));
+    return connections.some((connection) => {
+        if (connection.toNodeId !== nodeId) return false;
+        const parent = nodeById.get(connection.fromNodeId);
+        if (parent?.type !== CanvasNodeType.Video) return false;
+        const parentKey = parent.metadata?.storageKey || parent.metadata?.content || "";
+        return !parentKey || !savedSet.has(parentKey);
+    });
+}
+
+export async function resolveSavedVideoReferences(
+    savedUrls: string[] | undefined,
+    nodes: CanvasNodeData[],
+    resolvers?: { resolveImage?: (storageKey?: string, fallback?: string) => Promise<string>; resolveMedia?: (storageKey?: string, fallback?: string) => Promise<string> },
+): Promise<SavedVideoReferences | null> {
+    const urls = savedUrls?.map((item) => item.trim()).filter(Boolean) || [];
+    if (!urls.length) return { referenceImages: [], referenceVideos: [], referenceAudios: [] };
+    const resolveImage = resolvers?.resolveImage || (await import("@/services/image-storage")).resolveImageUrl;
+    const resolveMedia = resolvers?.resolveMedia || (await import("@/services/file-storage")).resolveMediaUrl;
+
+    const referenceImages: ReferenceImage[] = [];
+    const referenceVideos: ReferenceVideo[] = [];
+    const referenceAudios: ReferenceAudio[] = [];
+
+    for (let index = 0; index < urls.length; index += 1) {
+        const ref = urls[index];
+        const matched = nodes.find((item) => item.metadata?.storageKey === ref || item.metadata?.content === ref);
+        if (matched?.type === CanvasNodeType.Image) {
+            const storageKey = matched.metadata?.storageKey || (ref.startsWith("image:") ? ref : undefined);
+            const dataUrl = storageKey ? await resolveImage(storageKey, matched.metadata?.content || "") : matched.metadata?.content || ref;
+            if (!dataUrl) return null;
+            referenceImages.push({ id: matched.id, name: `${matched.title || matched.id}.png`, type: matched.metadata?.mimeType || "image/png", dataUrl, storageKey });
+            continue;
+        }
+        if (matched?.type === CanvasNodeType.Video) {
+            const storageKey = matched.metadata?.storageKey || (ref.startsWith("video:") || ref.startsWith("video-reference:") ? ref : undefined);
+            const url = storageKey ? await resolveMedia(storageKey, matched.metadata?.content || "") : matched.metadata?.content || ref;
+            if (!url) return null;
+            referenceVideos.push({
+                id: matched.id,
+                name: `${matched.title || matched.id}.mp4`,
+                type: matched.metadata?.mimeType || "video/mp4",
+                url,
+                storageKey,
+                durationMs: matched.metadata?.durationMs,
+                bytes: matched.metadata?.bytes,
+                width: matched.metadata?.naturalWidth,
+                height: matched.metadata?.naturalHeight,
+            });
+            continue;
+        }
+        if (matched?.type === CanvasNodeType.Audio) {
+            const storageKey = matched.metadata?.storageKey || (ref.startsWith("audio:") || ref.startsWith("audio-reference:") ? ref : undefined);
+            const url = storageKey ? await resolveMedia(storageKey, matched.metadata?.content || "") : matched.metadata?.content || ref;
+            if (!url) return null;
+            referenceAudios.push({ id: matched.id, name: `${matched.title || matched.id}.mp3`, type: matched.metadata?.mimeType || "audio/mpeg", url, storageKey, durationMs: matched.metadata?.durationMs });
+            continue;
+        }
+        const kind = classifySavedReferenceKind(ref);
+        if (kind === "video") {
+            const isStorageKey = ref.startsWith("video:") || ref.startsWith("video-reference:");
+            const url = isStorageKey ? await resolveMedia(ref, "") : ref;
+            if (!url) return null;
+            referenceVideos.push({ id: `saved-video-${index}`, name: `reference-${index}.mp4`, type: "video/mp4", url, storageKey: isStorageKey ? ref : undefined });
+        } else if (kind === "audio") {
+            const isStorageKey = ref.startsWith("audio:") || ref.startsWith("audio-reference:");
+            const url = isStorageKey ? await resolveMedia(ref, "") : ref;
+            if (!url) return null;
+            referenceAudios.push({ id: `saved-audio-${index}`, name: `reference-${index}.mp3`, type: "audio/mpeg", url, storageKey: isStorageKey ? ref : undefined });
+        } else {
+            const isStorageKey = ref.startsWith("image:");
+            const dataUrl = isStorageKey ? await resolveImage(ref, "") : ref;
+            if (!dataUrl) return null;
+            referenceImages.push({ id: `saved-image-${index}`, name: `reference-${index}.png`, type: "image/png", dataUrl, storageKey: isStorageKey ? ref : undefined });
+        }
+    }
+    return { referenceImages, referenceVideos, referenceAudios };
 }

@@ -40,6 +40,12 @@ func TestMuseAndGrokUpstreamErrorsSurviveStorage(t *testing.T) {
 			forbids:  "muse.ai",
 		},
 		{
+			name:     "muse widget tag stripped without damaging Chinese message",
+			err:      &muse.TaskError{Cause: muse.ErrTaskFailed, Kind: "video", Stage: "no_artifact", Reason: "这条简报里引用了11张图片，但没有附带图片。你选哪种？[[hatch_widget:widget-cb666430f3c1e]]"},
+			contains: "未生成视频：这条简报里引用了11张图片，但没有附带图片。你选哪种？",
+			forbids:  "hatch_widget",
+		},
+		{
 			name:     "muse content policy with reason",
 			err:      &muse.TaskError{Cause: muse.ErrContentPolicy, Kind: "video", Stage: "no_artifact", Reason: "无法生成该视频，触发内容安全限制"},
 			contains: "内容安全审核未通过：无法生成该视频，触发内容安全限制",

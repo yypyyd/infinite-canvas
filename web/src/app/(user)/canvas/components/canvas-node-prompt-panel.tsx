@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowUp, Expand, LoaderCircle, Square } from "lucide-react";
-import { Button } from "antd";
+import { AlertTriangle, ArrowUp, Expand, LoaderCircle, Square } from "lucide-react";
+import { Button, theme as antdTheme } from "antd";
 
 import { ModelPicker } from "@/components/model-picker";
 import { isUserTextModelId } from "@/services/api/user-text-providers";
@@ -70,11 +70,16 @@ export function CanvasNodePromptPanel({
     const videoChannelRatio = usePricingStore((state) => state.videoChannelRatio) ?? apiSetting?.webVideoBillingRatio ?? apiSetting?.webBillingRatio;
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const { token } = antdTheme.useToken();
     const mode = defaultMode(node.type);
     const baseConfig = buildNodeConfig(globalConfig, node, mode);
     const config = mode === "video" ? resolveCanvasVideoConfig(baseConfig, managedModels, pricingRules) : baseConfig;
     const imageSupportsReferences = supportsImageReferences(config.model, managedModels);
     const referenceCapabilities = mode === "video" ? videoReferenceCapabilities(config.model, managedModels) : { image: mode === "text" || (mode === "image" && imageSupportsReferences), video: false, audio: false };
+    const videoImageLimitWarning =
+        mode === "video" && referenceCapabilities.image && "maxImages" in referenceCapabilities && referenceCapabilities.maxImages > 0 && referenceImages.length > referenceCapabilities.maxImages
+            ? `当前模型最多支持 ${referenceCapabilities.maxImages} 张参考图，已连接 ${referenceImages.length} 张，请断开多余连线或切换模型`
+            : null;
     const visibleMentionReferences = mentionReferences.filter(
         (reference) => reference.kind === "text" || (reference.kind === "image" && referenceCapabilities.image) || (reference.kind === "video" && referenceCapabilities.video) || (reference.kind === "audio" && referenceCapabilities.audio),
     );
@@ -140,6 +145,15 @@ export function CanvasNodePromptPanel({
 
             {mode === "video" && videoReferenceCapabilities(config.model, managedModels).referenceMode === "mixed" ? (
                 <CanvasVideoReferences images={referenceImages} keyframeIds={node.metadata?.videoKeyframeIds || []} onChange={(videoKeyframeIds) => onConfigChange(node.id, { videoKeyframeIds })} />
+            ) : null}
+            {videoImageLimitWarning ? (
+                <div
+                    className="mt-2 flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs leading-5"
+                    style={{ background: token.colorWarningBg, borderColor: token.colorWarningBorder, color: token.colorWarningText }}
+                >
+                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                    <span>{videoImageLimitWarning}</span>
+                </div>
             ) : null}
             <div className="mt-2 grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
                 <div className="flex min-w-0 items-center gap-2">

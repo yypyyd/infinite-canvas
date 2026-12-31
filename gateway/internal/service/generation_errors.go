@@ -22,6 +22,7 @@ var (
 	upstreamURLRE           = regexp.MustCompile(`https?://\S+`)
 	upstreamWorkspacePathRE = regexp.MustCompile(`(?i)(?:sandbox://)?/?workspace/[^\s"'<>]+`)
 	upstreamBrandRE         = regexp.MustCompile(`(?i)\b(?:muse\.ai|meta\s+muse|meta\s+ai|metaaivm|hatch[-_ ]?vm|grok|xai|chatgpt|openai|adobe\s+firefly|firefly|byteplus|lumina)\b`)
+	upstreamWidgetTagRE     = regexp.MustCompile(`(?i)\[\[\s*hatch_[a-z0-9_]+:[^\]]+\]\]`)
 	upstreamWhitespaceRE    = regexp.MustCompile(`\s+`)
 )
 
@@ -151,6 +152,7 @@ func sanitizeUpstreamReason(raw string) string {
 	raw = upstreamMarkdownLinkRE.ReplaceAllString(raw, "$1")
 	raw = upstreamURLRE.ReplaceAllString(raw, "")
 	raw = upstreamWorkspacePathRE.ReplaceAllString(raw, "")
+	raw = upstreamWidgetTagRE.ReplaceAllString(raw, "")
 	raw = upstreamBrandRE.ReplaceAllString(raw, "模型")
 	raw = strings.ReplaceAll(raw, "**", "")
 	raw = strings.ReplaceAll(raw, "`", "")

@@ -5,6 +5,7 @@ type UserMCPTool struct {
 	Name          string `json:"name"`
 	Title         string `json:"title,omitempty"`
 	Description   string `json:"description,omitempty"`
+	InputSchema   string `json:"inputSchema,omitempty" gorm:"type:text"`
 	Enabled       bool   `json:"enabled"`
 	Blocked       bool   `json:"blocked"`
 	BlockedReason string `json:"blockedReason,omitempty"`

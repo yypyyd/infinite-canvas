@@ -206,6 +206,8 @@ func New() *gin.Engine {
 	v1.POST("/images/edits", gin.WrapF(handler.AIImagesEdits))
 	v1.POST("/chat/completions", gin.WrapF(handler.AIChatCompletions))
 	v1.POST("/audio/speech", gin.WrapF(handler.AIAudioSpeech))
+	v1.POST("/audio/music", gin.WrapF(handler.AIAudioMusic))
+	v1.POST("/audio/sfx", gin.WrapF(handler.AIAudioSFX))
 	v1.POST("/videos", gin.WrapF(handler.AIVideos))
 	v1.POST("/canvas/compose", gin.WrapF(handler.ComposeCanvasVideo))
 	v1.POST("/canvas/extract-frame", gin.WrapF(handler.ExtractCanvasVideoFrame))

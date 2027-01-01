@@ -6,7 +6,7 @@ import { Cpu } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { formatUserTextModelId, isUserTextModelId, parseUserTextModelId } from "@/services/api/user-text-providers";
-import { selectableModelsByCapability, useConfigStore, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
+import { audioModelsForKind, selectableModelsByCapability, useConfigStore, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
 
 type ModelPickerProps = {
     config: AiConfig;
@@ -25,7 +25,10 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
     const [open, setOpen] = useState(false);
     const managedModels = useConfigStore((state) => state.publicSettings?.modelChannel.models);
     const userTextProviders = useConfigStore((state) => state.userTextProviders);
-    const options = useMemo(() => Array.from(new Set(selectableModelsByCapability(config, capability).filter(Boolean))), [capability, config]);
+    const options = useMemo(() => {
+        const raw = Array.from(new Set(selectableModelsByCapability(config, capability).filter(Boolean)));
+        return capability === "audio" ? audioModelsForKind(raw, userTextProviders, config.audioKind) : raw;
+    }, [capability, config, userTextProviders]);
     const modelNames = useMemo(() => new Map(managedModels?.map((model) => [model.id, model.name?.trim() || model.id])), [managedModels]);
     const byokModelMeta = useMemo(() => {
         const map = new Map<string, { label: string; providerName: string }>();
@@ -112,7 +115,7 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
 }
 
 function emptyModelLabel(config: AiConfig, capability?: ModelCapability) {
-    const label = capability === "image" ? "生图" : capability === "video" ? "视频" : capability === "text" ? "文本" : capability === "audio" ? "音频" : "";
+    const label = capability === "image" ? "生图" : capability === "video" ? "视频" : capability === "text" ? "文本" : capability === "audio" ? (config.audioKind === "music" ? "音乐" : config.audioKind === "sfx" ? "音效" : "配音") : "";
     return `暂无可用${label}模型`;
 }
 

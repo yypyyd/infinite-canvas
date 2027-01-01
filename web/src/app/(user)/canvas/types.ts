@@ -48,6 +48,7 @@ export type CanvasNodeMetadata = {
     generateAudio?: string;
     videoKeyframeIds?: string[];
     watermark?: string;
+    audioKind?: "speech" | "music" | "sfx";
     audioVoice?: string;
     audioFormat?: string;
     audioSpeed?: string;

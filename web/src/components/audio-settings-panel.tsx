@@ -5,11 +5,16 @@ import { type ReactNode } from "react";
 import { ImageSettingsTheme } from "@/components/image-settings-panel";
 import { audioFormatOptions, audioSpeedLabel, audioVoiceOptions, normalizeAudioFormatValue, normalizeAudioSpeedValue, normalizeAudioVoiceValue } from "@/lib/audio-generation";
 import { type CanvasTheme } from "@/lib/canvas-theme";
-import type { AiConfig } from "@/stores/use-config-store";
+import { audioModelsForKind, useConfigStore, type AiConfig } from "@/stores/use-config-store";
 
 const speedOptions = ["0.75", "1", "1.25", "1.5"];
+const audioKindOptions = [
+    { value: "speech", label: "配音" },
+    { value: "music", label: "音乐" },
+    { value: "sfx", label: "音效" },
+];
 
-type AudioSettingKey = "audioVoice" | "audioFormat" | "audioSpeed" | "audioInstructions";
+type AudioSettingKey = "audioKind" | "model" | "audioVoice" | "audioFormat" | "audioSpeed" | "audioInstructions";
 
 type AudioSettingsPanelProps = {
     config: AiConfig;
@@ -20,23 +25,44 @@ type AudioSettingsPanelProps = {
 };
 
 export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5" }: AudioSettingsPanelProps) {
+    const providers = useConfigStore((state) => state.userTextProviders);
     const voice = normalizeAudioVoiceValue(config.audioVoice);
     const format = normalizeAudioFormatValue(config.audioFormat);
     const speed = normalizeAudioSpeedValue(config.audioSpeed);
+    const audioKind = config.audioKind === "music" || config.audioKind === "sfx" ? config.audioKind : "speech";
+    const handleKindChange = (nextKind: "speech" | "music" | "sfx") => {
+        onConfigChange("audioKind", nextKind);
+        const compatible = audioModelsForKind(config.audioModels, providers, nextKind);
+        const currentModel = (config.model || config.audioModel || "").trim();
+        if (compatible.length && !compatible.includes(currentModel)) onConfigChange("model", compatible[0]);
+    };
+    const instructionsTitle = audioKind === "music" ? "音乐风格" : audioKind === "sfx" ? "音效描述" : "声音指令";
+    const instructionsPlaceholder = audioKind === "music" ? "例如：温暖治愈的钢琴纯音乐，90 BPM，适合产品短片。" : audioKind === "sfx" ? "例如：柔和的金属转场 whoosh，短促、干净、有空间感。" : "例如：自然、温暖、适合旁白。";
 
     return (
         <ImageSettingsTheme theme={theme}>
             <div className={className} style={{ color: theme.node.text }} onMouseDown={(event) => event.stopPropagation()}>
                 {showTitle ? <div className="text-base font-semibold tracking-[-0.01em]">音频设置</div> : null}
-                <SettingGroup title="声音" color={theme.node.muted}>
+                <SettingGroup title="音频类型" color={theme.node.muted}>
                     <div className="grid grid-cols-3 gap-2.5">
-                        {audioVoiceOptions.map((item) => (
-                            <OptionPill key={item.value} selected={voice === item.value} theme={theme} onClick={() => onConfigChange("audioVoice", item.value)}>
+                        {audioKindOptions.map((item) => (
+                            <OptionPill key={item.value} selected={audioKind === item.value} theme={theme} onClick={() => handleKindChange(item.value as "speech" | "music" | "sfx")}>
                                 {item.label}
                             </OptionPill>
                         ))}
                     </div>
                 </SettingGroup>
+                {audioKind === "speech" ? (
+                    <SettingGroup title="声音" color={theme.node.muted}>
+                        <div className="grid grid-cols-3 gap-2.5">
+                            {audioVoiceOptions.map((item) => (
+                                <OptionPill key={item.value} selected={voice === item.value} theme={theme} onClick={() => onConfigChange("audioVoice", item.value)}>
+                                    {item.label}
+                                </OptionPill>
+                            ))}
+                        </div>
+                    </SettingGroup>
+                ) : null}
                 <SettingGroup title="格式" color={theme.node.muted}>
                     <div className="grid grid-cols-3 gap-2.5">
                         {audioFormatOptions.map((item) => (
@@ -46,31 +72,33 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = 
                         ))}
                     </div>
                 </SettingGroup>
-                <SettingGroup title="语速" color={theme.node.muted}>
-                    <div className="grid grid-cols-4 gap-2.5">
-                        {speedOptions.map((value) => (
-                            <OptionPill key={value} selected={speed === value} theme={theme} onClick={() => onConfigChange("audioSpeed", value)}>
-                                {audioSpeedLabel(value)}
-                            </OptionPill>
-                        ))}
-                    </div>
-                    <input
-                        type="number"
-                        min={0.25}
-                        max={4}
-                        step={0.05}
-                        className="h-9 w-full rounded-full border bg-transparent px-3 text-center text-sm outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                        style={{ borderColor: theme.node.stroke, color: theme.node.text, WebkitTextFillColor: theme.node.text }}
-                        value={config.audioSpeed || "1"}
-                        onChange={(event) => onConfigChange("audioSpeed", event.target.value)}
-                        onBlur={(event) => onConfigChange("audioSpeed", normalizeAudioSpeedValue(event.target.value))}
-                        onMouseDown={(event) => event.stopPropagation()}
-                    />
-                </SettingGroup>
-                <SettingGroup title="声音指令" color={theme.node.muted}>
+                {audioKind === "speech" ? (
+                    <SettingGroup title="语速" color={theme.node.muted}>
+                        <div className="grid grid-cols-4 gap-2.5">
+                            {speedOptions.map((value) => (
+                                <OptionPill key={value} selected={speed === value} theme={theme} onClick={() => onConfigChange("audioSpeed", value)}>
+                                    {audioSpeedLabel(value)}
+                                </OptionPill>
+                            ))}
+                        </div>
+                        <input
+                            type="number"
+                            min={0.25}
+                            max={4}
+                            step={0.05}
+                            className="h-9 w-full rounded-full border bg-transparent px-3 text-center text-sm outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                            style={{ borderColor: theme.node.stroke, color: theme.node.text, WebkitTextFillColor: theme.node.text }}
+                            value={config.audioSpeed || "1"}
+                            onChange={(event) => onConfigChange("audioSpeed", event.target.value)}
+                            onBlur={(event) => onConfigChange("audioSpeed", normalizeAudioSpeedValue(event.target.value))}
+                            onMouseDown={(event) => event.stopPropagation()}
+                        />
+                    </SettingGroup>
+                ) : null}
+                <SettingGroup title={instructionsTitle} color={theme.node.muted}>
                     <textarea
                         value={config.audioInstructions || ""}
-                        placeholder="例如：自然、温暖、适合旁白。"
+                        placeholder={instructionsPlaceholder}
                         className="thin-scrollbar h-20 w-full resize-none rounded-xl border bg-transparent px-3 py-2 text-sm leading-5 outline-none"
                         style={{ borderColor: theme.node.stroke, color: theme.node.text }}
                         onChange={(event) => onConfigChange("audioInstructions", event.target.value)}

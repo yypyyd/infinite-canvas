@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, Clapperboard, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { CanvasComposeClip, CanvasComposeSpec } from "@/services/api/agent";
+import { fetchUserMCPServers, type UserMCPServer } from "@/services/api/user-mcp-servers";
 import { CanvasNodeType, type CanvasNodeData } from "../types";
 
 const MOTION_OPTIONS = [
@@ -15,9 +16,36 @@ const MOTION_OPTIONS = [
     { label: "向右横移", value: "pan_right" },
 ];
 
+export function supportsCloudComposeServer(server: UserMCPServer) {
+    if (!server.enabled) return false;
+    try {
+        const host = new URL(server.endpoint).hostname.toLowerCase();
+        const supported = host === "mcp.json2video.com" || host.endsWith(".json2video.com") || host === "mcp.shotstack.io" || host.endsWith(".shotstack.io");
+        return supported && server.tools.some((tool) => tool.name === "render_video" && !tool.blocked);
+    } catch {
+        return false;
+    }
+}
+
 export function CanvasComposeModal({ open, targetNode, nodes, onClose, onConfirm }: { open: boolean; targetNode: CanvasNodeData | null; nodes: CanvasNodeData[]; onClose: () => void; onConfirm: (spec: CanvasComposeSpec) => void }) {
     const [draft, setDraft] = useState<CanvasComposeSpec>({ clips: [], aspectRatio: "9:16", resolution: "720p", transition: "cut", bgmVolume: 0.18 });
     const [addNodeId, setAddNodeId] = useState<string | undefined>();
+    const [cloudServers, setCloudServers] = useState<UserMCPServer[]>([]);
+
+    useEffect(() => {
+        if (!open) return;
+        let cancelled = false;
+        fetchUserMCPServers()
+            .then((items) => {
+                if (!cancelled) setCloudServers(items.filter(supportsCloudComposeServer));
+            })
+            .catch(() => {
+                if (!cancelled) setCloudServers([]);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [open]);
 
     useEffect(() => {
         if (!open || !targetNode?.metadata?.composeSpec) return;
@@ -81,7 +109,7 @@ export function CanvasComposeModal({ open, targetNode, nodes, onClose, onConfirm
             destroyOnHidden
             footer={
                 <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs opacity-60">共 {draft.clips.length} 段 · 零额外上游费用，仅重新渲染合成 MP4</span>
+                    <span className="text-xs opacity-60">{draft.cloudServerId ? "使用已启用的远程 MCP 服务云端合成 · 费用由对应服务商结算" : `共 ${draft.clips.length} 段 · 零额外上游费用，仅重新渲染合成 MP4`}</span>
                     <div className="flex items-center gap-2">
                         <Button onClick={onClose}>取消</Button>
                         <Button type="primary" disabled={!draft.clips.length} onClick={() => onConfirm(draft)}>
@@ -123,6 +151,25 @@ export function CanvasComposeModal({ open, targetNode, nodes, onClose, onConfirm
                             ]}
                         />
                     </label>
+                </div>
+
+                <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_220px]">
+                    <label className="flex flex-col gap-1 text-xs">
+                        <span className="opacity-65">合片引擎</span>
+                        <Select
+                            value={draft.cloudServerId || ""}
+                            onChange={(value) => setDraft((p) => ({ ...p, cloudServerId: value || undefined }))}
+                            options={[
+                                { label: "平台内置渲染（服务器 FFmpeg，不额外收费）", value: "" },
+                                ...cloudServers.map((server) => {
+                                    const host = new URL(server.endpoint).hostname.toLowerCase();
+                                    const provider = host.endsWith("json2video.com") ? "JSON2Video" : "Shotstack";
+                                    return { label: `${provider} 云端 · ${server.name}`, value: server.id };
+                                }),
+                            ]}
+                        />
+                    </label>
+                    <div className="text-[11px] leading-5 opacity-60">云端合片通过「扩展中心」已启用的 JSON2Video / Shotstack 远程 MCP 服务出片，成片会自动下载并归档回当前画布节点。</div>
                 </div>
 
                 <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_220px]">

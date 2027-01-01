@@ -2,7 +2,7 @@
 
 import { useMutation } from "@tanstack/react-query";
 import { Alert, App, Button, Form, Input, Modal, Segmented, Select, Switch } from "antd";
-import { MessageSquare, Music2, PlugZap } from "lucide-react";
+import { AudioLines, MessageSquare, Mic2, Music2, PlugZap } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { normalizeUserProviderModality, saveUserTextProvider, testUserTextProvider, type SaveUserTextProviderPayload, type TestUserTextProviderResult, type UserProviderModality, type UserTextProvider } from "@/services/api/user-text-providers";
@@ -105,7 +105,16 @@ export function UserProviderEditorModal({
         },
     });
 
-    const presets = modality === "audio" ? AUDIO_PRESETS : TEXT_PRESETS;
+    const presets = modality === "audio" ? AUDIO_PRESETS : modality === "text" ? TEXT_PRESETS : [];
+    const modalityTitle = modality === "audio" ? "配音模型（OpenAI TTS 兼容）" : modality === "music" ? "音乐模型（/audio/music 兼容）" : modality === "sfx" ? "音效模型（/audio/sfx 兼容）" : "文本模型（OpenAI 兼容）";
+    const modalityHint =
+        modality === "audio"
+            ? "上游使用标准 POST /audio/speech 协议并直接返回音频二进制；Base URL 只需填写公共前缀（如 https://api.openai.com/v1）。"
+            : modality === "music"
+              ? "上游需提供 POST /audio/music：请求 JSON 包含 model、prompt、response_format，直接返回音频二进制；Base URL 填公共前缀。"
+              : modality === "sfx"
+                ? "上游需提供 POST /audio/sfx：请求 JSON 包含 model、prompt、response_format，直接返回音频二进制；Base URL 填公共前缀。"
+                : "支持带 /v1、/api/v3、/api/paas/v4 等路径前缀；仅允许公网 http/https 地址。";
 
     const applyPreset = (preset: ProviderPreset) => {
         const currentModels = form.getFieldValue("models") || [];
@@ -159,7 +168,7 @@ export function UserProviderEditorModal({
 
     return (
         <Modal
-            title={editing ? `编辑自定义接口 · ${editing.name}` : modality === "audio" ? "接入自有音频模型 (OpenAI TTS 兼容)" : "接入自有文本模型 (OpenAI 兼容)"}
+            title={editing ? `编辑自定义接口 · ${editing.name}` : `接入自有${modalityTitle}`}
             open={open}
             width={640}
             centered
@@ -179,40 +188,63 @@ export function UserProviderEditorModal({
             ]}
         >
             <div className="mb-4 flex flex-col gap-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs text-muted-foreground">接口类型：</span>
-                    <Segmented
-                        value={modality}
-                        onChange={(value) => {
-                            const next = value as UserProviderModality;
-                            setModality(next);
-                            form.setFieldValue("modality", next);
-                            setTestResult(null);
-                        }}
-                        options={[
-                            {
-                                value: "text",
-                                label: (
-                                    <span className="inline-flex items-center gap-1.5">
-                                        <MessageSquare className="size-3.5" />
-                                        文本模型（对话 / Agent）
-                                    </span>
-                                ),
-                            },
-                            {
-                                value: "audio",
-                                label: (
-                                    <span className="inline-flex items-center gap-1.5">
-                                        <Music2 className="size-3.5" />
-                                        音频模型（TTS 配音）
-                                    </span>
-                                ),
-                            },
-                        ]}
-                    />
+                <div className="flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs text-muted-foreground">接口类型：</span>
+                        <Segmented
+                            value={modality}
+                            block
+                            onChange={(value) => {
+                                const next = value as UserProviderModality;
+                                setModality(next);
+                                form.setFieldValue("modality", next);
+                                setDiscoveredModels([]);
+                                setTestResult(null);
+                            }}
+                            options={[
+                                {
+                                    value: "text",
+                                    label: (
+                                        <span className="inline-flex items-center gap-1.5">
+                                            <MessageSquare className="size-3.5" />
+                                            文本
+                                        </span>
+                                    ),
+                                },
+                                {
+                                    value: "audio",
+                                    label: (
+                                        <span className="inline-flex items-center gap-1.5">
+                                            <Mic2 className="size-3.5" />
+                                            配音 TTS
+                                        </span>
+                                    ),
+                                },
+                                {
+                                    value: "music",
+                                    label: (
+                                        <span className="inline-flex items-center gap-1.5">
+                                            <Music2 className="size-3.5" />
+                                            音乐
+                                        </span>
+                                    ),
+                                },
+                                {
+                                    value: "sfx",
+                                    label: (
+                                        <span className="inline-flex items-center gap-1.5">
+                                            <AudioLines className="size-3.5" />
+                                            音效
+                                        </span>
+                                    ),
+                                },
+                            ]}
+                        />
+                    </div>
+                    <div className="text-xs leading-5 text-muted-foreground">{modalityHint}</div>
                 </div>
 
-                {!editing ? (
+                {!editing && presets.length > 0 ? (
                     <div>
                         <div className="mb-1.5 text-xs text-muted-foreground">常用服务商快速填入：</div>
                         <div className="flex flex-wrap gap-1.5">
@@ -228,15 +260,9 @@ export function UserProviderEditorModal({
 
             <Form form={form} layout="vertical" requiredMark={false} onFinish={handleSubmit}>
                 <Form.Item label="接口名称" name="name" rules={[{ required: true, message: "请填写接口名称" }]} className="mb-3">
-                    <Input placeholder={modality === "audio" ? "例如：OpenAI TTS / 硅基流动语音" : "例如：DeepSeek 官方 / 我的中转站"} maxLength={50} />
+                    <Input placeholder={modality === "audio" ? "例如：OpenAI TTS / 硅基流动语音" : modality === "music" ? "例如：我的音乐生成接口" : modality === "sfx" ? "例如：我的音效生成接口" : "例如：DeepSeek 官方 / 我的中转站"} maxLength={50} />
                 </Form.Item>
-                <Form.Item
-                    label="Base URL"
-                    name="baseUrl"
-                    rules={[{ required: true, message: "请填写 OpenAI 兼容接口地址" }]}
-                    extra={modality === "audio" ? "支持标准 OpenAI /audio/speech 协议前缀（如 https://api.openai.com/v1）；仅允许公网 http/https 地址。" : "支持带 /v1、/api/v3、/api/paas/v4 等路径前缀；仅允许公网 http/https 地址。"}
-                    className="mb-3"
-                >
+                <Form.Item label="Base URL" name="baseUrl" rules={[{ required: true, message: "请填写 OpenAI 兼容接口地址" }]} extra={modalityHint} className="mb-3">
                     <Input placeholder="https://api.openai.com/v1" maxLength={512} />
                 </Form.Item>
                 <Form.Item
@@ -252,7 +278,7 @@ export function UserProviderEditorModal({
                     <Select
                         mode="tags"
                         tokenSeparators={[",", "，", "\n"]}
-                        placeholder={modality === "audio" ? "例如：gpt-4o-mini-tts、tts-1、FunAudioLLM/CosyVoice2-0.5B" : "例如：deepseek-chat、gpt-4.1、claude-sonnet-4"}
+                        placeholder={modality === "audio" ? "例如：gpt-4o-mini-tts、tts-1" : modality === "music" ? "例如：my-music-v1" : modality === "sfx" ? "例如：my-sfx-v1" : "例如：deepseek-chat、gpt-4.1、claude-sonnet-4"}
                         options={discoveredModels.map((item) => ({ label: item, value: item }))}
                         showSearch
                         allowClear

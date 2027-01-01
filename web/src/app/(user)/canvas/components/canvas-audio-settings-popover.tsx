@@ -11,7 +11,7 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 import type { AiConfig } from "@/stores/use-config-store";
 
-export type CanvasAudioSettingKey = "audioVoice" | "audioFormat" | "audioSpeed" | "audioInstructions";
+export type CanvasAudioSettingKey = "audioKind" | "model" | "audioVoice" | "audioFormat" | "audioSpeed" | "audioInstructions";
 
 type CanvasAudioSettingsPopoverProps = {
     config: AiConfig;
@@ -68,7 +68,11 @@ export function CanvasAudioSettingsPopover({ config, onConfigChange, buttonClass
                     }}
                 >
                     <span className="truncate">
-                        {audioVoiceLabel(config.audioVoice)} · {audioFormatLabel(config.audioFormat)} · {audioSpeedLabel(config.audioSpeed)}
+                        {config.audioKind === "music"
+                            ? `音乐 · ${audioFormatLabel(config.audioFormat)}`
+                            : config.audioKind === "sfx"
+                              ? `音效 · ${audioFormatLabel(config.audioFormat)}`
+                              : `${audioVoiceLabel(config.audioVoice)} · ${audioFormatLabel(config.audioFormat)} · ${audioSpeedLabel(config.audioSpeed)}`}
                     </span>
                 </Button>
             </span>

@@ -10,8 +10,8 @@ import { ModelPicker } from "@/components/model-picker";
 import { UserProviderEditorModal } from "@/components/user-provider-editor-modal";
 import { audioFormatOptions, audioVoiceOptions, normalizeAudioSpeedValue } from "@/lib/audio-generation";
 import { normalizeImageCount } from "@/lib/image-utils";
-import { deleteUserTextProvider, formatUserTextModelId, normalizeUserProviderModality, type UserProviderModality, type UserTextProvider } from "@/services/api/user-text-providers";
-import { useConfigStore, useEffectiveConfig, type ModelCapability } from "@/stores/use-config-store";
+import { deleteUserTextProvider, formatUserTextModelId, normalizeUserProviderModality, userProviderModalityLabel, type UserProviderModality, type UserTextProvider } from "@/services/api/user-text-providers";
+import { audioModelsForKind, useConfigStore, useEffectiveConfig, type ModelCapability } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 
 type ModelGroup = {
@@ -109,10 +109,11 @@ export function AppConfigModal() {
         if (!saved.enabled || !saved.models?.length) return;
         const firstModelId = formatUserTextModelId(saved.id, saved.models[0]);
         const modality = normalizeUserProviderModality(saved.modality);
-        if (modality === "audio") {
+        if (modality !== "text") {
             if (isCreate || !config.audioModel.trim() || !modelConfig.audioModels.includes(config.audioModel)) {
                 updateConfig("audioModel", firstModelId);
             }
+            if (isCreate) updateConfig("audioKind", modality === "audio" ? "speech" : modality === "music" ? "music" : "sfx");
         } else if (isCreate || !config.textModel.trim() || !modelConfig.textModels.includes(config.textModel)) {
             updateConfig("textModel", firstModelId);
             updateConfig("model", firstModelId);
@@ -122,6 +123,9 @@ export function AppConfigModal() {
     const finishConfig = () => {
         if (modelConfig.audioModel && modelConfig.audioModel !== config.audioModel) {
             updateConfig("audioModel", modelConfig.audioModel);
+        }
+        if (modelConfig.audioKind && modelConfig.audioKind !== config.audioKind) {
+            updateConfig("audioKind", modelConfig.audioKind);
         }
         setConfigDialogOpen(false);
         if (!modelConfig.imageModel.trim() || !modelConfig.videoModel.trim() || !modelConfig.textModel.trim()) return;
@@ -154,6 +158,7 @@ export function AppConfigModal() {
                         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                             {modelGroups.map((group) => {
                                 const supportsBYOK = group.capability === "text" || group.capability === "audio";
+                                const audioProviderModality: UserProviderModality = config.audioKind === "music" ? "music" : config.audioKind === "sfx" ? "sfx" : "audio";
                                 return (
                                     <Form.Item
                                         key={group.modelKey}
@@ -161,7 +166,11 @@ export function AppConfigModal() {
                                             supportsBYOK ? (
                                                 <span className="inline-flex w-full items-center justify-between gap-2">
                                                     <span>{group.defaultLabel}</span>
-                                                    <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-primary hover:underline" onClick={() => openCreateProvider(group.capability as UserProviderModality)}>
+                                                    <button
+                                                        type="button"
+                                                        className="cursor-pointer border-0 bg-transparent p-0 text-primary hover:underline"
+                                                        onClick={() => openCreateProvider(group.capability === "audio" ? audioProviderModality : "text")}
+                                                    >
                                                         <span className="text-xs leading-4">+ 自定义 API</span>
                                                     </button>
                                                 </span>
@@ -181,15 +190,21 @@ export function AppConfigModal() {
                             <div className="mb-5 rounded-xl border border-border/80 bg-muted/30 px-3.5 py-3">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                     <div className="flex flex-wrap items-center gap-2">
-                                        <span className="text-xs font-semibold text-foreground">自定义文本 / 音频 API</span>
+                                        <span className="text-xs font-semibold text-foreground">自定义文本 / 配音 / 音乐 / 音效 API</span>
                                         <span className="text-xs text-muted-foreground">服务端加密保存，调用不消耗平台算力</span>
                                     </div>
                                     <div className="flex flex-wrap items-center gap-2">
                                         <Button size="small" icon={<Plus className="size-3.5" />} onClick={() => openCreateProvider("text")}>
-                                            文本 API
+                                            文本
                                         </Button>
                                         <Button size="small" icon={<Plus className="size-3.5" />} onClick={() => openCreateProvider("audio")}>
-                                            音频 API
+                                            配音
+                                        </Button>
+                                        <Button size="small" icon={<Plus className="size-3.5" />} onClick={() => openCreateProvider("music")}>
+                                            音乐
+                                        </Button>
+                                        <Button size="small" icon={<Plus className="size-3.5" />} onClick={() => openCreateProvider("sfx")}>
+                                            音效
                                         </Button>
                                         <button
                                             type="button"
@@ -209,8 +224,8 @@ export function AppConfigModal() {
                                             const modality = normalizeUserProviderModality(provider.modality);
                                             return (
                                                 <div key={provider.id} className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-xs">
-                                                    <Tag className="m-0" color={modality === "audio" ? "cyan" : "purple"}>
-                                                        {modality === "audio" ? "音频" : "文本"}
+                                                    <Tag className="m-0" color={modality === "text" ? "purple" : modality === "audio" ? "cyan" : modality === "music" ? "geekblue" : "orange"}>
+                                                        {userProviderModalityLabel(modality)}
                                                     </Tag>
                                                     <span className="max-w-[140px] truncate font-medium">{provider.name}</span>
                                                     <span className="text-[11px] text-muted-foreground">{provider.models?.length || 0} 个模型</span>
@@ -270,6 +285,22 @@ export function AppConfigModal() {
                         <div className="grid gap-4 md:grid-cols-4">
                             <Form.Item label="画布默认生图张数" extra="新建画布生图和配置节点默认使用，单个节点仍可单独覆盖。" className="mb-4">
                                 <Input type="number" min={1} max={15} value={config.canvasImageCount} onChange={(event) => updateConfig("canvasImageCount", String(normalizeImageCount(event.target.value, 15, 3)))} />
+                            </Form.Item>
+                            <Form.Item label="默认音频类型" className="mb-4">
+                                <Select
+                                    value={config.audioKind || "speech"}
+                                    options={[
+                                        { label: "配音 TTS", value: "speech" },
+                                        { label: "音乐生成", value: "music" },
+                                        { label: "音效生成", value: "sfx" },
+                                    ]}
+                                    onChange={(value) => {
+                                        const nextKind = value as "speech" | "music" | "sfx";
+                                        updateConfig("audioKind", nextKind);
+                                        const compatible = audioModelsForKind(modelConfig.audioModels, userTextProviders, nextKind);
+                                        if (compatible.length && !compatible.includes(config.audioModel)) updateConfig("audioModel", compatible[0]);
+                                    }}
+                                />
                             </Form.Item>
                             <Form.Item label="默认音频声音" className="mb-4">
                                 <Select value={config.audioVoice} options={audioVoiceOptions} onChange={(value) => updateConfig("audioVoice", value)} />

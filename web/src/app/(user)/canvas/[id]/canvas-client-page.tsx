@@ -3874,7 +3874,7 @@ function InfiniteCanvasPage() {
                           imageFormat: savedImageMetadata.imageFormat ?? effectiveConfig.imageFormat,
                           count: "1",
                       }
-                    : { ...buildGenerationConfig(effectiveConfig, sourceNode, retryMode), count: "1" },
+                    : { ...buildGenerationConfig(effectiveConfig, retryMode === "audio" ? node : sourceNode, retryMode), count: "1" },
                 retryMode,
                 managedModels,
                 pricingRules,
@@ -5786,6 +5786,7 @@ function buildImageGenerationMetadata(type: CanvasImageGenerationType, config: A
 function buildAudioGenerationMetadata(config: AiConfig): CanvasNodeMetadata {
     return {
         model: config.model,
+        audioKind: config.audioKind,
         audioVoice: config.audioVoice,
         audioFormat: config.audioFormat,
         audioSpeed: config.audioSpeed,
@@ -5925,6 +5926,7 @@ function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | undefine
         videoGenerateAudio: node?.metadata?.generateAudio || config.videoGenerateAudio || defaultConfig.videoGenerateAudio,
         videoKeyframeIds: node?.metadata?.videoKeyframeIds,
         videoWatermark: node?.metadata?.watermark || config.videoWatermark || defaultConfig.videoWatermark,
+        audioKind: node?.metadata?.audioKind || config.audioKind || defaultConfig.audioKind,
         audioVoice: node?.metadata?.audioVoice || config.audioVoice || defaultConfig.audioVoice,
         audioFormat: node?.metadata?.audioFormat || config.audioFormat || defaultConfig.audioFormat,
         audioSpeed: node?.metadata?.audioSpeed || config.audioSpeed || defaultConfig.audioSpeed,

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -309,6 +310,7 @@ func mcpToolFromSDK(tool *mcp.Tool) (model.UserMCPTool, bool) {
 		Name:          truncateMCPText(name, 128),
 		Title:         truncateMCPText(tool.Title, 128),
 		Description:   truncateMCPText(tool.Description, 2000),
+		InputSchema:   normalizeMCPToolInputSchema(tool.InputSchema),
 		Enabled:       false,
 		Blocked:       reason != "",
 		BlockedReason: reason,
@@ -323,6 +325,25 @@ func mcpToolFromSDK(tool *mcp.Tool) (model.UserMCPTool, bool) {
 		item.Destructive = true
 	}
 	return item, true
+}
+
+func normalizeMCPToolInputSchema(raw any) string {
+	fallback := `{"type":"object","properties":{}}`
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return fallback
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(encoded, &schema); err != nil || schema == nil {
+		return fallback
+	}
+	if typ, _ := schema["type"].(string); typ == "" {
+		schema["type"] = "object"
+	}
+	if len(encoded) > 4000 {
+		return fallback
+	}
+	return strings.TrimSpace(string(encoded))
 }
 
 func mcpDiscoveryError(ctx context.Context, err error, action string) error {

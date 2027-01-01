@@ -5,7 +5,7 @@ import { create } from "zustand";
 
 import { apiGet } from "@/services/api/request";
 import type { AdminPublicSettings } from "@/services/api/admin";
-import { fetchUserTextProviders, formatUserTextModelId, isUserTextModelId, normalizeUserProviderModality, type UserProviderModality, type UserTextProvider } from "@/services/api/user-text-providers";
+import { fetchUserTextProviders, formatUserTextModelId, isUserTextModelId, normalizeUserProviderModality, parseUserTextModelId, type UserProviderModality, type UserTextProvider } from "@/services/api/user-text-providers";
 
 export type AiConfig = {
     model: string;
@@ -17,6 +17,7 @@ export type AiConfig = {
     textMaxOutputTokens: string;
     textTemperature: string;
     audioModel: string;
+    audioKind: "speech" | "music" | "sfx";
     audioVoice: string;
     audioFormat: string;
     audioSpeed: string;
@@ -52,6 +53,7 @@ const AI_PREFERENCE_KEYS = [
     "textMaxOutputTokens",
     "textTemperature",
     "audioModel",
+    "audioKind",
     "audioVoice",
     "audioFormat",
     "audioSpeed",
@@ -80,6 +82,7 @@ export const defaultConfig: AiConfig = {
     textMaxOutputTokens: "16384",
     textTemperature: "",
     audioModel: "gpt-4o-mini-tts",
+    audioKind: "speech",
     audioVoice: "alloy",
     audioFormat: "mp3",
     audioSpeed: "1",
@@ -132,9 +135,29 @@ function userModelsFromProviders(providers: UserTextProvider[], modality: UserPr
     return Array.from(new Set(result));
 }
 
+function userAudioModelsFromProviders(providers: UserTextProvider[]) {
+    return Array.from(new Set([...userModelsFromProviders(providers, "audio"), ...userModelsFromProviders(providers, "music"), ...userModelsFromProviders(providers, "sfx")]));
+}
+
+export function audioProviderModalityForKind(kind?: string): UserProviderModality {
+    if (kind === "music") return "music";
+    if (kind === "sfx") return "sfx";
+    return "audio";
+}
+
+export function audioModelsForKind(audioModels: string[], providers: UserTextProvider[], kind?: string) {
+    const modality = audioProviderModalityForKind(kind);
+    return audioModels.filter((modelId) => {
+        if (!isUserTextModelId(modelId)) return modality === "audio";
+        const parsed = parseUserTextModelId(modelId);
+        const provider = parsed ? providers.find((item) => item.id === parsed.providerId) : undefined;
+        return Boolean(provider && provider.enabled && normalizeUserProviderModality(provider.modality) === modality);
+    });
+}
+
 function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSettings["modelChannel"] | null, userTextProviders: UserTextProvider[], userTextProvidersLoaded: boolean) {
     const userTextModels = userModelsFromProviders(userTextProviders, "text");
-    const userAudioModels = userModelsFromProviders(userTextProviders, "audio");
+    const userAudioModels = userAudioModelsFromProviders(userTextProviders);
     if (!modelChannel) {
         if (!userTextModels.length && !userAudioModels.length) return config;
         return {
@@ -157,10 +180,14 @@ function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSetti
     const fallbackModel = validDefault(modelChannel.defaultModel, textModels) || fallbackTextModel;
     const fallbackImageModel = validDefault(modelChannel.defaultImageModel, imageModels) || preferredModel(imageModels, isImageModelName);
     const fallbackVideoModel = validDefault(modelChannel.defaultVideoModel, videoModels) || preferredModel(videoModels, isVideoModelName);
-    const fallbackAudioModel = preferredModel(audioModels, isAudioModelName) || userAudioModels[0] || "";
+    const audioKind: AiConfig["audioKind"] = config.audioKind === "music" || config.audioKind === "sfx" ? config.audioKind : "speech";
+    const compatibleAudioModels = audioKind === "speech" ? audioModels : userModelsFromProviders(userTextProviders, audioKind);
+    const fallbackAudioModel = (audioKind === "speech" ? preferredModel(compatibleAudioModels, isAudioModelName) : "") || compatibleAudioModels[0] || "";
     const keepPendingUserModel = (selected: string) => !userTextProvidersLoaded && isUserTextModelId(selected);
+    const selectedAudioModel = compatibleAudioModels.includes(config.audioModel) || keepPendingUserModel(config.audioModel) ? config.audioModel : fallbackAudioModel;
     return {
         ...config,
+        audioKind,
         models,
         imageModels,
         videoModels,
@@ -170,7 +197,7 @@ function resolveEffectiveConfig(config: AiConfig, modelChannel: AdminPublicSetti
         imageModel: imageModels.includes(config.imageModel) ? config.imageModel : fallbackImageModel,
         videoModel: videoModels.includes(config.videoModel) ? config.videoModel : fallbackVideoModel,
         textModel: textModels.includes(config.textModel) || keepPendingUserModel(config.textModel) ? config.textModel : fallbackTextModel || fallbackModel,
-        audioModel: audioModels.includes(config.audioModel) || keepPendingUserModel(config.audioModel) ? config.audioModel : fallbackAudioModel,
+        audioModel: selectedAudioModel,
         systemPrompt: modelChannel.systemPrompt,
     };
 }
@@ -312,6 +339,7 @@ function normalizeAiPreferences(value: unknown): Partial<AiPreferences> {
         const item = source[key];
         if (typeof item === "string") preferences[key] = item;
     });
+    if (preferences.audioKind !== "music" && preferences.audioKind !== "sfx") preferences.audioKind = "speech";
     return preferences as Partial<AiPreferences>;
 }
 

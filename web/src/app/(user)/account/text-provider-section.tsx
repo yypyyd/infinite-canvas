@@ -6,7 +6,17 @@ import { Check, Cpu, PencilLine, PlugZap, Plus, ShieldCheck, Sparkles, Trash2 } 
 import { useState } from "react";
 
 import { UserProviderEditorModal } from "@/components/user-provider-editor-modal";
-import { deleteUserTextProvider, fetchUserTextProviders, formatUserTextModelId, normalizeUserProviderModality, saveUserTextProvider, testUserTextProvider, type UserProviderModality, type UserTextProvider } from "@/services/api/user-text-providers";
+import {
+    deleteUserTextProvider,
+    fetchUserTextProviders,
+    formatUserTextModelId,
+    normalizeUserProviderModality,
+    saveUserTextProvider,
+    testUserTextProvider,
+    userProviderModalityLabel,
+    type UserProviderModality,
+    type UserTextProvider,
+} from "@/services/api/user-text-providers";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 
@@ -107,9 +117,10 @@ export function TextProviderSection() {
         }
         const fullId = formatUserTextModelId(provider.id, modelName);
         const modality = normalizeUserProviderModality(provider.modality);
-        if (modality === "audio") {
+        if (modality !== "text") {
             updateConfig("audioModel", fullId);
-            message.success(`已将「${modelName}」设为默认音频模型`);
+            updateConfig("audioKind", modality === "audio" ? "speech" : modality === "music" ? "music" : "sfx");
+            message.success(`已将「${modelName}」设为默认${userProviderModalityLabel(modality)}模型`);
         } else {
             updateConfig("textModel", fullId);
             updateConfig("model", fullId);
@@ -124,15 +135,21 @@ export function TextProviderSection() {
             <Card>
                 <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
                     <div>
-                        <h2 className="text-lg font-semibold">自有模型接口（文本 / 音频 TTS）</h2>
-                        <p className="mt-1 text-sm text-muted-foreground">接入你自己的 OpenAI 兼容文本与音频（TTS）接口，可用于画布 Agent、文本节点与配音合成，调用不消耗平台算力。图片和视频生成仅支持平台内置渠道。</p>
+                        <h2 className="text-lg font-semibold">自有模型接口（文本 / 配音 / 音乐 / 音效）</h2>
+                        <p className="mt-1 text-sm text-muted-foreground">接入你自己的文本、配音 TTS、音乐或音效模型接口，可用于画布 Agent、文本节点与音频节点，调用不消耗平台算力。图片和视频生成仅支持平台内置渠道。</p>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
                         <Button type="primary" icon={<Plus className="size-4" />} disabled={items.length >= 20} onClick={() => openCreateModal("text")}>
-                            添加文本接口
+                            添加文本
                         </Button>
                         <Button icon={<Plus className="size-4" />} disabled={items.length >= 20} onClick={() => openCreateModal("audio")}>
-                            添加音频接口
+                            添加配音
+                        </Button>
+                        <Button icon={<Plus className="size-4" />} disabled={items.length >= 20} onClick={() => openCreateModal("music")}>
+                            添加音乐
+                        </Button>
+                        <Button icon={<Plus className="size-4" />} disabled={items.length >= 20} onClick={() => openCreateModal("sfx")}>
+                            添加音效
                         </Button>
                     </div>
                 </div>
@@ -141,7 +158,7 @@ export function TextProviderSection() {
                     <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
                     <div>
                         <div>你的 API Key 仅在服务端使用 AES-256-GCM 加密保存，不写入浏览器本地存储，保存后不再回显明文。</div>
-                        <div className="mt-1">自有模型仅开放文本与音频 TTS（OpenAI 兼容 `/audio/speech`），图片和视频生成固定使用平台内置渠道。</div>
+                        <div className="mt-1">自有模型开放文本、配音（`/audio/speech`）、音乐（`/audio/music`）和音效（`/audio/sfx`）；图片和视频生成固定使用平台内置渠道。</div>
                     </div>
                 </div>
 
@@ -151,13 +168,19 @@ export function TextProviderSection() {
                     ) : providersQuery.isError ? (
                         <Empty className="py-10" image={Empty.PRESENTED_IMAGE_SIMPLE} description="自有模型配置读取失败" />
                     ) : items.length === 0 ? (
-                        <Empty className="py-10" image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有配置自有文本或音频模型接口">
-                            <div className="flex justify-center gap-2">
+                        <Empty className="py-10" image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有配置自有文本、配音、音乐或音效模型接口">
+                            <div className="flex flex-wrap justify-center gap-2">
                                 <Button type="primary" icon={<Plus className="size-4" />} onClick={() => openCreateModal("text")}>
-                                    接入文本接口
+                                    接入文本
                                 </Button>
                                 <Button icon={<Plus className="size-4" />} onClick={() => openCreateModal("audio")}>
-                                    接入音频接口
+                                    接入配音
+                                </Button>
+                                <Button icon={<Plus className="size-4" />} onClick={() => openCreateModal("music")}>
+                                    接入音乐
+                                </Button>
+                                <Button icon={<Plus className="size-4" />} onClick={() => openCreateModal("sfx")}>
+                                    接入音效
                                 </Button>
                             </div>
                         </Empty>
@@ -165,7 +188,8 @@ export function TextProviderSection() {
                         <div className="flex flex-col gap-3">
                             {items.map((item) => {
                                 const modality = normalizeUserProviderModality(item.modality);
-                                const activeDefault = modality === "audio" ? effectiveConfig.audioModel : effectiveConfig.textModel;
+                                const activeDefault = modality !== "text" ? effectiveConfig.audioModel : effectiveConfig.textModel;
+                                const tagColor = modality === "text" ? "purple" : modality === "audio" ? "cyan" : modality === "music" ? "geekblue" : "orange";
                                 return (
                                     <div key={item.id} className="rounded-xl border border-border p-4 transition-colors hover:border-primary/35">
                                         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -175,8 +199,8 @@ export function TextProviderSection() {
                                                         <Cpu className="size-4 text-primary" />
                                                         {item.name}
                                                     </span>
-                                                    <Tag className="m-0" color={modality === "audio" ? "cyan" : "purple"}>
-                                                        {modality === "audio" ? "音频 TTS" : "文本"}
+                                                    <Tag className="m-0" color={tagColor}>
+                                                        {userProviderModalityLabel(modality)}
                                                     </Tag>
                                                     <Tag className="m-0" color={item.enabled ? "green" : "default"}>
                                                         {item.enabled ? "已启用" : "已停用"}
@@ -264,10 +288,12 @@ export function TextProviderSection() {
                 }}
                 onSaved={(saved, isCreate) => {
                     syncProviders((current) => (current.some((item) => item.id === saved.id) ? current.map((item) => (item.id === saved.id ? saved : item)) : [...current, saved]));
-                    if (saved.enabled && saved.models?.length && normalizeUserProviderModality(saved.modality) === "audio") {
+                    if (saved.enabled && saved.models?.length && normalizeUserProviderModality(saved.modality) !== "text") {
+                        const savedModality = normalizeUserProviderModality(saved.modality);
                         const cur = useConfigStore.getState().config.audioModel.trim();
                         if (isCreate || !cur || !effectiveConfig.audioModels.includes(cur)) {
                             updateConfig("audioModel", formatUserTextModelId(saved.id, saved.models[0]));
+                            if (isCreate) updateConfig("audioKind", savedModality === "audio" ? "speech" : savedModality === "music" ? "music" : "sfx");
                         }
                     }
                 }}

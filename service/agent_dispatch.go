@@ -130,6 +130,9 @@ func executeAgentServerTool(run model.AgentRun, call *agentToolCall, timestamp s
 		result.Observation = &observation
 		return result, nil
 	default:
+		if strings.HasPrefix(call.Name, "mcp.") {
+			return executeUserMCPAgentTool(run, call), nil
+		}
 		return SubmitAgentToolResultRequest{CallID: call.ID, Status: "failed", Error: "不支持的服务端工具"}, nil
 	}
 }
@@ -210,6 +213,9 @@ func agentStepsHaveCanvasEffects(steps []model.AgentStep) bool {
 	for _, step := range steps {
 		if step.Type != model.AgentStepTypeTool || step.Status != model.AgentStepStatusCompleted {
 			continue
+		}
+		if strings.HasPrefix(canonicalAgentToolName(step.ToolName), "mcp.") {
+			return true
 		}
 		if !agentServerTool(step.ToolName) {
 			return true

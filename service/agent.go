@@ -122,6 +122,11 @@ type AgentToolVideo struct {
 	ComposeSpec *CanvasComposeSpec `json:"composeSpec,omitempty"`
 }
 
+type AgentToolMCPResult struct {
+	Tool string `json:"tool"`
+	Text string `json:"text"`
+}
+
 type AgentToolPosition struct {
 	NodeID string  `json:"nodeId"`
 	X      float64 `json:"x"`
@@ -170,6 +175,7 @@ type SubmitAgentToolResultRequest struct {
 	Skill          *AgentToolSkill      `json:"skill,omitempty"`
 	Inspection     *AgentToolInspection `json:"inspection,omitempty"`
 	Memory         *AgentToolMemory     `json:"memory,omitempty"`
+	MCPResult      *AgentToolMCPResult  `json:"mcpResult,omitempty"`
 	Ops            []AgentToolOpResult  `json:"ops,omitempty"`
 }
 
@@ -1330,7 +1336,7 @@ func requestAgentCompletion(ctx context.Context, run model.AgentRun, userGroup, 
 	if err != nil {
 		return completion, err
 	}
-	toolSchemas := agentToolSchemas()
+	toolSchemas := agentToolSchemasForUser(run.UserID)
 	for attempt := 0; ; attempt++ {
 		attemptID := requestID
 		if attempt > 0 {
@@ -1816,6 +1822,14 @@ func agentModelToolResult(step model.AgentStep) any {
 	if request.Status == "failed" {
 		return map[string]string{"status": request.Status, "error": request.Error}
 	}
+	if strings.HasPrefix(canonicalAgentToolName(step.ToolName), "mcp.") {
+		payload := map[string]any{"status": request.Status}
+		if request.MCPResult != nil {
+			payload["tool"] = request.MCPResult.Tool
+			payload["result"] = request.MCPResult.Text
+		}
+		return payload
+	}
 	switch step.ToolName {
 	case "canvas.plan":
 		return map[string]string{"status": request.Status, "note": "计划已更新"}
@@ -2249,6 +2263,14 @@ func agentRunNodeAuthorization(run model.AgentRun) (agentNodeAuthorization, erro
 
 func decodeAgentToolArguments(name, value string, authorization agentNodeAuthorization) (any, string, error) {
 	name = canonicalAgentToolName(name)
+	if strings.HasPrefix(name, "mcp.") {
+		parsed, err := validateAgentMCPArguments(value)
+		if err != nil {
+			return nil, "", err
+		}
+		parsed.Name = name
+		return parsed, "", nil
+	}
 	var arguments any
 	switch name {
 	case "canvas.read":
@@ -2408,6 +2430,7 @@ func decodeAgentToolArguments(name, value string, authorization agentNodeAuthori
 		if input.Text == "" || utf8.RuneCountInString(input.Text) > 2000 {
 			return nil, "", errors.New("audio.generate text invalid")
 		}
+		input.Kind = normalizeAgentAudioKind(input.Kind)
 		for _, text := range []string{input.Model, input.Voice, input.Speed, input.Format} {
 			if utf8.RuneCountInString(text) > 120 {
 				return nil, "", errors.New("audio.generate options invalid")
@@ -2954,6 +2977,9 @@ func agentToolResultOutput(name string, request SubmitAgentToolResultRequest) an
 			Error string `json:"error"`
 		}{request.Error}
 	}
+	if strings.HasPrefix(canonicalAgentToolName(name), "mcp.") {
+		return map[string]any{"mcp": request.MCPResult}
+	}
 	switch name {
 	case "canvas.read":
 		return map[string]any{"observation": request.Observation}
@@ -3021,6 +3047,10 @@ func agentToolResultOutput(name string, request SubmitAgentToolResultRequest) an
 }
 
 func canonicalAgentToolName(name string) string {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if strings.HasPrefix(lower, "mcp_") {
+		return normalizeAgentMCPToolName(lower)
+	}
 	if definition, ok := agentToolDefinitionFor(name); ok {
 		return definition.Name
 	}
@@ -3073,8 +3103,8 @@ func agentToolSchemas() []any {
 		map[string]any{"type": "function", "function": map[string]any{"name": "image_inspect", "description": "使用视觉模型对照用户目标验收一至四个图片节点；图片生成后、总结完成前必须调用", "parameters": map[string]any{"type": "object", "properties": map[string]any{"nodeIds": map[string]any{"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": map[string]any{"type": "string"}}, "criteria": map[string]any{"type": "string", "maxLength": 2000}}, "required": []string{"nodeIds", "criteria"}, "additionalProperties": false}}},
 		map[string]any{"type": "function", "function": map[string]any{"name": "video_generate", "description": "生成一个视频；参考面与画布一致，最多 10 张图、3 个视频、3 个音频，实际以所选模型上限为准", "parameters": map[string]any{"type": "object", "properties": map[string]any{"prompt": map[string]any{"type": "string", "maxLength": 8000}, "duration": map[string]any{"type": "integer", "minimum": 1, "maximum": 30, "default": 6}, "imageNodeIds": map[string]any{"type": "array", "maxItems": 10, "uniqueItems": true, "items": map[string]any{"type": "string"}}, "videoNodeIds": map[string]any{"type": "array", "maxItems": 3, "uniqueItems": true, "items": map[string]any{"type": "string"}}, "audioNodeIds": map[string]any{"type": "array", "maxItems": 3, "uniqueItems": true, "items": map[string]any{"type": "string"}}, "imageNodeId": map[string]any{"type": "string"}}, "required": []string{"prompt"}, "additionalProperties": false}}},
 		map[string]any{"type": "function", "function": map[string]any{"name": "video_extract_frame", "description": "从画布上已有视频节点抽取尾帧（默认）或指定秒数画面作为新图片节点（零额外算力费用），用于下一镜无缝衔接首帧", "parameters": map[string]any{"type": "object", "properties": map[string]any{"nodeId": map[string]any{"type": "string"}, "position": map[string]any{"type": "string", "enum": []string{"last", "first", "seconds"}, "default": "last"}, "seconds": map[string]any{"type": "number", "minimum": 0}}, "required": []string{"nodeId"}, "additionalProperties": false}}},
-		map[string]any{"type": "function", "function": map[string]any{"name": "audio_generate", "description": "根据台词或旁白文本生成分镜口播音频节点，随后可在 video_compose 中作为某镜 voiceNodeId 与画面对齐混音", "parameters": map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string", "maxLength": 2000}, "model": map[string]any{"type": "string", "maxLength": 120}, "voice": map[string]any{"type": "string", "maxLength": 120}, "speed": map[string]any{"type": "string", "maxLength": 20, "description": "语速，如 1.0 或 1.1"}, "format": map[string]any{"type": "string", "enum": []string{"mp3", "wav", "opus", "aac"}}, "instructions": map[string]any{"type": "string", "maxLength": 500, "description": "语气与情绪指导"}, "sourceNodeIds": map[string]any{"type": "array", "maxItems": 6, "uniqueItems": true, "items": map[string]any{"type": "string"}}}, "required": []string{"text"}, "additionalProperties": false}}},
-		map[string]any{"type": "function", "function": map[string]any{"name": "video_compose", "description": "将画布上多个视频片段（或首帧图片动态分镜预演）按序合成完整 MP4 成片并落回画布最右侧（零额外上游费用）；保留视频原声，支持单镜入出点裁切、分镜口播 voiceNodeId 对齐、BGM 铺底与定时烧录中文字幕；若对已有成片微调（裁切/改字幕/换片段）应传 replaceNodeId 原地更新，避免画布堆积多个重复成片节点", "parameters": map[string]any{"type": "object", "properties": map[string]any{"title": map[string]any{"type": "string", "maxLength": 120}, "replaceNodeId": map[string]any{"type": "string", "description": "原地替换画布上已有的成片视频节点 ID（不可同时出现在 clips 中）；同轮重合成默认自动原地更新"}, "aspectRatio": map[string]any{"type": "string", "enum": []string{"9:16", "16:9", "1:1", "3:4", "4:3"}, "default": "9:16"}, "resolution": map[string]any{"type": "string", "enum": []string{"720p", "1080p"}, "default": "720p"}, "bgmNodeId": map[string]any{"type": "string"}, "bgmVolume": map[string]any{"type": "number", "minimum": 0.01, "maximum": 1, "default": 0.18}, "transition": map[string]any{"type": "string", "enum": []string{"cut", "fade"}, "default": "cut"}, "clips": map[string]any{"type": "array", "minItems": 1, "maxItems": 24, "items": map[string]any{"type": "object", "properties": map[string]any{"nodeId": map[string]any{"type": "string"}, "trimStartSec": map[string]any{"type": "number", "minimum": 0}, "trimEndSec": map[string]any{"type": "number", "minimum": 0.3}, "durationSec": map[string]any{"type": "number", "minimum": 0.3, "maximum": 30}, "motion": map[string]any{"type": "string", "enum": []string{"none", "zoom_in", "zoom_out", "pan_left", "pan_right"}, "description": "图片静帧运镜"}, "muteOriginal": map[string]any{"type": "boolean"}, "voiceNodeId": map[string]any{"type": "string"}, "subtitle": map[string]any{"type": "string", "maxLength": 200, "description": "该镜单条纯台词或旁白字幕，不加「角色名：」「旁白：」等前缀，简短自然"}, "subtitleStartSec": map[string]any{"type": "number", "minimum": 0, "description": "单条字幕相对本段裁切后起点的出现秒数，按 video_inspect 发声区间对齐"}, "subtitleEndSec": map[string]any{"type": "number", "minimum": 0.25, "description": "单条字幕相对本段裁切后起点的消失秒数"}, "subtitles": map[string]any{"type": "array", "maxItems": 12, "description": "长镜或包含多句台词时优先使用分时字幕数组，相对本段裁切后起点计时，避免字幕提前空挂", "items": map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string", "maxLength": 200}, "startSec": map[string]any{"type": "number", "minimum": 0}, "endSec": map[string]any{"type": "number", "minimum": 0.25}}, "required": []string{"text", "startSec", "endSec"}, "additionalProperties": false}}}, "required": []string{"nodeId"}, "additionalProperties": false}}}, "required": []string{"clips"}, "additionalProperties": false}}},
+		map[string]any{"type": "function", "function": map[string]any{"name": "audio_generate", "description": "根据文本生成配音、音乐或音效音频节点：kind=speech 用于分镜口播/旁白（可在 video_compose 中作为 voiceNodeId），kind=music 生成背景音乐/BGM，kind=sfx 生成音效；需要使用已配置的自定义音频模型时可在 model 指定", "parameters": map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string", "maxLength": 2000, "description": "台词、音乐风格描述或音效描述"}, "kind": map[string]any{"type": "string", "enum": []string{"speech", "music", "sfx"}, "default": "speech", "description": "音频类型：speech 配音（默认）、music 音乐、sfx 音效"}, "model": map[string]any{"type": "string", "maxLength": 120}, "voice": map[string]any{"type": "string", "maxLength": 120}, "speed": map[string]any{"type": "string", "maxLength": 20, "description": "语速，如 1.0 或 1.1"}, "format": map[string]any{"type": "string", "enum": []string{"mp3", "wav", "opus", "aac"}}, "instructions": map[string]any{"type": "string", "maxLength": 500, "description": "语气、音乐风格或音效质感指导"}, "sourceNodeIds": map[string]any{"type": "array", "maxItems": 6, "uniqueItems": true, "items": map[string]any{"type": "string"}}}, "required": []string{"text"}, "additionalProperties": false}}},
+		map[string]any{"type": "function", "function": map[string]any{"name": "video_compose", "description": "将画布上多个视频片段（或首帧图片动态分镜预演）按序合成完整 MP4 成片并落回画布最右侧（零额外上游费用）；保留视频原声，支持单镜入出点裁切、分镜口播 voiceNodeId 对齐、BGM 铺底与定时烧录中文字幕；若对已有成片微调（裁切/改字幕/换片段）应传 replaceNodeId 原地更新，避免画布堆积多个重复成片节点", "parameters": map[string]any{"type": "object", "properties": map[string]any{"title": map[string]any{"type": "string", "maxLength": 120}, "replaceNodeId": map[string]any{"type": "string", "description": "原地替换画布上已有的成片视频节点 ID（不可同时出现在 clips 中）；同轮重合成默认自动原地更新"}, "aspectRatio": map[string]any{"type": "string", "enum": []string{"9:16", "16:9", "1:1", "3:4", "4:3"}, "default": "9:16"}, "resolution": map[string]any{"type": "string", "enum": []string{"720p", "1080p"}, "default": "720p"}, "bgmNodeId": map[string]any{"type": "string"}, "bgmVolume": map[string]any{"type": "number", "minimum": 0.01, "maximum": 1, "default": 0.18}, "transition": map[string]any{"type": "string", "enum": []string{"cut", "fade"}, "default": "cut"}, "cloudServerId": map[string]any{"type": "string", "maxLength": 64, "description": "可选：使用扩展中心里已启用的 JSON2Video / Shotstack 远程 MCP 服务进行云端合片；留空则使用平台内置本地渲染"}, "clips": map[string]any{"type": "array", "minItems": 1, "maxItems": 24, "items": map[string]any{"type": "object", "properties": map[string]any{"nodeId": map[string]any{"type": "string"}, "trimStartSec": map[string]any{"type": "number", "minimum": 0}, "trimEndSec": map[string]any{"type": "number", "minimum": 0.3}, "durationSec": map[string]any{"type": "number", "minimum": 0.3, "maximum": 30}, "motion": map[string]any{"type": "string", "enum": []string{"none", "zoom_in", "zoom_out", "pan_left", "pan_right"}, "description": "图片静帧运镜"}, "muteOriginal": map[string]any{"type": "boolean"}, "voiceNodeId": map[string]any{"type": "string"}, "subtitle": map[string]any{"type": "string", "maxLength": 200, "description": "该镜单条纯台词或旁白字幕，不加「角色名：」「旁白：」等前缀，简短自然"}, "subtitleStartSec": map[string]any{"type": "number", "minimum": 0, "description": "单条字幕相对本段裁切后起点的出现秒数，按 video_inspect 发声区间对齐"}, "subtitleEndSec": map[string]any{"type": "number", "minimum": 0.25, "description": "单条字幕相对本段裁切后起点的消失秒数"}, "subtitles": map[string]any{"type": "array", "maxItems": 12, "description": "长镜或包含多句台词时优先使用分时字幕数组，相对本段裁切后起点计时，避免字幕提前空挂", "items": map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string", "maxLength": 200}, "startSec": map[string]any{"type": "number", "minimum": 0}, "endSec": map[string]any{"type": "number", "minimum": 0.25}}, "required": []string{"text", "startSec", "endSec"}, "additionalProperties": false}}}, "required": []string{"nodeId"}, "additionalProperties": false}}}, "required": []string{"clips"}, "additionalProperties": false}}},
 		map[string]any{"type": "function", "function": map[string]any{"name": "video_inspect", "description": "按时间顺序抽取关键帧并使用视觉模型对照用户目标验收一个视频节点；视频生成后、总结完成前必须调用", "parameters": map[string]any{"type": "object", "properties": map[string]any{"nodeId": map[string]any{"type": "string"}, "criteria": map[string]any{"type": "string", "maxLength": 2000}}, "required": []string{"nodeId", "criteria"}, "additionalProperties": false}}},
 		map[string]any{"type": "function", "function": map[string]any{"name": "canvas_arrange", "description": "重排画布中相关节点；有连线的多阶段生产链路优先用 flow（按拓扑分列、同阶段纵向对齐），纯素材集优先用 grid 或 vertical，不要把大量节点拉成单行向右铺开", "parameters": map[string]any{"type": "object", "properties": map[string]any{"nodeIds": map[string]any{"type": "array", "minItems": 2, "maxItems": 60, "uniqueItems": true, "items": map[string]any{"type": "string"}}, "mode": map[string]any{"type": "string", "enum": []string{"horizontal", "vertical", "grid", "flow"}}, "gap": map[string]any{"type": "integer", "minimum": 16, "maximum": 400, "default": 40}}, "required": []string{"nodeIds", "mode"}, "additionalProperties": false}}},
 		map[string]any{"type": "function", "function": map[string]any{"name": "canvas_add_text", "description": "仅当用户明确要求把文案、注释或其他文字放到画布上时插入文本节点，并可用连线关联来源；不得用来承载用户消息、助手回复、总结、问候或闲聊；落位优先选区右侧、下方或当前视口", "parameters": map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string", "maxLength": 4000}, "placement": map[string]any{"type": "string", "enum": []string{"center", "right_of_selection", "below_selection", "viewport"}, "default": "right_of_selection"}, "sourceNodeIds": map[string]any{"type": "array", "maxItems": 20, "uniqueItems": true, "items": map[string]any{"type": "string"}}}, "required": []string{"text"}, "additionalProperties": false}}},

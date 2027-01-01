@@ -7,4 +7,8 @@ description: 成功时响应体就是音频文件
 
 音频是同步接口。成功时响应体就是文件，不是 JSON，也没有任务号。站内说明在 [/api-docs/integration/audio](/api-docs/integration/audio)，可复制请求在[模型广场](/api-docs)。
 
-接口是 `POST /audio/speech`。HTTP 状态码大于等于 400，或 `Content-Type` 变成 `application/json`，就读 `error.message`。超时用原 `Idempotency-Key` 调用 `GET /generation-tasks/recovery`。
+- `POST /audio/speech`：配音/语音合成，请求体沿用 OpenAI TTS 格式（`model`、`input`、`voice`，可选 `speed`、`response_format`、`instructions`）。可使用平台音频模型，或扩展中心已启用的自定义配音模型。
+- `POST /audio/music`：背景音乐生成，仅支持扩展中心已启用、能力类型为「音乐」的自定义模型。请求体为 `{\"model\":\"...\",\"prompt\":\"...\",\"response_format\":\"mp3\"}`，可选 `instructions`。
+- `POST /audio/sfx`：音效生成，仅支持扩展中心已启用、能力类型为「音效」的自定义模型，请求体字段与 `/audio/music` 相同。
+
+自定义音乐/音效接口由用户按上述请求体与路径自行提供，并直接返回音频二进制；模型 ID 使用 `byok:<providerId>:<model>`。三类音频接口的 HTTP 状态码大于等于 400，或 `Content-Type` 变成 `application/json`，就读 `error.message`。超时用原 `Idempotency-Key` 调用 `GET /generation-tasks/recovery`。

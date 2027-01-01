@@ -121,7 +121,7 @@ export function DramaProjectModal({ open, presets, initial, submitting, onCancel
                         </div>
                         <div className="flex flex-col gap-1.5">
                             <label className="text-xs font-medium text-muted-foreground">角色配音 / 音色样本模型</label>
-                            <ModelPicker config={config} capability="audio" value={audioModel} onChange={setAudioModel} fullWidth placeholder="跟随全局默认音频模型" />
+                            <ModelPicker config={{ ...config, audioKind: "speech" }} capability="audio" value={audioModel} onChange={setAudioModel} fullWidth placeholder="跟随全局默认配音模型" />
                         </div>
                     </div>
 

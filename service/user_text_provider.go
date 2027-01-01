@@ -160,10 +160,40 @@ func NewUserTextProviderHTTPClient(timeout time.Duration) *http.Client {
 }
 
 func normalizeUserProviderModality(raw string) string {
-	if strings.EqualFold(strings.TrimSpace(raw), "audio") {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "audio":
 		return "audio"
+	case "music":
+		return "music"
+	case "sfx":
+		return "sfx"
+	default:
+		return "text"
 	}
-	return "text"
+}
+
+func userProviderModalityLabel(modality string) string {
+	switch normalizeUserProviderModality(modality) {
+	case "audio":
+		return "配音模型"
+	case "music":
+		return "音乐模型"
+	case "sfx":
+		return "音效模型"
+	default:
+		return "文本模型"
+	}
+}
+
+func userProviderAudioPath(modality string) string {
+	switch normalizeUserProviderModality(modality) {
+	case "music":
+		return "/audio/music"
+	case "sfx":
+		return "/audio/sfx"
+	default:
+		return "/audio/speech"
+	}
 }
 
 func ListUserTextProviders(user model.AuthUser) ([]model.UserTextProvider, error) {
@@ -343,13 +373,14 @@ func TestUserTextProvider(ctx context.Context, user model.AuthUser, input TestUs
 	}
 	testModel := strings.TrimSpace(input.Model)
 	if testModel != "" {
-		if modality == "audio" {
-			if speechErr := probeUserProviderAudioSpeech(ctx, client, baseURL, apiKey, testModel); speechErr != nil {
-				return TestUserTextProviderResult{}, speechErr
+		if modality != "text" {
+			if audioErr := probeUserProviderAudioRequest(ctx, client, baseURL, apiKey, modality, testModel); audioErr != nil {
+				return TestUserTextProviderResult{}, audioErr
 			}
-			msg := fmt.Sprintf("音频模型 %s 语音合成测试通过", testModel)
+			testLabel := map[string]string{"audio": "语音合成", "music": "音乐生成", "sfx": "音效生成"}[modality]
+			msg := fmt.Sprintf("%s %s %s测试通过", userProviderModalityLabel(modality), testModel, testLabel)
 			if len(models) > 0 {
-				msg = fmt.Sprintf("音频模型 %s 语音合成测试通过，同时拉取到 %d 个可用模型", testModel, len(models))
+				msg = fmt.Sprintf("%s %s %s测试通过，同时拉取到 %d 个可用模型", userProviderModalityLabel(modality), testModel, testLabel, len(models))
 			}
 			return TestUserTextProviderResult{
 				OK:        true,
@@ -418,10 +449,7 @@ func ResolveUserProviderModelChannel(userID, modelID, requiredModality string) (
 	expected := normalizeUserProviderModality(requiredModality)
 	actual := normalizeUserProviderModality(provider.Modality)
 	if actual != expected {
-		if expected == "audio" {
-			return ModelChannelSelection{}, true, safeMessageError{message: "该自定义接口为文本模型，无法用于音频合成"}
-		}
-		return ModelChannelSelection{}, true, safeMessageError{message: "该自定义接口为音频模型，无法用于文本对话"}
+		return ModelChannelSelection{}, true, safeMessageError{message: fmt.Sprintf("该自定义接口为%s，无法用于%s", userProviderModalityLabel(actual), userProviderModalityLabel(expected))}
 	}
 	matched := false
 	for _, item := range provider.Models {
@@ -491,8 +519,13 @@ func UserTextModelPricingResult(modelID string) PricingResult {
 func UserProviderModelPricingResult(modelID, modality string) PricingResult {
 	normalized := normalizeUserProviderModality(modality)
 	operation := "completion"
-	if normalized == "audio" {
+	switch normalized {
+	case "audio":
 		operation = "speech"
+	case "music":
+		operation = "music"
+	case "sfx":
+		operation = "sfx"
 	}
 	return PricingResult{
 		Credits:        0,
@@ -640,6 +673,49 @@ func probeUserProviderAudioSpeech(ctx context.Context, client *http.Client, base
 	return nil
 }
 
+func probeUserProviderAudioRequest(ctx context.Context, client *http.Client, baseURL, apiKey, modality, modelName string) error {
+	if normalizeUserProviderModality(modality) == "audio" {
+		return probeUserProviderAudioSpeech(ctx, client, baseURL, apiKey, modelName)
+	}
+	prompt := "A short warm instrumental loop for connectivity test"
+	if normalizeUserProviderModality(modality) == "sfx" {
+		prompt = "A soft cinematic whoosh sound effect"
+	}
+	payload, err := json.Marshal(map[string]any{
+		"model":           modelName,
+		"prompt":          prompt,
+		"response_format": "mp3",
+	})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, BuildUserTextProviderURL(baseURL, userProviderAudioPath(modality)), bytes.NewReader(payload))
+	if err != nil {
+		return safeMessageError{message: "无法构建音频生成测试请求"}
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return safeMessageError{message: "无法连接到接口：" + ScrubSecretText(err.Error(), apiKey)}
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return safeMessageError{message: "读取音频生成测试响应失败"}
+	}
+	if resp.StatusCode >= http.StatusBadRequest {
+		return safeMessageError{message: errtext.HTTP(resp.StatusCode, body, apiKey)}
+	}
+	if len(body) == 0 {
+		return safeMessageError{message: "音频生成接口返回空数据"}
+	}
+	if errMsg := agentAudioErrorMessage(body); errMsg != "" {
+		return safeMessageError{message: ScrubSecretText(errMsg, apiKey)}
+	}
+	return nil
+}
+
 func normalizeUserProviderModels(raw []string) ([]string, error) {
 	seen := make(map[string]struct{}, len(raw))
 	models := make([]string, 0, len(raw))
@@ -711,6 +787,10 @@ func normalizeAndValidateUserProviderURL(raw string) (string, error) {
 		parsed.Path = parsed.Path[:len(parsed.Path)-len("/chat/completions")]
 	} else if strings.HasSuffix(lowerPath, "/audio/speech") {
 		parsed.Path = parsed.Path[:len(parsed.Path)-len("/audio/speech")]
+	} else if strings.HasSuffix(lowerPath, "/audio/music") {
+		parsed.Path = parsed.Path[:len(parsed.Path)-len("/audio/music")]
+	} else if strings.HasSuffix(lowerPath, "/audio/sfx") {
+		parsed.Path = parsed.Path[:len(parsed.Path)-len("/audio/sfx")]
 	} else if strings.HasSuffix(lowerPath, "/models") {
 		parsed.Path = parsed.Path[:len(parsed.Path)-len("/models")]
 	}

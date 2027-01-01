@@ -65,6 +65,9 @@ func agentToolRequiresConfirmation(name string) bool {
 }
 
 func agentServerTool(name string) bool {
+	if strings.HasPrefix(canonicalAgentToolName(name), "mcp.") {
+		return true
+	}
 	definition, ok := agentToolDefinitionFor(name)
 	return ok && definition.Server
 }

@@ -26,20 +26,27 @@ export async function requestAudioGeneration(config: AiConfig, prompt: string, o
     assertAudioConfig(config, model);
     const format = normalizeAudioFormatValue(config.audioFormat);
     const instructions = config.audioInstructions.trim();
+    const kind = config.audioKind === "music" || config.audioKind === "sfx" ? config.audioKind : "speech";
+    const path = kind === "music" ? "/audio/music" : kind === "sfx" ? "/audio/sfx" : "/audio/speech";
+    const payload =
+        kind === "speech"
+            ? {
+                  model,
+                  input: prompt,
+                  voice: normalizeAudioVoiceValue(config.audioVoice),
+                  response_format: format,
+                  speed: Number(normalizeAudioSpeedValue(config.audioSpeed)),
+                  ...(instructions ? { instructions } : {}),
+              }
+            : {
+                  model,
+                  prompt,
+                  response_format: format,
+                  ...(instructions ? { instructions } : {}),
+              };
 
     try {
-        const response = await axios.post<Blob>(
-            aiApiUrl(config, "/audio/speech"),
-            {
-                model,
-                input: prompt,
-                voice: normalizeAudioVoiceValue(config.audioVoice),
-                response_format: format,
-                speed: Number(normalizeAudioSpeedValue(config.audioSpeed)),
-                ...(instructions ? { instructions } : {}),
-            },
-            { headers: aiHeaders(config), responseType: "blob", signal: options?.signal },
-        );
+        const response = await axios.post<Blob>(aiApiUrl(config, path), payload, { headers: aiHeaders(config), responseType: "blob", signal: options?.signal });
         await assertAudioBlob(response.data);
         refreshRemoteUser(config);
         return response.data.type.startsWith("audio/") ? response.data : new Blob([response.data], { type: audioMimeType(format) });

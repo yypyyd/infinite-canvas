@@ -62,6 +62,7 @@ type videoExtractFrameArguments struct {
 
 type audioGenerateArguments struct {
 	Text          string   `json:"text"`
+	Kind          string   `json:"kind,omitempty"`
 	Model         string   `json:"model,omitempty"`
 	Voice         string   `json:"voice,omitempty"`
 	Speed         string   `json:"speed,omitempty"`
@@ -105,6 +106,7 @@ type CanvasComposeSpec struct {
 	BGMStorageKey string              `json:"bgmStorageKey,omitempty"`
 	BGMVolume     *float64            `json:"bgmVolume,omitempty"`
 	Transition    string              `json:"transition,omitempty"`
+	CloudServerID string              `json:"cloudServerId,omitempty"`
 }
 
 type CanvasComposeResult struct {
@@ -351,7 +353,16 @@ func executeAgentExtractFrame(ctx context.Context, user model.AuthUser, run mode
 	return []AgentToolImage{*img}, nil
 }
 
-// executeAgentAudioGenerate 走同源 /audio/speech 渠道生成口播配音并归档为画布音频节点。
+func normalizeAgentAudioKind(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "music", "sfx":
+		return strings.ToLower(strings.TrimSpace(raw))
+	default:
+		return "speech"
+	}
+}
+
+// executeAgentAudioGenerate 走同源 /audio/speech、/audio/music、/audio/sfx 渠道生成音频并归档为画布音频节点。
 func executeAgentAudioGenerate(ctx context.Context, user model.AuthUser, run model.AgentRun, steps []model.AgentStep, callID string, input audioGenerateArguments) (*AgentToolAudio, error) {
 	canvas, _, err := agentRunCanvas(run, steps)
 	if err != nil {
@@ -361,16 +372,29 @@ func executeAgentAudioGenerate(ctx context.Context, user model.AuthUser, run mod
 	if err != nil {
 		return nil, err
 	}
+	audioKindInput := input.Kind
+	if strings.TrimSpace(audioKindInput) == "" {
+		audioKindInput = canvas.Defaults["audioKind"]
+	}
+	audioKind := normalizeAgentAudioKind(audioKindInput)
+	modality := map[string]string{"speech": "audio", "music": "music", "sfx": "sfx"}[audioKind]
+	requestPath := map[string]string{"speech": "/audio/speech", "music": "/audio/music", "sfx": "/audio/sfx"}[audioKind]
 	firstPublicAudio := ""
-	for _, item := range settings.ModelChannel.Models {
-		if item.Enabled && item.Modality == "audio" {
-			firstPublicAudio = item.ID
-			break
+	if audioKind == "speech" {
+		for _, item := range settings.ModelChannel.Models {
+			if item.Enabled && item.Modality == "audio" {
+				firstPublicAudio = item.ID
+				break
+			}
 		}
 	}
-	modelName := resolveAvailableModalityModel(user.ID, settings, "audio", input.Model, canvas.Defaults["audioModel"], firstPublicAudio, FirstEnabledUserProviderModel(user.ID, "audio"))
+	defaultCanvasAudioModel := ""
+	if audioKind == "speech" {
+		defaultCanvasAudioModel = canvas.Defaults["audioModel"]
+	}
+	modelName := resolveAvailableModalityModel(user.ID, settings, modality, input.Model, defaultCanvasAudioModel, firstPublicAudio, FirstEnabledUserProviderModel(user.ID, modality))
 	if modelName == "" {
-		return nil, safeMessageError{message: "当前未配置可用的音频/配音模型，请在「模型配置」中接入自有音频模型或联系管理员启用"}
+		return nil, safeMessageError{message: fmt.Sprintf("当前未配置可用的%s，请在「扩展中心」中接入自有模型或联系管理员启用", userProviderModalityLabel(modality))}
 	}
 	voice := firstPricingNonEmpty(strings.TrimSpace(input.Voice), strings.TrimSpace(canvas.Defaults["audioVoice"]), "alloy")
 	format := strings.ToLower(firstPricingNonEmpty(strings.TrimSpace(input.Format), strings.TrimSpace(canvas.Defaults["audioFormat"]), "mp3"))
@@ -383,14 +407,24 @@ func executeAgentAudioGenerate(ctx context.Context, user model.AuthUser, run mod
 			speedVal = parsed
 		}
 	}
-	payload := map[string]any{
-		"model":           modelName,
-		"input":           strings.TrimSpace(input.Text),
-		"voice":           voice,
-		"response_format": format,
-		"speed":           speedVal,
+	instructions := firstPricingNonEmpty(strings.TrimSpace(input.Instructions), strings.TrimSpace(canvas.Defaults["audioInstructions"]))
+	var payload map[string]any
+	if audioKind == "speech" {
+		payload = map[string]any{
+			"model":           modelName,
+			"input":           strings.TrimSpace(input.Text),
+			"voice":           voice,
+			"response_format": format,
+			"speed":           speedVal,
+		}
+	} else {
+		payload = map[string]any{
+			"model":           modelName,
+			"prompt":          strings.TrimSpace(input.Text),
+			"response_format": format,
+		}
 	}
-	if instructions := firstPricingNonEmpty(strings.TrimSpace(input.Instructions), strings.TrimSpace(canvas.Defaults["audioInstructions"])); instructions != "" {
+	if instructions != "" {
 		payload["instructions"] = instructions
 	}
 	body, err := json.Marshal(payload)
@@ -401,7 +435,7 @@ func executeAgentAudioGenerate(ctx context.Context, user model.AuthUser, run mod
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
-	case resp := <-requestAgentAI(ctx, user, "/audio/speech", "application/json", requestID, body):
+	case resp := <-requestAgentAI(ctx, user, requestPath, "application/json", requestID, body):
 		if len(resp) == 0 {
 			return nil, safeMessageError{message: "音频生成无响应，请重试"}
 		}
@@ -548,6 +582,10 @@ func ComposeCanvasVideo(ctx context.Context, user model.AuthUser, taskID string,
 		transition = "cut"
 	}
 	spec.Transition = transition
+
+	if spec.CloudServerID != "" {
+		return composeCanvasVideoViaMCP(ctx, user, taskID, spec, outW, outH)
+	}
 
 	workDir, err := ensureWorkDir("canvas-compose-")
 	if err != nil {
@@ -1021,6 +1059,10 @@ func validateComposeSpec(spec *CanvasComposeSpec, authorization agentNodeAuthori
 		return errors.New("video.compose clips must contain 1..24 items")
 	}
 	spec.Title = truncateAgentRunes(strings.TrimSpace(spec.Title), 120)
+	spec.CloudServerID = strings.TrimSpace(spec.CloudServerID)
+	if len(spec.CloudServerID) > 64 || strings.ContainsAny(spec.CloudServerID, " \t\r\n/\\") {
+		return errors.New("video.compose cloudServerId invalid")
+	}
 	spec.ReplaceNodeID = strings.TrimSpace(spec.ReplaceNodeID)
 	if spec.ReplaceNodeID != "" && requireAuth {
 		if _, ok := authorization.VideoNodeIDs[spec.ReplaceNodeID]; !ok {

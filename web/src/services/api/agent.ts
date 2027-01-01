@@ -131,6 +131,7 @@ export type CanvasComposeSpec = {
     bgmStorageKey?: string;
     bgmVolume?: number;
     transition?: "cut" | "fade";
+    cloudServerId?: string;
 };
 
 export type AgentToolArguments =
@@ -143,7 +144,7 @@ export type AgentToolArguments =
     | { nodeIds: string[]; criteria: string }
     | (AgentMediaOptions & { prompt: string; duration: number; imageNodeId?: string; imageNodeIds?: string[]; videoNodeIds?: string[]; audioNodeIds?: string[] })
     | { nodeId: string; position?: "last" | "first" | "seconds"; seconds?: number }
-    | { text: string; model?: string; voice?: string; speed?: string; format?: string; instructions?: string; sourceNodeIds?: string[] }
+    | { text: string; kind?: "speech" | "music" | "sfx"; model?: string; voice?: string; speed?: string; format?: string; instructions?: string; sourceNodeIds?: string[] }
     | CanvasComposeSpec
     | { nodeId: string; criteria: string }
     | { nodeIds: string[]; mode: "horizontal" | "vertical" | "grid" | "flow"; gap: number }

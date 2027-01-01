@@ -116,6 +116,14 @@ func AIAudioSpeech(w http.ResponseWriter, r *http.Request) {
 	proxyAIRequest(w, r, "/audio/speech")
 }
 
+func AIAudioMusic(w http.ResponseWriter, r *http.Request) {
+	proxyAIRequest(w, r, "/audio/music")
+}
+
+func AIAudioSFX(w http.ResponseWriter, r *http.Request) {
+	proxyAIRequest(w, r, "/audio/sfx")
+}
+
 func AIVideos(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 320<<20)
 	proxyAIRequest(w, r, "/videos")
@@ -326,8 +334,12 @@ func proxyAIRequest(w http.ResponseWriter, r *http.Request, path string) {
 			requiredModality = "text"
 		case "/audio/speech":
 			requiredModality = "audio"
+		case "/audio/music":
+			requiredModality = "music"
+		case "/audio/sfx":
+			requiredModality = "sfx"
 		default:
-			Fail(w, "自定义模型仅支持文本对话、画布 Agent 与音频合成")
+			Fail(w, "自定义模型仅支持文本对话、画布 Agent、配音、音乐与音效合成")
 			return
 		}
 		var byokErr error
@@ -1803,6 +1815,14 @@ func pricingRequestForAIPath(path string, request aiRequestMeta) service.Pricing
 	case "/audio/speech":
 		pricing.Modality = "audio"
 		pricing.Operation = "speech"
+		pricing.Unit = "request"
+	case "/audio/music":
+		pricing.Modality = "music"
+		pricing.Operation = "music"
+		pricing.Unit = "request"
+	case "/audio/sfx":
+		pricing.Modality = "sfx"
+		pricing.Operation = "sfx"
 		pricing.Unit = "request"
 	}
 	return pricing

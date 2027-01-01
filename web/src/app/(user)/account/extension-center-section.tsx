@@ -32,10 +32,12 @@ export function ExtensionCenterSection() {
                             <PlugZap className="size-4 text-primary" />
                             可自定义扩展
                         </div>
-                        <p className="mt-2 text-xs leading-5 text-muted-foreground">文本模型、音频 TTS 与远程 MCP 可使用你自己的账号凭据，密钥仅在服务端加密保存，调用费用由对应服务商结算。</p>
+                        <p className="mt-2 text-xs leading-5 text-muted-foreground">文本模型、配音/音乐/音效模型与远程 MCP 可使用你自己的账号凭据，密钥仅在服务端加密保存，调用费用由对应服务商结算。</p>
                         <div className="mt-3 flex flex-wrap gap-1.5">
                             <Tag className="m-0">文本模型</Tag>
-                            <Tag className="m-0">音频 TTS</Tag>
+                            <Tag className="m-0">配音 TTS</Tag>
+                            <Tag className="m-0">音乐生成</Tag>
+                            <Tag className="m-0">音效生成</Tag>
                             <Tag className="m-0" icon={<Cpu className="size-3" />}>
                                 远程 MCP
                             </Tag>

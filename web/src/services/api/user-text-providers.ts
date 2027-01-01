@@ -2,7 +2,7 @@ import { apiDelete, apiGet, apiPost } from "@/services/api/request";
 
 export const USER_TEXT_MODEL_PREFIX = "byok:";
 
-export type UserProviderModality = "text" | "audio";
+export type UserProviderModality = "text" | "audio" | "music" | "sfx";
 
 export type UserTextProvider = {
     id: string;
@@ -36,7 +36,26 @@ export type TestUserTextProviderPayload = {
 };
 
 export function normalizeUserProviderModality(modality?: string | null): UserProviderModality {
-    return modality?.trim().toLowerCase() === "audio" ? "audio" : "text";
+    const value = modality?.trim().toLowerCase();
+    if (value === "audio" || value === "music" || value === "sfx") return value;
+    return "text";
+}
+
+export function isAudioProviderModality(modality?: string | null): boolean {
+    return normalizeUserProviderModality(modality) !== "text";
+}
+
+export function userProviderModalityLabel(modality?: string | null): string {
+    switch (normalizeUserProviderModality(modality)) {
+        case "audio":
+            return "配音 TTS";
+        case "music":
+            return "音乐生成";
+        case "sfx":
+            return "音效生成";
+        default:
+            return "文本对话";
+    }
 }
 
 export type TestUserTextProviderResult = {

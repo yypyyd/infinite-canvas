@@ -31,6 +31,46 @@ export default function AudioIntegrationPage() {
                         />
                     ),
                 },
+                {
+                    text: (
+                        <Block method="POST" path="/audio/music" title="生成背景音乐">
+                            仅支持扩展中心里已启用的自定义音乐模型，成功时直接返回音频文件。
+                            <Params
+                                rows={[
+                                    ["model", "自定义音乐模型 ID（byok:...）"],
+                                    ["prompt", "音乐风格、情绪与时长描述"],
+                                    ["response_format", "如 mp3"],
+                                    ["instructions", "可选，补充要求"],
+                                ]}
+                            />
+                        </Block>
+                    ),
+                    code: (
+                        <Sample
+                            code={`curl ${endpoint}/audio/music \\\n  -H "Authorization: Bearer ic_live_..." \\\n  -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: music-001" \\\n  -d '{\n    "model": "byok:你的模型 ID",\n    "prompt": "温暖明亮的钢琴背景音乐，节奏轻快",\n    "response_format": "mp3"\n  }' \\\n  --output music.mp3`}
+                        />
+                    ),
+                },
+                {
+                    text: (
+                        <Block method="POST" path="/audio/sfx" title="生成音效">
+                            仅支持扩展中心里已启用的自定义音效模型，成功时直接返回音频文件。
+                            <Params
+                                rows={[
+                                    ["model", "自定义音效模型 ID（byok:...）"],
+                                    ["prompt", "音效描述"],
+                                    ["response_format", "如 mp3"],
+                                    ["instructions", "可选，补充要求"],
+                                ]}
+                            />
+                        </Block>
+                    ),
+                    code: (
+                        <Sample
+                            code={`curl ${endpoint}/audio/sfx \\\n  -H "Authorization: Bearer ic_live_..." \\\n  -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: sfx-001" \\\n  -d '{\n    "model": "byok:你的模型 ID",\n    "prompt": "电影感转场嗖声",\n    "response_format": "mp3"\n  }' \\\n  --output sfx.mp3`}
+                        />
+                    ),
+                },
             ]}
         />
     );

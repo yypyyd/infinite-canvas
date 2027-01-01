@@ -40,7 +40,10 @@ export function assistantStageForTool(name: AgentToolName, callId: string, argum
     if (name === "image.inspect" && "criteria" in argumentsValue && "nodeIds" in argumentsValue) return { callId, kind: "inspect", label: "正在验收图片内容", status: "pending", nodeIds: argumentsValue.nodeIds, inspectionMedia: "image" };
     if (name === "video.generate" && "duration" in argumentsValue) return { callId, kind: "video", label: "视频生成中", status: "pending" };
     if (name === "video.extract_frame" && "nodeId" in argumentsValue) return { callId, kind: "extract_frame", label: "正在抽取视频参考帧", status: "pending", nodeId: argumentsValue.nodeId };
-    if (name === "audio.generate" && "text" in argumentsValue) return { callId, kind: "audio", label: "口播配音生成中", status: "pending" };
+    if (name === "audio.generate" && "text" in argumentsValue) {
+        const kind = "kind" in argumentsValue ? argumentsValue.kind : undefined;
+        return { callId, kind: "audio", label: kind === "music" ? "背景音乐生成中" : kind === "sfx" ? "音效生成中" : "口播配音生成中", status: "pending" };
+    }
     if (name === "video.compose" && "clips" in argumentsValue) return { callId, kind: "compose", label: `正在合成成片（${argumentsValue.clips.length} 段）`, status: "pending", nodeIds: argumentsValue.clips.map((clip) => clip.nodeId) };
     if (name === "video.inspect" && "criteria" in argumentsValue && "nodeId" in argumentsValue) return { callId, kind: "inspect", label: "正在验收视频内容", status: "pending", nodeId: argumentsValue.nodeId, inspectionMedia: "video" };
     if (name === "canvas.arrange" && "mode" in argumentsValue && "nodeIds" in argumentsValue) return { callId, kind: "arrange", label: "节点排列中", status: "pending", nodeIds: argumentsValue.nodeIds };

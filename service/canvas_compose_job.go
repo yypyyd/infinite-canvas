@@ -6,16 +6,25 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yypyyd/infinite-canvas/model"
 	"github.com/yypyyd/infinite-canvas/repository"
 )
 
+var canvasComposeStartMu sync.Mutex
+
 const (
-	// 渲染轮询最多 15 分钟，下载与归档各自独立最多 5 分钟，留 1 分钟余量。
-	canvasComposeJobTimeout = cloudComposeTimeout + cloudComposeDownloadTimeout + cloudComposeArchiveTimeout + time.Minute
-	canvasComposeJobTTL     = 7 * 24 * time.Hour
+	// 渲染轮询最多 15 分钟，下载与归档各自最多 5 分钟，留 1 分钟余量。
+	canvasComposeJobTimeout                 = cloudComposeTimeout + cloudComposeDownloadTimeout + cloudComposeArchiveTimeout + time.Minute
+	canvasComposeJobTTL                     = 7 * 24 * time.Hour
+	canvasComposeMaxRunningJobsPerUser      = 2
+	canvasComposeCreateWindow               = 10 * time.Minute
+	canvasComposeMaxCreatesPerUserPerWindow = 10
+	canvasComposeStaleJobMessage            = "云端合片等待超时，请重新发起合片"
+	canvasComposeJobBusyMessage             = "当前已有云端合片任务正在进行，请等待完成后再发起新的合片"
+	canvasComposeJobRateLimitedMessage      = "云端合片提交过于频繁，请稍后再试"
 )
 
 // CanvasComposeJobState 是云端合片异步任务的轮询结果。
@@ -75,6 +84,30 @@ func StartCanvasComposeJob(user model.AuthUser, spec CanvasComposeSpec) (string,
 	}
 	jobID := newID("ccj")
 	timestamp := now()
+	nowTime, parseErr := time.Parse(time.RFC3339, timestamp)
+	if parseErr != nil {
+		nowTime = time.Now().UTC()
+	}
+	canvasComposeStartMu.Lock()
+	_ = repository.FailStaleUserCanvasComposeJobs(user.ID, nowTime.Add(-canvasComposeJobTimeout-time.Minute).Format(time.RFC3339), canvasComposeStaleJobMessage, timestamp)
+	runningCount, err := repository.CountRunningCanvasComposeJobs(user.ID)
+	if err != nil {
+		canvasComposeStartMu.Unlock()
+		return "", err
+	}
+	if runningCount >= canvasComposeMaxRunningJobsPerUser {
+		canvasComposeStartMu.Unlock()
+		return "", safeMessageError{message: canvasComposeJobBusyMessage}
+	}
+	recentCount, err := repository.CountUserCanvasComposeJobsSince(user.ID, nowTime.Add(-canvasComposeCreateWindow).Format(time.RFC3339))
+	if err != nil {
+		canvasComposeStartMu.Unlock()
+		return "", err
+	}
+	if recentCount >= canvasComposeMaxCreatesPerUserPerWindow {
+		canvasComposeStartMu.Unlock()
+		return "", safeMessageError{message: canvasComposeJobRateLimitedMessage}
+	}
 	job := model.CanvasComposeJob{
 		ID:             jobID,
 		UserID:         user.ID,
@@ -84,11 +117,11 @@ func StartCanvasComposeJob(user model.AuthUser, spec CanvasComposeSpec) (string,
 		UpdatedAt:      timestamp,
 	}
 	if err := repository.CreateCanvasComposeJob(job); err != nil {
+		canvasComposeStartMu.Unlock()
 		return "", err
 	}
-	if cutoff, err := time.Parse(time.RFC3339, timestamp); err == nil {
-		_ = repository.PruneUserCanvasComposeJobs(user.ID, cutoff.Add(-canvasComposeJobTTL).Format(time.RFC3339))
-	}
+	canvasComposeStartMu.Unlock()
+	_ = repository.PruneUserCanvasComposeJobs(user.ID, nowTime.Add(-canvasComposeJobTTL).Format(time.RFC3339))
 	go runCanvasComposeJob(user, jobID, spec)
 	return jobID, nil
 }
@@ -106,8 +139,8 @@ func GetCanvasComposeJob(user model.AuthUser, jobID string) (CanvasComposeJobSta
 	}
 	if item.Status == "running" {
 		if created, parseErr := time.Parse(time.RFC3339, item.CreatedAt); parseErr == nil && time.Since(created) > canvasComposeJobTimeout+time.Minute {
-			_ = repository.FailCanvasComposeJob(item.ID, "云端合片等待超时，请重新发起合片", now())
-			return CanvasComposeJobState{Status: "failed", Error: "云端合片等待超时，请重新发起合片"}, nil
+			_ = repository.FailCanvasComposeJob(item.ID, canvasComposeStaleJobMessage, now())
+			return CanvasComposeJobState{Status: "failed", Error: canvasComposeStaleJobMessage}, nil
 		}
 		return CanvasComposeJobState{Status: "running"}, nil
 	}

@@ -37,12 +37,13 @@ export function serializeApiParams(params?: ApiParams) {
     return queryParams;
 }
 
-export async function apiGet<T>(url: string, params?: ApiParams, token?: string) {
+export async function apiGet<T>(url: string, params?: ApiParams, token?: string, options?: { signal?: AbortSignal }) {
     return apiRequest<T>({
         url,
         method: "GET",
         params: params || undefined,
         headers: authorizationHeaders(token),
+        signal: options?.signal,
     });
 }
 
@@ -101,6 +102,9 @@ async function apiRequest<T>(config: { url: string; method: "GET" | "POST" | "PA
             validateStatus: () => true,
         });
     } catch (err) {
+        if (axios.isCancel(err) || (axios.isAxiosError(err) && err.code === "ERR_CANCELED")) {
+            throw new Error("请求已取消");
+        }
         if (
             axios.isAxiosError(err) &&
             (err.code === "ECONNABORTED" ||

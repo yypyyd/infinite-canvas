@@ -46,7 +46,7 @@ func enabledUserMCPToolFunctions(servers []model.UserMCPServer) []agentMCPToolFu
 			continue
 		}
 		for _, tool := range server.Tools {
-			if !tool.Enabled || tool.Blocked {
+			if !tool.Enabled || tool.Blocked || mcpToolBlockedReason(tool.Name, tool.Title, tool.Description) != "" {
 				continue
 			}
 			function := userMCPToolFunctionName(server.ID, tool.Name)

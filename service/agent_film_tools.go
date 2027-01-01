@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	agentFilmToolTimeout    = 10 * time.Minute
+	agentFilmToolTimeout    = 26 * time.Minute
 	agentComposeMaxClips    = 24
 	agentSplitGridMaxSide   = 6
 	agentComposeMaxTotalSec = 180.0

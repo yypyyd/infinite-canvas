@@ -66,11 +66,11 @@ export async function waitCanvasComposeJob(jobId: string, signal?: AbortSignal):
     while (Date.now() < deadline) {
         let state: CanvasComposeJobState;
         try {
-            state = await apiGet<CanvasComposeJobState>(`/api/v1/canvas/compose/jobs/${encodeURIComponent(jobId)}`);
+            state = await apiGet<CanvasComposeJobState>(`/api/v1/canvas/compose/jobs/${encodeURIComponent(jobId)}`, undefined, undefined, { signal });
             consecutiveErrors = 0;
         } catch (error) {
             const message = error instanceof Error ? error.message : "";
-            if (message.includes("已取消") || signal?.aborted) throw error;
+            if (message.includes("已取消") || signal?.aborted) throw new CanvasComposeJobError("已取消等待云端合片", false);
             if (message.includes("不存在") || message.includes("已过期") || message.includes("未登录") || message.includes("权限")) throw new CanvasComposeJobError(message || "云端合片任务不可用", true);
             consecutiveErrors += 1;
             if (consecutiveErrors >= CANVAS_COMPOSE_MAX_POLL_ERRORS) throw error;

@@ -48,6 +48,36 @@ func FailCanvasComposeJob(id, message, updatedAt string) error {
 		Updates(map[string]any{"status": "failed", "error_message": message, "updated_at": updatedAt}).Error
 }
 
+func CountRunningCanvasComposeJobs(userID string) (int64, error) {
+	db, err := DB()
+	if err != nil {
+		return 0, err
+	}
+	var count int64
+	err = db.Model(&model.CanvasComposeJob{}).Where("user_id = ? AND status = ?", userID, "running").Count(&count).Error
+	return count, err
+}
+
+func CountUserCanvasComposeJobsSince(userID, since string) (int64, error) {
+	db, err := DB()
+	if err != nil {
+		return 0, err
+	}
+	var count int64
+	err = db.Model(&model.CanvasComposeJob{}).Where("user_id = ? AND created_at >= ?", userID, since).Count(&count).Error
+	return count, err
+}
+
+func FailStaleUserCanvasComposeJobs(userID, before, message, updatedAt string) error {
+	db, err := DB()
+	if err != nil {
+		return err
+	}
+	return db.Model(&model.CanvasComposeJob{}).
+		Where("user_id = ? AND status = ? AND created_at < ?", userID, "running", before).
+		Updates(map[string]any{"status": "failed", "error_message": message, "updated_at": updatedAt}).Error
+}
+
 func PruneUserCanvasComposeJobs(userID, before string) error {
 	db, err := DB()
 	if err != nil {

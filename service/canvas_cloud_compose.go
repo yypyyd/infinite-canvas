@@ -541,12 +541,12 @@ func shotstackSubtitleClips(clip CanvasComposeClip, cursor, clipDuration, voiceD
 					"color":   "#000000",
 					"opacity": 0.55,
 				},
-				"align":  map[string]any{"horizontal": "center", "vertical": "bottom"},
-				"width":  int(float64(outW) * 0.86),
-				"height": height,
+				"align": map[string]any{"horizontal": "center", "vertical": "bottom"},
 			},
 			"start":    cursor + cue.startSec,
 			"length":   cue.endSec - cue.startSec,
+			"width":    int(float64(outW) * 0.86),
+			"height":   height,
 			"position": "bottom",
 			"offset":   map[string]any{"y": offsetY},
 		})
@@ -606,10 +606,10 @@ func buildShotstackEdit(spec CanvasComposeSpec, media cloudComposeMedia, outW, o
 		if spec.Transition == "fade" && duration >= 1.5 && len(spec.Clips) > 1 {
 			transition := map[string]any{}
 			if i > 0 {
-				transition["in"] = "fadeFast"
+				transition["in"] = "fade"
 			}
 			if i < len(spec.Clips)-1 {
-				transition["out"] = "fadeFast"
+				transition["out"] = "fade"
 			}
 			if len(transition) > 0 {
 				visual["transition"] = transition
@@ -1065,14 +1065,14 @@ func composeCanvasVideoViaMCP(ctx context.Context, user model.AuthUser, taskID s
 			return CanvasComposeResult{}, safeMessageError{message: "云端渲染已完成但未返回成片地址"}
 		}
 	}
-	downloadCtx, cancelDownload := context.WithTimeout(context.Background(), cloudComposeDownloadTimeout)
+	downloadCtx, cancelDownload := context.WithTimeout(ctx, cloudComposeDownloadTimeout)
 	defer cancelDownload()
 	path, size, err := downloadCloudComposeVideo(downloadCtx, videoURL)
 	if err != nil {
 		return CanvasComposeResult{}, err
 	}
 	defer os.Remove(path)
-	probeCtx, cancelProbe := context.WithTimeout(context.Background(), 30*time.Second)
+	probeCtx, cancelProbe := context.WithTimeout(ctx, 30*time.Second)
 	info, probeErr := probeFFmpegMedia(probeCtx, path)
 	cancelProbe()
 	if probeErr != nil || info.duration <= 0 {
@@ -1081,7 +1081,7 @@ func composeCanvasVideoViaMCP(ctx context.Context, user model.AuthUser, taskID s
 	if state.DurationSec <= 0 {
 		state.DurationSec = info.duration
 	}
-	archiveCtx, cancelArchive := context.WithTimeout(context.Background(), cloudComposeArchiveTimeout)
+	archiveCtx, cancelArchive := context.WithTimeout(ctx, cloudComposeArchiveTimeout)
 	defer cancelArchive()
 	file, err := os.Open(path)
 	if err != nil {

@@ -220,7 +220,7 @@ func mcpSignalHasMediaGeneration(signal string) bool {
 	tokens := strings.Fields(signal)
 	isMedia := func(token string) bool {
 		switch token {
-		case "image", "images", "video", "videos", "photo", "photos":
+		case "image", "images", "photo", "photos", "video", "videos", "reel", "reels", "movie", "movies", "film", "films", "animation", "animations", "slideshow", "slideshows", "asset", "assets":
 			return true
 		default:
 			return false
@@ -272,19 +272,27 @@ func mcpSignalHasMediaGeneration(signal string) bool {
 	return false
 }
 
-func mcpToolBlockedReason(name, title string) string {
-	raw := strings.ToLower(strings.TrimSpace(name + " " + title))
-	for _, phrase := range []string{"生成图片", "生成图像", "生成视频", "文生图", "文生视频", "图生视频", "图片生成", "视频生成"} {
-		if index := strings.Index(raw, phrase); index >= 0 {
+func mcpToolBlockedReason(name, title, description string) string {
+	raw := strings.ToLower(strings.TrimSpace(name + " " + title + " " + description))
+	blockedReason := "图片与视频生成仅支持平台内置渠道，该 MCP 工具不能启用"
+	for _, phrase := range []string{"生成图片", "生成图像", "生成视频", "生成影片", "生成短片", "生成动画", "生成电影", "文生图", "文生视频", "图生视频", "图片生成", "视频生成", "制作视频", "短片生成", "影片生成", "动画生成", "ai 视频", "ai视频"} {
+		offset := 0
+		for {
+			index := strings.Index(raw[offset:], phrase)
+			if index < 0 {
+				break
+			}
+			index += offset
 			tail := strings.TrimSpace(raw[index+len(phrase):])
+			offset = index + len(phrase)
 			if strings.HasPrefix(tail, "脚本") || strings.HasPrefix(tail, "提示词") {
 				continue
 			}
-			return "图片与视频生成仅支持平台内置渠道，该 MCP 工具不能启用"
+			return blockedReason
 		}
 	}
-	if mcpSignalHasMediaGeneration(normalizeMCPToolSignal(name + " " + title)) {
-		return "图片与视频生成仅支持平台内置渠道，该 MCP 工具不能启用"
+	if mcpSignalHasMediaGeneration(normalizeMCPToolSignal(name + " " + title + " " + description)) {
+		return blockedReason
 	}
 	return ""
 }
@@ -306,7 +314,7 @@ func mcpToolFromSDK(tool *mcp.Tool) (model.UserMCPTool, bool) {
 	if name == "" {
 		return model.UserMCPTool{}, false
 	}
-	reason := mcpToolBlockedReason(name, tool.Title)
+	reason := mcpToolBlockedReason(name, tool.Title, tool.Description)
 	item := model.UserMCPTool{
 		Name:          truncateMCPText(name, 128),
 		Title:         truncateMCPText(tool.Title, 128),
@@ -569,7 +577,7 @@ func mergeDiscoveredMCPTools(fresh, existing []model.UserMCPTool) []model.UserMC
 		return []model.UserMCPTool{}
 	}
 	for i := range fresh {
-		if reason := mcpToolBlockedReason(fresh[i].Name, fresh[i].Title); reason != "" {
+		if reason := mcpToolBlockedReason(fresh[i].Name, fresh[i].Title, fresh[i].Description); reason != "" {
 			fresh[i].Blocked = true
 			fresh[i].BlockedReason = reason
 			fresh[i].Enabled = false
@@ -587,7 +595,7 @@ func normalizeUserMCPServerForResponse(item model.UserMCPServer) model.UserMCPSe
 		item.Tools = []model.UserMCPTool{}
 	}
 	for i := range item.Tools {
-		reason := mcpToolBlockedReason(item.Tools[i].Name, item.Tools[i].Title)
+		reason := mcpToolBlockedReason(item.Tools[i].Name, item.Tools[i].Title, item.Tools[i].Description)
 		item.Tools[i].Blocked = reason != ""
 		item.Tools[i].BlockedReason = reason
 		if reason != "" {
@@ -885,7 +893,7 @@ func UpdateUserMCPTools(ctx context.Context, user model.AuthUser, id string, inp
 		if !ok {
 			return model.UserMCPServer{}, safeMessageError{message: fmt.Sprintf("MCP 工具「%s」不存在，请先刷新工具列表", toolName)}
 		}
-		reason := mcpToolBlockedReason(item.Tools[index].Name, item.Tools[index].Title)
+		reason := mcpToolBlockedReason(item.Tools[index].Name, item.Tools[index].Title, item.Tools[index].Description)
 		item.Tools[index].Blocked = reason != ""
 		item.Tools[index].BlockedReason = reason
 		if toggle.Enabled && reason != "" {

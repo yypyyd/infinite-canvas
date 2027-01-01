@@ -136,6 +136,12 @@ func TestBuildCloudComposePayloads(t *testing.T) {
 	if asset["stroke"].(map[string]any)["color"] != "#000000" || asset["shadow"].(map[string]any)["blur"] != 6 {
 		t.Fatalf("unexpected Shotstack subtitle stroke/shadow: %#v", asset)
 	}
+	if _, exists := asset["width"]; exists {
+		t.Fatalf("Shotstack rich-text width/height must be clip-level, not asset-level: %#v", asset)
+	}
+	if firstSubtitle["width"].(int) <= 0 || firstSubtitle["height"].(int) <= 0 {
+		t.Fatalf("Shotstack subtitle clip needs bounding box dimensions: %#v", firstSubtitle)
+	}
 	fonts, ok := timeline["fonts"].([]map[string]any)
 	if !ok || len(fonts) != 1 || fonts[0]["src"] != cloudShotstackFontSource {
 		t.Fatalf("expected timeline.fonts to register Noto Sans SC: %#v", timeline["fonts"])
@@ -165,7 +171,7 @@ func TestBuildCloudComposePayloads(t *testing.T) {
 		t.Fatalf("unexpected Shotstack video clip: %#v", firstVisualClip)
 	}
 	firstTransition := firstVisualClip["transition"].(map[string]any)
-	if firstTransition["out"] != "fadeFast" || firstTransition["in"] != nil {
+	if firstTransition["out"] != "fade" || firstTransition["in"] != nil {
 		t.Fatalf("unexpected first Shotstack transition: %#v", firstTransition)
 	}
 	secondVisual := visualClips[1]
@@ -175,7 +181,7 @@ func TestBuildCloudComposePayloads(t *testing.T) {
 	if _, exists := secondVisual["asset"].(map[string]any)["effect"]; exists {
 		t.Fatalf("Shotstack effect must be clip-level: %#v", secondVisual)
 	}
-	if secondVisual["transition"].(map[string]any)["in"] != "fadeFast" || secondVisual["transition"].(map[string]any)["out"] != nil {
+	if secondVisual["transition"].(map[string]any)["in"] != "fade" || secondVisual["transition"].(map[string]any)["out"] != nil {
 		t.Fatalf("unexpected last Shotstack transition: %#v", secondVisual["transition"])
 	}
 }
@@ -530,6 +536,12 @@ func TestCanvasComposeJobRepositoryLifecycle(t *testing.T) {
 	failedJob := model.CanvasComposeJob{ID: "ccj_failed_" + suffix, UserID: userID, OrganizationID: "org_test", Status: "running", CreatedAt: timestamp, UpdatedAt: timestamp}
 	if err := repository.CreateCanvasComposeJob(failedJob); err != nil {
 		t.Fatalf("create failed job: %v", err)
+	}
+	if count, err := repository.CountRunningCanvasComposeJobs(userID); err != nil || count != 1 {
+		t.Fatalf("expected 1 running job, got %d err=%v", count, err)
+	}
+	if count, err := repository.CountUserCanvasComposeJobsSince(userID, "1999-01-01T00:00:00Z"); err != nil || count != 2 {
+		t.Fatalf("expected 2 recent user jobs, got %d err=%v", count, err)
 	}
 	StartCanvasComposeJobRecovery()
 	state, err = GetCanvasComposeJob(user, failedJob.ID)

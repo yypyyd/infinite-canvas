@@ -73,9 +73,12 @@ func TestMCPToolBlockedReasonAllowsEditingAndScriptTools(t *testing.T) {
 		"generateImage",
 		"video_generation",
 		"生成视频",
+		"create_reel",
+		"generate_asset",
+		"create_video_with_studio",
 	}
 	for _, name := range blocked {
-		if reason := mcpToolBlockedReason(name, ""); reason == "" {
+		if reason := mcpToolBlockedReason(name, "", ""); reason == "" {
 			t.Fatalf("expected tool %q to be blocked", name)
 		}
 	}
@@ -87,14 +90,30 @@ func TestMCPToolBlockedReasonAllowsEditingAndScriptTools(t *testing.T) {
 		"generate_video_script",
 		"create_image_prompt",
 		"generate_video_script_中文",
+		"get_render_status",
+		"check_status",
+		"preview_video",
+		"media_upload",
+		"upload_asset",
+		"create_template",
+		"estimate_credits",
 	}
 	for _, name := range allowed {
-		if reason := mcpToolBlockedReason(name, ""); reason != "" {
+		if reason := mcpToolBlockedReason(name, "", ""); reason != "" {
 			t.Fatalf("expected tool %q to remain available, got %q", name, reason)
 		}
 	}
-	if reason := mcpToolBlockedReason("video_helper", "用于生成视频"); reason == "" {
+	if reason := mcpToolBlockedReason("video_helper", "用于生成视频", ""); reason == "" {
 		t.Fatal("expected Chinese title describing video generation to be blocked")
+	}
+	if reason := mcpToolBlockedReason("create_reel", "Create reel", "Make a short narrated video from an idea or script."); reason == "" {
+		t.Fatal("expected JSON2Video create_reel to be blocked")
+	}
+	if reason := mcpToolBlockedReason("render_video", "Render video", "Render a video, image, or audio file from a JSON specification."); reason != "" {
+		t.Fatalf("render_video must stay available for cloud compose, got %q", reason)
+	}
+	if reason := mcpToolBlockedReason("create_template", "Create template", "Create a reusable template for video rendering."); reason != "" {
+		t.Fatalf("template creation must not be mistaken for AI video generation, got %q", reason)
 	}
 }
 

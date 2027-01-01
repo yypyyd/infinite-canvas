@@ -139,7 +139,10 @@ export function TextProviderSection() {
 
                 <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-border bg-muted/40 px-4 py-3 text-xs leading-5 text-muted-foreground">
                     <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
-                    <div>你的 API Key 仅在服务端使用 AES-256-GCM 加密保存，不写入浏览器本地存储，保存后不再回显明文。自有模型仅开放文本与音频 TTS，仅限当前账号使用；文本模型支持画布 Agent 与文本节点，音频模型支持 OpenAI 兼容 `/audio/speech` 语音配音。图片、视频生成固定使用平台内置渠道。</div>
+                    <div>
+                        <div>你的 API Key 仅在服务端使用 AES-256-GCM 加密保存，不写入浏览器本地存储，保存后不再回显明文。</div>
+                        <div className="mt-1">自有模型仅开放文本与音频 TTS（OpenAI 兼容 `/audio/speech`），图片和视频生成固定使用平台内置渠道。</div>
+                    </div>
                 </div>
 
                 <div className="mt-5">

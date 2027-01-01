@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -327,8 +328,141 @@ func mcpToolFromSDK(tool *mcp.Tool) (model.UserMCPTool, bool) {
 	return item, true
 }
 
+const maxUserMCPToolSchemaBytes = 12000
+
+func sanitizeMCPInputSchemaValue(value any, descriptionLimit int) any {
+	switch item := value.(type) {
+	case map[string]any:
+		return sanitizeMCPInputSchemaNode(item, descriptionLimit)
+	case []any:
+		out := make([]any, len(item))
+		for i := range item {
+			out[i] = sanitizeMCPInputSchemaValue(item[i], descriptionLimit)
+		}
+		return out
+	default:
+		return value
+	}
+}
+
+func sanitizeMCPInputSchemaNode(node map[string]any, descriptionLimit int) map[string]any {
+	out := make(map[string]any, len(node))
+	for key, value := range node {
+		switch key {
+		case "$schema", "examples", "example", "$comment", "title", "default":
+			continue
+		case "description":
+			if text, ok := value.(string); ok && descriptionLimit > 0 {
+				out[key] = truncateMCPText(text, descriptionLimit)
+			}
+		case "properties", "patternProperties", "$defs", "definitions":
+			collection, ok := value.(map[string]any)
+			if !ok {
+				continue
+			}
+			cleaned := make(map[string]any, len(collection))
+			for name, child := range collection {
+				cleaned[name] = sanitizeMCPInputSchemaValue(child, descriptionLimit)
+			}
+			out[key] = cleaned
+		case "enum", "const", "required", "type", "format", "pattern", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+			"minLength", "maxLength", "minItems", "maxItems", "uniqueItems", "multipleOf", "minProperties", "maxProperties", "readOnly", "writeOnly", "nullable", "deprecated":
+			out[key] = value
+		default:
+			if strings.HasPrefix(key, "x-") {
+				continue
+			}
+			switch value.(type) {
+			case map[string]any, []any:
+				out[key] = sanitizeMCPInputSchemaValue(value, descriptionLimit)
+			default:
+				out[key] = value
+			}
+		}
+	}
+	return out
+}
+
+func summarizeMCPInputSchema(schema map[string]any) map[string]any {
+	summary := map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": true}
+	if required, ok := schema["required"].([]any); ok && len(required) > 0 {
+		summary["required"] = required
+	}
+	properties, _ := schema["properties"].(map[string]any)
+	if len(properties) == 0 {
+		return summary
+	}
+	names := make([]string, 0, len(properties))
+	for name := range properties {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	summaryProps := make(map[string]any, len(names))
+	for _, name := range names {
+		item := map[string]any{}
+		node, _ := properties[name].(map[string]any)
+		if typ, ok := node["type"].(string); ok && typ != "" {
+			item["type"] = typ
+			if typ == "object" {
+				item["additionalProperties"] = true
+			}
+		}
+		if description, ok := node["description"].(string); ok && strings.TrimSpace(description) != "" {
+			text := truncateMCPText(description, 100)
+			if children, ok := node["properties"].(map[string]any); ok && len(children) > 0 {
+				childNames := make([]string, 0, len(children))
+				for childName := range children {
+					childNames = append(childNames, childName)
+				}
+				sort.Strings(childNames)
+				text = truncateMCPText(text+"（字段："+strings.Join(childNames, "、")+"）", 200)
+			}
+			item["description"] = text
+		}
+		summaryProps[name] = item
+	}
+	summary["properties"] = summaryProps
+	return summary
+}
+
+func finalizeMCPInputSchema(schema map[string]any) string {
+	if typ, _ := schema["type"].(string); typ == "" {
+		schema["type"] = "object"
+	}
+	if typ, _ := schema["type"].(string); typ != "object" {
+		return `{"type":"object","properties":{},"additionalProperties":true}`
+	}
+	delete(schema, "$schema")
+	encoded, err := json.Marshal(schema)
+	if err != nil {
+		return `{"type":"object","properties":{},"additionalProperties":true}`
+	}
+	if len(encoded) <= maxUserMCPToolSchemaBytes {
+		compacted := sanitizeMCPInputSchemaNode(schema, 180)
+		if compactedEncoded, compactErr := json.Marshal(compacted); compactErr == nil && len(compactedEncoded) <= maxUserMCPToolSchemaBytes {
+			return string(compactedEncoded)
+		}
+	}
+	compacted := sanitizeMCPInputSchemaNode(schema, 160)
+	if compactedEncoded, compactErr := json.Marshal(compacted); compactErr == nil && len(compactedEncoded) <= maxUserMCPToolSchemaBytes {
+		return string(compactedEncoded)
+	}
+	stripped := sanitizeMCPInputSchemaNode(schema, 0)
+	if strippedEncoded, stripErr := json.Marshal(stripped); stripErr == nil && len(strippedEncoded) <= maxUserMCPToolSchemaBytes {
+		return string(strippedEncoded)
+	}
+	summary := summarizeMCPInputSchema(schema)
+	if summaryEncoded, summaryErr := json.Marshal(summary); summaryErr == nil && len(summaryEncoded) <= maxUserMCPToolSchemaBytes {
+		return string(summaryEncoded)
+	}
+	if compacted, compactErr := json.Marshal(sanitizeMCPInputSchemaNode(summary, 0)); compactErr == nil && len(compacted) <= maxUserMCPToolSchemaBytes {
+		return string(compacted)
+	}
+	return `{"type":"object","properties":{},"additionalProperties":true}`
+}
+
 func normalizeMCPToolInputSchema(raw any) string {
-	fallback := `{"type":"object","properties":{}}`
+	fallback := `{"type":"object","properties":{},"additionalProperties":true}`
 	encoded, err := json.Marshal(raw)
 	if err != nil {
 		return fallback
@@ -337,13 +471,7 @@ func normalizeMCPToolInputSchema(raw any) string {
 	if err := json.Unmarshal(encoded, &schema); err != nil || schema == nil {
 		return fallback
 	}
-	if typ, _ := schema["type"].(string); typ == "" {
-		schema["type"] = "object"
-	}
-	if len(encoded) > 4000 {
-		return fallback
-	}
-	return strings.TrimSpace(string(encoded))
+	return finalizeMCPInputSchema(schema)
 }
 
 func mcpDiscoveryError(ctx context.Context, err error, action string) error {
@@ -558,7 +686,10 @@ func SaveUserMCPServer(ctx context.Context, user model.AuthUser, input SaveUserM
 			}
 			hint = userMCPCredentialHint(authType, credential)
 		} else {
-			if normalizeUserMCPAuthType(existing.AuthType) != authType {
+			if endpoint != existing.Endpoint {
+				return model.UserMCPServer{}, safeMessageError{message: "修改 MCP 服务地址后请重新填写鉴权凭据"}
+			}
+			if normalizeUserMCPAuthType(existing.AuthType) != authType || authHeader != existing.AuthHeader {
 				return model.UserMCPServer{}, safeMessageError{message: "修改鉴权方式时请重新填写凭据"}
 			}
 			decrypted, decryptErr := decryptUserProviderAPIKey(user.ID, existing.CredentialEncrypted)
@@ -665,7 +796,10 @@ func TestUserMCPServer(ctx context.Context, user model.AuthUser, input TestUserM
 		if !exists {
 			return MCPDiscoveryResult{}, safeMessageError{message: "MCP 服务配置不存在"}
 		}
-		if normalizeUserMCPAuthType(existing.AuthType) != authType {
+		if endpoint != existing.Endpoint {
+			return MCPDiscoveryResult{}, safeMessageError{message: "修改 MCP 服务地址后请重新填写鉴权凭据"}
+		}
+		if normalizeUserMCPAuthType(existing.AuthType) != authType || authHeader != existing.AuthHeader {
 			return MCPDiscoveryResult{}, safeMessageError{message: "修改鉴权方式时请重新填写凭据"}
 		}
 		decrypted, decryptErr := decryptUserProviderAPIKey(user.ID, existing.CredentialEncrypted)

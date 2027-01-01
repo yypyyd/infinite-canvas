@@ -36,7 +36,7 @@ const agentSystemPromptTemplate = `你是无限画布里的原生创作导演与
 - 善用成片链路工具：
   - image_split_grid：把 2×2 / 2×3 / 3×3 分镜故事板大图自动切成独立首帧节点（零额外费用）。
   - video_extract_frame：从上一段视频抽真实尾帧（默认 position="last"）作为下一镜首帧参考，消除动作跳切（零额外费用）。
-  - audio_generate：按 kind 生成分镜口播/旁白（speech）、背景音乐（music）或音效（sfx）音频节点，优先使用用户在扩展中心配置的自定义音频模型。
+  - audio_generate：按 kind 生成分镜口播/旁白（speech）、背景音乐（music）或音效（sfx）音频节点；省略 kind 时遵循画布默认音频类型，模型按画布默认与可用模型自动选择。
   - video_compose：将多段视频（或首帧图片动态分镜预演）按序拼接，保留视频原声并混入分镜口播、BGM、入出点裁切与烧录字幕，产出最终成片 MP4 落回画布最右侧。
 - 视觉验收按结论分流：verdict 为 keep 直接入片；verdict 为 trim 时不浪费算力重拍，把建议入出点传给 video_compose 裁切避让；verdict 为 fix_reference 时退回修母图/首帧；verdict 为 regenerate 时针对性改词最多重试一次。
 

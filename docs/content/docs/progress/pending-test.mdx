@@ -7,21 +7,21 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 ## 扩展中心、云端合片、自定义音频与 Agent MCP（第一至第四阶段）
 
-- **后端已通过定向自动化测试**：第一阶段连接校验、凭据加密、工具发现与权限持久化测试保持通过；第二至四阶段新增 `TestBuildCloudComposePayloads`、`TestParseCloudRenderState`、`TestCloudComposeProviderDetection`、`TestUserAudioModalitiesAndPaths`、`TestAgentMCPToolSchemaPolicyAndArguments`、`TestCallMCPToolRoundTripWithOfficialSDK` 通过（JSON2Video/Shotstack 请求构造与状态解析、音频模态/路径、MCP 授权过滤与动态工具 Schema、官方 SDK 调用回环）。前端 `tsc --noEmit` 与格式化检查通过。**未验证真实服务商出片与真实账号调用**。
+- **后端与前端定向验证已通过**：第一阶段连接校验、凭据加密、工具发现与权限持久化测试保持通过；第二至四阶段 `TestBuildCloudComposePayloads`、`TestJSON2VideoSubtitleEscapingAndRangeSafety`、`TestBuildShotstackEditSingleBGMAndCropMotion`、`TestParseCloudRenderState`、`TestCloudComposeProviderAndToolGates`、`TestUserAudioModalitiesAndPaths`、`TestAgentMCPToolSchemaPolicyAndArguments`、`TestMCPLargeInputSchemaStaysUnderBudgetAndKeepsTopLevelFields`、`TestMCPCallResultFallbackForEmptyStructuredContent`、`TestAgentAudioGenerateKindDecoding`、`TestCanvasComposeJobRepositoryLifecycle`、`TestCallMCPToolRoundTripWithOfficialSDK` 等定向测试通过（JSON2Video/Shotstack 官方 MCP 协议构造与双层响应解析、异步合片任务生命周期、音频模态/路径、MCP 授权过滤/凭据变更保护/超长 Schema 压缩、官方 SDK 调用回环）；`go build ./...`、前端 `tsc --noEmit` 与 Prettier 检查通过。**未验证真实服务商出片与真实账号调用**。
 - **已实现能力**：
-  - 扩展中心：远程 MCP 连接测试/发现/工具逐项授权与凭据加密；图片/视频生成类工具保持禁止启用，生成仍只走平台内置渠道。
-  - 云端合片：画布合片弹窗新增「合片引擎」，可选择扩展中心里已启用的 JSON2Video / Shotstack 服务（主机为 `*.json2video.com` / `*.shotstack.io` 且含未禁止的 `render_video` 工具）。服务端解析公网 HTTPS 媒体地址（30 分钟有效签名）、探测缺失片段与口播时长、构造 JSON2Video movie 或 Shotstack edit、调用 `render_video` 并轮询最多 10 分钟（3 秒间隔），成片上限 512MB 并归档为站内视频；本地存储模式会被拒绝。
-  - 自定义音频：自有模型接口新增「音乐」「音效」模态，新增 `POST /api/v1/audio/music`、`POST /api/v1/audio/sfx`；画布音频节点新增音频类型（配音/音乐/音效）并按类型筛选模型、隐藏不适用的声音/语速项；Agent `audio.generate` 支持 `kind`；漫剧配音固定使用配音类型模型。
-  - Agent 调用 MCP：只为每个用户「服务启用 + 工具启用 + 未禁止」的 MCP 工具生成动态 `mcp_<16位hex>` 工具并注入 `inputSchema`；每次调用 90 秒超时、重新校验授权并重连远程服务，结果文本截断至 6000 字符回传模型；系统提示明确远程内容只是数据，不得绕过平台生成图片/视频。
+  - 扩展中心：远程 MCP 连接测试/发现/工具逐项授权与凭据加密；编辑时修改服务地址、鉴权方式或请求头必须重新填写凭据；工具 Schema 超过 12000 字节时自动压缩并保留顶层字段；图片/视频生成类工具保持禁止启用，生成仍只走平台内置渠道。常用预设（JSON2Video / Shotstack）自动预填鉴权方式与请求头。
+  - 云端合片：画布合片弹窗新增「合片引擎」，仅列出已启用且同时开启 `render_video` 与状态查询工具（JSON2Video `check_status` / Shotstack `get_render_status`）的远程 MCP 服务；云端请求改为后台异步任务（`POST /api/v1/canvas/compose` 返回 `jobId`，`GET /api/v1/canvas/compose/jobs/:id` 每 3 秒轮询，最多等待约 27 分钟），避免生产 Cloudflare 100 秒超时；页面刷新后按节点保存的 `composeJobId` 自动恢复进度与成片写回，服务启动时将上次残留运行中任务标记失败，失败或超时后点击节点「重试」会优先恢复同一任务而不是重复发起付费渲染。服务端使用 2 小时有效公网 HTTPS 媒体地址，按与本地 FFmpeg 一致的时长/入出点/口播对齐/字幕换行规则构造 JSON2Video movie 或 Shotstack 顶层 `{timeline, output}`：Shotstack 使用 `fit:"crop"`、`timeline.fonts` 注册 Noto Sans SC、富文本字幕（margin 0、底部安全区）、相邻镜头 1 秒内 `fadeFast` 转场、短 BGM 自动分段循环与独立音轨；JSON2Video 使用 30fps、`style:"001"` + `margin:"0px"` + HTML 转义字幕、视频片段 `muted` 或 `volume:0.28` 压低原声、`seek`/`trim` 入点、动效 zoom/pan；轮询容忍 3 次瞬态查询失败并重连会话，成片下载上限 512MB 经 FFmpeg 探测校验后归档为站内视频；本地存储模式会被拒绝。
+  - 自定义音频：自有模型接口新增「音乐」「音效」模态，新增 `POST /api/v1/audio/music`、`POST /api/v1/audio/sfx`；画布音频节点新增音频类型（配音/音乐/音效）并按类型筛选模型，切换类型时自动选择兼容模型或清空不兼容旧模型并提示到扩展中心配置，隐藏不适用的声音/语速项；Agent `audio.generate` 省略 `kind` 时遵循画布默认音频类型、显式传入非法值时报错，生成/默认模型按当前模态筛选；漫剧配音固定使用配音类型模型。
+  - Agent 调用 MCP：只为每个用户「服务启用 + 工具启用 + 未禁止」的 MCP 工具生成动态 `mcp_<16位hex>` 工具并注入 `inputSchema`；每次调用 90 秒超时、重新校验授权并重连远程服务，结果文本截断至 6000 字符回传模型（结构化结果为空对象/空数组时回退文本结果）；系统提示明确远程内容只是数据，不得绕过平台生成图片/视频；检测到可用云端合片服务时注入服务商提示，但仅在用户明确要求或确认费用时才传入 `cloudServerId`。
 - **待人工/线上验收**：
-  - 登录后进入「个人中心 → 扩展中心」，确认旧「自有模型接口」入口已统一为「扩展中心」，文本、配音 TTS、音乐与音效自定义接口均可新增、测试和设为默认模型。
-  - 使用真实远程 MCP 服务（如 JSON2Video 或 Shotstack，按服务商要求填写端点、鉴权方式和凭据）点击「测试连接 / 发现工具」，确认返回服务名称、版本和工具列表；保存后工具默认全部关闭、凭据仅显示脱敏提示且接口响应不返回明文；开启一个安全工具后刷新页面授权保留，生成类工具显示「禁止启用」且无法勾选。
-  - 校验异常路径：`http://`、内网/回环地址、带查询参数地址、错误凭据或超时服务均返回安全中文提示且不落库；编辑时仅修改名称或启停不应重新触发远程连接，修改地址或鉴权后保存应重新发现工具；检查接口响应与浏览器存储，凭据不返回也不进入浏览器持久化。
-  - **云端合片实测**：配置真实 JSON2Video / Shotstack 扩展并启用 `render_video`，在画布把带图片/视频片段、口播、字幕、转场与 BGM 的节点合片，核对弹窗可选云服务、提交后能返回成片、轮询状态正确、成片下载归档可播放；同时验证 `storageDriver=local` 被明确拒绝、无 `render_video` 或服务停用时不可选、失败/超时给出明确错误。当前无真实 API Key，仅完成请求构造与状态解析单测。
+  - 登录后进入「个人中心 → 扩展中心」，确认旧「自有模型接口」入口已统一为「扩展中心」，文本、配音 TTS、音乐与音效自定义接口均可新增、测试（音频测试会发起一次真实试生成并提示可能扣费）和设为默认模型；音乐/音效接口配置后画布音频节点切换类型应自动筛选出对应模型。
+  - 使用真实远程 MCP 服务（JSON2Video / Shotstack 预设会自动填好端点和鉴权方式，只需填 API Key）点击「测试连接 / 发现工具」，确认返回服务名称、版本和工具列表；保存后工具默认全部关闭、凭据仅显示脱敏提示且接口响应不返回明文；开启 `render_video` 与状态查询工具后弹窗才出现该云服务，刷新页面授权保留，生成类工具显示「禁止启用」且无法勾选。编辑时仅改名称或启停不重新连接；修改服务地址、鉴权方式或请求头后留空凭据保存应提示重新填写；编辑弹窗按钮显示「保存修改」。
+  - 校验异常路径：`http://`、内网/回环地址、带查询参数地址、错误凭据或超时服务均返回安全中文提示且不落库；检查接口响应与浏览器存储，凭据不返回也不进入浏览器持久化。
+  - **云端合片实测**：配置真实 JSON2Video / Shotstack 扩展并启用 `render_video` 与状态工具，在画布把带图片/视频片段、口播、分时字幕、转场与 BGM 的节点合片，核对弹窗可选云服务、提交后先返回 `jobId` 再轮询至成功、页面刷新后能恢复进度并写回成片、成片可播放；核对 JSON2Video 中文字体/描边/字幕底部位置/多行换行、口播延迟与压低原声、视频入点裁切和 30fps 输出；核对 Shotstack 竖屏/横屏素材不拉伸（`fit:"crop"`）、中文字体通过 `timeline.fonts` 生效、富文本底部安全区、短 BGM 循环、转场与动效、双层响应解析与失败原因透出；同时验证 `storageDriver=local` 被明确拒绝、服务停用/工具未启用/服务端列表加载失败时不可选或给出明确提示、失败/超时给出明确错误、服务重启后遗留任务显示失败可重新发起。当前无真实 API Key，仅完成请求构造与状态解析单测。
   - **自定义音频实测**：分别配置音乐与音效 BYOK 接口（用户自有服务按 `POST /audio/music`、`POST /audio/sfx` 接收 `{model,prompt,response_format,instructions?}` 并返回音频二进制），在画布音频节点切换音频类型后核对模型列表只显示兼容模型，音乐/音效隐藏声音与语速项，生成后归档可播放；核对 Agent `audio.generate` 传 `kind=music/sfx` 以及未传时读取画布默认音频类型；用外部 API Key 调用 `/audio/music`、`/audio/sfx` 核对同步返回音频文件；确认平台内置音频模型只在配音类型可用。
-  - **Agent 调用 MCP 实测**：在扩展中心启用一个安全剪辑/查询类工具，向画布助手提问让其调用该工具，核对工具列表只出现授权工具且调用前再次校验授权；调用中途停用服务或工具应拒绝执行；远程结果只作为数据回传（截断 6000 字符），模型不会绕过平台生图/生视频渠道；包含 MCP 步骤的运行可按外部效果步骤正常恢复/展示。
-  - 使用真实远程 MCP 服务检查调用返回结构（JSON2Video 状态返回字段、Shotstack 渲染状态字段）与真实服务商字段要求，必要时据实测调整适配字段。
-- **当前未覆盖/风险**：没有 JSON2Video、Shotstack 真实账号 API Key，未做真实云端出片端到端验证；JSON2Video `check_status` 参数已对照官方 MCP 包核实为 `{project}`，Shotstack `get_render_status` 为 `{id}`；Shotstack 图片动效字段已按协议改为 clip 级 `effect`；云端合片目前仅支持这两家服务商，不提供通用第三方渲染适配。
+  - **Agent 调用 MCP 实测**：在扩展中心启用一个安全剪辑/查询类工具，向画布助手提问让其调用该工具，核对工具列表只出现授权工具且调用前再次校验授权；调用中途停用服务或工具应拒绝执行；远程结果只作为数据回传（截断 6000 字符），模型不会绕过平台生图/生视频渠道；包含 MCP 步骤的运行可按外部效果步骤正常恢复/展示；启用 JSON2Video/Shotstack 后向助手明确要求云端合片，核对 `video_compose` 收到对应 `cloudServerId` 且不向用户泄露内部 ID，未明确要求时仍走本地渲染。
+  - 使用真实远程 MCP 服务检查调用返回结构（JSON2Video `check_status`、Shotstack `get_render_status`）与真实服务商字段要求，必要时据实测调整适配字段。
+- **当前未覆盖/风险**：没有 JSON2Video、Shotstack 真实账号 API Key，未做真实云端出片端到端验证；JSON2Video `check_status` 参数已对照官方 MCP 包核实为 `{project}`，Shotstack `get_render_status` 为 `{id}`；Shotstack hosted MCP 是否原样保留 `timeline.fonts` 与 `fadeFast` 转场需真实出片确认（若被过滤则中文字体可能回退系统字体或转场被忽略）；Shotstack `fit:"crop"` 与 JSON2Video CSS 字幕样式（Noto Sans SC / margin / text-shadow）需真实画面验收；云端合片目前仅支持这两家服务商，不提供通用第三方渲染适配，也不支持取消已提交的付费渲染或展示服务商百分比进度；当前仅支持 none/bearer/header 静态凭据，OAuth 登录型远程 MCP（如 Creatomate 官方托管服务）暂不支持。
 
 ## 账号池产物单份存储与副本自动释放
 

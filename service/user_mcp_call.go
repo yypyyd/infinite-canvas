@@ -46,11 +46,24 @@ func callMCPTool(ctx context.Context, session *mcp.ClientSession, name string, a
 }
 
 // mcpCallResultText 把 MCP 工具结果压缩成模型或云渲染流程可读的文本，优先保留结构化结果。
+func mcpStructuredContentEmpty(value any) bool {
+	switch item := value.(type) {
+	case nil:
+		return true
+	case map[string]any:
+		return len(item) == 0
+	case []any:
+		return len(item) == 0
+	default:
+		return false
+	}
+}
+
 func mcpCallResultText(result *mcp.CallToolResult) string {
 	if result == nil {
 		return ""
 	}
-	if result.StructuredContent != nil {
+	if result.StructuredContent != nil && !mcpStructuredContentEmpty(result.StructuredContent) {
 		if encoded, err := json.Marshal(result.StructuredContent); err == nil && len(encoded) > 0 && string(encoded) != "null" {
 			return string(encoded)
 		}

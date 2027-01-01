@@ -114,7 +114,9 @@ export function McpServerSection() {
                 <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-start sm:justify-between">
                     <div>
                         <h2 className="text-lg font-semibold">远程 MCP 服务</h2>
-                        <p className="mt-1 text-sm text-muted-foreground">接入你自己的远程 MCP 服务，自动发现工具并按项授权。当前阶段用于连接管理和工具权限配置，后续由画布助手按授权范围调用。</p>
+                        <p className="mt-1 text-sm text-muted-foreground">
+                            接入你自己的远程 MCP 服务，自动发现工具并按项授权。已开启的工具可由画布助手在对话中调用；接入 JSON2Video 或 Shotstack 并开启渲染与状态查询工具后，也可直接在画布「合成成片」中使用云端合片。
+                        </p>
                     </div>
                     <Button type="primary" icon={<Plus className="size-4" />} disabled={items.length >= 10} onClick={openCreateModal}>
                         添加 MCP 服务
@@ -197,7 +199,7 @@ export function McpServerSection() {
                                         </div>
 
                                         <div className="mt-3 border-t border-border/70 pt-3">
-                                            <div className="mb-2 text-xs text-muted-foreground">工具权限（仅开启的工具可供后续助手调用；新发现工具默认关闭）</div>
+                                            <div className="mb-2 text-xs text-muted-foreground">工具权限（仅开启的工具可被画布助手调用；云端合片还需开启 render_video 及对应状态查询工具；刷新后新增工具默认关闭）</div>
                                             {tools.length ? (
                                                 <div className="thin-scrollbar grid max-h-72 gap-2 overflow-y-auto pr-1 md:grid-cols-2">
                                                     {tools.map((tool) => {

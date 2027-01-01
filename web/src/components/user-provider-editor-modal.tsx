@@ -177,7 +177,7 @@ export function UserProviderEditorModal({
             onCancel={onClose}
             footer={[
                 <Button key="test" icon={<PlugZap className="size-4" />} loading={testMutation.isPending} onClick={handleTest}>
-                    测试连接 / 拉取模型
+                    {modality === "text" ? "测试连接 / 拉取模型" : modality === "audio" ? "测试连接（试生成配音）" : "测试连接（试生成）"}
                 </Button>,
                 <Button key="cancel" onClick={onClose}>
                     取消
@@ -262,7 +262,7 @@ export function UserProviderEditorModal({
                 <Form.Item label="接口名称" name="name" rules={[{ required: true, message: "请填写接口名称" }]} className="mb-3">
                     <Input placeholder={modality === "audio" ? "例如：OpenAI TTS / 硅基流动语音" : modality === "music" ? "例如：我的音乐生成接口" : modality === "sfx" ? "例如：我的音效生成接口" : "例如：DeepSeek 官方 / 我的中转站"} maxLength={50} />
                 </Form.Item>
-                <Form.Item label="Base URL" name="baseUrl" rules={[{ required: true, message: "请填写 OpenAI 兼容接口地址" }]} extra={modalityHint} className="mb-3">
+                <Form.Item label="Base URL" name="baseUrl" rules={[{ required: true, message: "请填写接口地址" }]} extra={modalityHint} className="mb-3">
                     <Input placeholder="https://api.openai.com/v1" maxLength={512} />
                 </Form.Item>
                 <Form.Item
@@ -274,7 +274,13 @@ export function UserProviderEditorModal({
                 >
                     <Input.Password placeholder={editing ? "留空则保持原 API Key 不变" : "sk-..."} autoComplete="new-password" maxLength={512} />
                 </Form.Item>
-                <Form.Item label="可用模型 ID" name="models" rules={[{ required: true, message: "请至少填写或选择一个模型 ID" }]} extra="可手动输入模型 ID 后回车，或点击下方「测试连接 / 拉取模型」自动获取上游模型列表后勾选。" className="mb-3">
+                <Form.Item
+                    label="可用模型 ID"
+                    name="models"
+                    rules={[{ required: true, message: "请至少填写或选择一个模型 ID" }]}
+                    extra={modality === "text" ? "可手动输入模型 ID 后回车，或点击下方「测试连接 / 拉取模型」自动获取上游模型列表后勾选。" : "可手动输入模型 ID 后回车。音频接口一般不提供模型列表；点击测试连接会发起一次真实试生成，可能产生服务商费用。"}
+                    className="mb-3"
+                >
                     <Select
                         mode="tags"
                         tokenSeparators={[",", "，", "\n"]}

@@ -12,7 +12,17 @@ import { syncDramaShotFromCanvas } from "@/services/api/drama";
 import { fetchGenerationTaskRecovery } from "@/services/api/generation-task";
 import { requestAudioGeneration, storeGeneratedAudio } from "@/services/api/audio";
 import { isVideoPrompt, type Prompt } from "@/services/api/prompts";
-import { requestCanvasCompose, requestCanvasExtractFrame, requestVideoCreativeAnalysis, requestVideoGeneration, storeGeneratedVideo, type VideoCreativeMode } from "@/services/api/video";
+import {
+    requestCanvasCompose,
+    requestCanvasExtractFrame,
+    requestVideoCreativeAnalysis,
+    requestVideoGeneration,
+    storeGeneratedVideo,
+    waitCanvasComposeJob,
+    CanvasComposeJobError,
+    type CanvasComposeResponse,
+    type VideoCreativeMode,
+} from "@/services/api/video";
 import {
     GENERATION_HISTORY_CHANGED_EVENT,
     readCanvasImageGenerationResults,
@@ -575,6 +585,7 @@ function InfiniteCanvasPage() {
     const followedAgentRunRef = useRef<string | null>(null);
     const agentFollowSuppressedRef = useRef(false);
     const openedProjectIdRef = useRef<string | null>(null);
+    const resumedComposeJobKeysRef = useRef<Set<string>>(new Set());
 
     const startImageGenerationRecord = useCallback(
         async (prompt: string, generationConfig: AiConfig, imageCount: number) => {
@@ -3786,6 +3797,74 @@ function InfiniteCanvasPage() {
         [effectiveConfig, focusCanvasNodes, handleGenerateNode, isAiConfigReady, message, openConfigDialog, videoCreativeTarget?.nodeId],
     );
 
+    const updateComposeNode = useCallback(
+        (targetId: string, updater: (node: CanvasNodeData) => CanvasNodeData) => {
+            let changed = false;
+            const nextNodes = nodesRef.current.map((item) => {
+                if (item.id !== targetId) return item;
+                changed = true;
+                return updater(item);
+            });
+            if (!changed) return Promise.resolve();
+            nodesRef.current = nextNodes;
+            setNodes(nextNodes);
+            updateProject(projectId, { nodes: nextNodes });
+            return flushActiveWorkspaceChanges().catch(() => {});
+        },
+        [projectId, updateProject],
+    );
+
+    const applyComposedVideo = useCallback(
+        async (targetId: string, composed: CanvasComposeResponse, successText: string) => {
+            const target = nodesRef.current.find((item) => item.id === targetId);
+            if (!target) throw new Error("目标视频节点已删除或不在当前画布，云端成片暂未写回");
+            const stored = { ...(await storedMediaFile(composed.storageKey)), width: composed.width || target.metadata?.naturalWidth, height: composed.height || target.metadata?.naturalHeight, durationMs: composed.durationMs };
+            const nextSize = fitNodeSize(stored.width || 1280, stored.height || 720, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
+            const composeSources = [...new Set([...composed.spec.clips.flatMap((clip) => [clip.nodeId, ...(clip.voiceNodeId ? [clip.voiceNodeId] : [])]), ...(composed.spec.bgmNodeId ? [composed.spec.bgmNodeId] : [])])];
+            const nextNodes = nodesRef.current.map((item) =>
+                item.id === targetId
+                    ? {
+                          ...item,
+                          width: nextSize.width,
+                          height: nextSize.height,
+                          metadata: { ...item.metadata, ...videoMetadata(stored), errorDetails: undefined, composeSpec: composed.spec, composeJobId: undefined, sourceNodeIds: composeSources },
+                      }
+                    : item,
+            );
+            const sourceSet = new Set(composeSources);
+            const baseConnections = connectionsRef.current.filter((connection) => connection.toNodeId !== targetId || sourceSet.has(connection.fromNodeId));
+            const existingKeys = new Set(baseConnections.map((connection) => `${connection.fromNodeId}:${connection.toNodeId}`));
+            const addedConnections = composeSources.flatMap((sourceNodeId) => {
+                const connection = normalizeConnection(sourceNodeId, targetId, nextNodes, "source");
+                if (!connection || existingKeys.has(`${connection.fromNodeId}:${connection.toNodeId}`)) return [];
+                existingKeys.add(`${connection.fromNodeId}:${connection.toNodeId}`);
+                return [{ id: nanoid(), ...connection }];
+            });
+            const nextConnections = [...baseConnections, ...addedConnections];
+            nodesRef.current = nextNodes;
+            connectionsRef.current = nextConnections;
+            setNodes(nextNodes);
+            setConnections(nextConnections);
+            updateProject(projectId, { nodes: nextNodes, connections: nextConnections });
+            await flushActiveWorkspaceChanges().catch(() => {});
+            message.success(successText);
+        },
+        [message, projectId, updateProject],
+    );
+
+    const failComposeNode = useCallback(
+        (targetId: string, jobId: string, error: unknown) => {
+            const errMsg = error instanceof Error ? error.message : "重新合片失败";
+            const keepJobId = Boolean(jobId) && !(error instanceof CanvasComposeJobError && error.permanent);
+            updateComposeNode(targetId, (item) => ({
+                ...item,
+                metadata: { ...item.metadata, status: item.metadata?.content ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR, errorDetails: errMsg, composeJobId: keepJobId ? jobId : undefined },
+            }));
+            message.error(errMsg);
+        },
+        [message, updateComposeNode],
+    );
+
     const recomposeVideoNode = useCallback(
         async (target: CanvasNodeData, overrideSpec?: CanvasComposeSpec) => {
             const spec = overrideSpec ?? target.metadata?.composeSpec;
@@ -3814,46 +3893,63 @@ function InfiniteCanvasPage() {
             }
             const bgmNode = spec.bgmNodeId ? byId.get(spec.bgmNodeId) : undefined;
             const requestSpec = { ...spec, clips: resolvedClips, bgmStorageKey: bgmNode?.metadata?.storageKey || spec.bgmStorageKey };
+            const isCloud = Boolean(requestSpec.cloudServerId);
             setComposeTargetNodeId(null);
-            setNodes((prev) => prev.map((item) => (item.id === target.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_LOADING, errorDetails: undefined } } : item)));
-            const hide = message.loading("正在按最新分镜重新合成成片…", 0);
+            updateComposeNode(target.id, (item) => ({ ...item, metadata: { ...item.metadata, status: NODE_STATUS_LOADING, errorDetails: undefined, composeJobId: undefined } }));
+            const hide = message.loading(isCloud ? "正在云端合成成片，通常需要 1–3 分钟；刷新或重新打开画布可恢复进度…" : "正在按最新分镜重新合成成片…", 0);
+            let jobId = "";
             try {
-                const composed = await requestCanvasCompose(requestSpec);
-                const stored = { ...(await storedMediaFile(composed.storageKey)), width: composed.width || target.metadata?.naturalWidth, height: composed.height || target.metadata?.naturalHeight, durationMs: composed.durationMs };
-                const nextSize = fitNodeSize(stored.width || 1280, stored.height || 720, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
-                const composeSources = [...new Set([...composed.spec.clips.flatMap((clip) => [clip.nodeId, ...(clip.voiceNodeId ? [clip.voiceNodeId] : [])]), ...(composed.spec.bgmNodeId ? [composed.spec.bgmNodeId] : [])])];
-                const nextNodes = nodesRef.current.map((item) =>
-                    item.id === target.id ? { ...item, width: nextSize.width, height: nextSize.height, metadata: { ...item.metadata, ...videoMetadata(stored), errorDetails: undefined, composeSpec: composed.spec, sourceNodeIds: composeSources } } : item,
-                );
-                const sourceSet = new Set(composeSources);
-                const baseConnections = connectionsRef.current.filter((connection) => connection.toNodeId !== target.id || sourceSet.has(connection.fromNodeId));
-                const existingKeys = new Set(baseConnections.map((connection) => `${connection.fromNodeId}:${connection.toNodeId}`));
-                const addedConnections = composeSources.flatMap((sourceNodeId) => {
-                    const connection = normalizeConnection(sourceNodeId, target.id, nextNodes, "source");
-                    if (!connection || existingKeys.has(`${connection.fromNodeId}:${connection.toNodeId}`)) return [];
-                    existingKeys.add(`${connection.fromNodeId}:${connection.toNodeId}`);
-                    return [{ id: nanoid(), ...connection }];
+                const composed = await requestCanvasCompose(requestSpec, {
+                    onJobId: async (nextJobId) => {
+                        jobId = nextJobId;
+                        resumedComposeJobKeysRef.current.add(`${projectId}:${nextJobId}`);
+                        await updateComposeNode(target.id, (item) => ({ ...item, metadata: { ...item.metadata, composeJobId: nextJobId } }));
+                    },
                 });
-                const nextConnections = [...baseConnections, ...addedConnections];
-                nodesRef.current = nextNodes;
-                connectionsRef.current = nextConnections;
-                setNodes(nextNodes);
-                setConnections(nextConnections);
-                await flushActiveWorkspaceChanges().catch(() => {});
-                message.success("已按最新分镜重新合成成片");
+                await applyComposedVideo(target.id, composed, "已按最新分镜重新合成成片");
             } catch (error) {
-                const errMsg = error instanceof Error ? error.message : "重新合片失败";
-                setNodes((prev) => prev.map((item) => (item.id === target.id ? { ...item, metadata: { ...item.metadata, status: item.metadata?.content ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR, errorDetails: errMsg } } : item)));
-                message.error(errMsg);
+                failComposeNode(target.id, jobId, error);
             } finally {
                 hide();
             }
         },
-        [message],
+        [applyComposedVideo, failComposeNode, message, projectId, updateComposeNode],
     );
+
+    const resumeComposeJob = useCallback(
+        async (targetId: string, jobId: string) => {
+            const hide = message.loading("正在恢复云端合片进度，通常需要 1–3 分钟；刷新或重新打开画布可继续恢复…", 0);
+            try {
+                const composed = await waitCanvasComposeJob(jobId);
+                await applyComposedVideo(targetId, composed, "云端成片已恢复并写回画布");
+            } catch (error) {
+                failComposeNode(targetId, jobId, error);
+            } finally {
+                hide();
+            }
+        },
+        [applyComposedVideo, failComposeNode, message],
+    );
+
+    useEffect(() => {
+        if (!projectLoaded) return;
+        for (const node of nodes) {
+            const jobId = node.type === CanvasNodeType.Video ? node.metadata?.composeJobId : undefined;
+            if (!jobId) continue;
+            const key = `${projectId}:${jobId}`;
+            if (resumedComposeJobKeysRef.current.has(key)) continue;
+            resumedComposeJobKeysRef.current.add(key);
+            void resumeComposeJob(node.id, jobId);
+        }
+    }, [nodes, projectId, projectLoaded, resumeComposeJob]);
 
     const handleRetryNode = useCallback(
         async (node: CanvasNodeData) => {
+            if (node.metadata?.composeJobId) {
+                updateComposeNode(node.id, (item) => ({ ...item, metadata: { ...item.metadata, status: NODE_STATUS_LOADING, errorDetails: undefined } }));
+                await resumeComposeJob(node.id, node.metadata.composeJobId);
+                return;
+            }
             if (node.type === CanvasNodeType.Video && node.metadata?.composeSpec?.clips?.length) {
                 await recomposeVideoNode(node);
                 return;
@@ -4074,8 +4170,10 @@ function InfiniteCanvasPage() {
             pricingRules,
             startGenerationRequest,
             recomposeVideoNode,
+            resumeComposeJob,
             startImageGenerationRecord,
             startVideoGenerationRecord,
+            updateComposeNode,
         ],
     );
 
@@ -5939,7 +6037,11 @@ const interruptedGenerationError = "页面刷新后生成已中断，请重新�
 
 async function restoreInterruptedCanvasMedia(nodes: CanvasNodeData[], imageResults: CanvasImageGenerationResult[], videoResults: CanvasVideoGenerationResult[]) {
     const interrupted = nodes.filter(
-        (node) => (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video) && !node.metadata?.content && (node.metadata?.status === NODE_STATUS_LOADING || node.metadata?.errorDetails === interruptedGenerationError),
+        (node) =>
+            (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video) &&
+            !node.metadata?.content &&
+            !node.metadata?.composeJobId &&
+            (node.metadata?.status === NODE_STATUS_LOADING || node.metadata?.errorDetails === interruptedGenerationError),
     );
     if (!interrupted.length) return nodes;
 

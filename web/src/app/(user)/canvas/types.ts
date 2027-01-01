@@ -80,6 +80,7 @@ export type CanvasNodeMetadata = {
     sourceNaturalWidth?: number;
     sourceNaturalHeight?: number;
     composeSpec?: CanvasComposeSpec;
+    composeJobId?: string;
     groupId?: string;
     groupColor?: string;
     posterUrl?: string;

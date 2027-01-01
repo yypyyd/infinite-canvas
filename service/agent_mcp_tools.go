@@ -74,9 +74,9 @@ func activeUserMCPToolFunctions(userID string) []agentMCPToolFunction {
 }
 
 func mcpToolSchemaObject(raw string) map[string]any {
-	fallback := map[string]any{"type": "object", "properties": map[string]any{}}
+	fallback := map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": true}
 	raw = strings.TrimSpace(raw)
-	if raw == "" || len(raw) > 4000 {
+	if raw == "" {
 		return fallback
 	}
 	var schema map[string]any
@@ -89,7 +89,18 @@ func mcpToolSchemaObject(raw string) map[string]any {
 	if typ, _ := schema["type"].(string); typ != "object" {
 		return fallback
 	}
+	if len(raw) > maxUserMCPToolSchemaBytes {
+		var compacted map[string]any
+		if err := json.Unmarshal([]byte(finalizeMCPInputSchema(schema)), &compacted); err != nil || compacted == nil {
+			return fallback
+		}
+		schema = compacted
+	}
 	delete(schema, "$schema")
+	if properties, ok := schema["properties"].(map[string]any); !ok || len(properties) == 0 {
+		schema["properties"] = map[string]any{}
+		schema["additionalProperties"] = true
+	}
 	return schema
 }
 

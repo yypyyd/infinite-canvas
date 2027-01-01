@@ -6,7 +6,7 @@ import { resolveMediaUrl, storedMediaFile, uploadMediaFile, type UploadedFile } 
 import { imageToDataUrl } from "@/services/image-storage";
 import { requestImageQuestion, type ChatCompletionMessage } from "@/services/api/image";
 import { fetchGenerationTaskRecovery, waitForGenerationTaskRecovery, type GenerationTaskRecovery } from "@/services/api/generation-task";
-import { apiPost, authorizationHeaders, organizationHeaders } from "@/services/api/request";
+import { apiGet, apiPost, authorizationHeaders, organizationHeaders } from "@/services/api/request";
 import type { CanvasComposeSpec } from "@/services/api/agent";
 import { useConfigStore, type AiConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
@@ -27,9 +27,70 @@ export type VideoGenerationResult = { blob?: Blob; url?: string; storageKey?: st
 export type VideoCreativeMode = "analysis" | "viral";
 export type VideoCreativeResult = { analysis: string; script: string; videoPrompt: string; frames: string[] };
 export type CanvasComposeResponse = { storageKey: string; durationMs: number; width: number; height: number; spec: CanvasComposeSpec };
+type CanvasComposeJobState = { status: "running" | "success" | "failed"; result?: CanvasComposeResponse; error?: string };
+const CANVAS_COMPOSE_POLL_INTERVAL_MS = 3000;
+const CANVAS_COMPOSE_POLL_TIMEOUT_MS = 27 * 60 * 1000;
+const CANVAS_COMPOSE_MAX_POLL_ERRORS = 8;
 
-export function requestCanvasCompose(spec: CanvasComposeSpec) {
-    return apiPost<CanvasComposeResponse>("/api/v1/canvas/compose", spec);
+export class CanvasComposeJobError extends Error {
+    permanent: boolean;
+
+    constructor(message: string, permanent: boolean) {
+        super(message);
+        this.name = "CanvasComposeJobError";
+        this.permanent = permanent;
+    }
+}
+
+function waitCanvasComposePoll(ms: number, signal?: AbortSignal) {
+    return new Promise<void>((resolve, reject) => {
+        if (signal?.aborted) {
+            reject(new Error("已取消等待云端合片"));
+            return;
+        }
+        const timer = window.setTimeout(() => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve();
+        }, ms);
+        const onAbort = () => {
+            window.clearTimeout(timer);
+            reject(new Error("已取消等待云端合片"));
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
+    });
+}
+
+export async function waitCanvasComposeJob(jobId: string, signal?: AbortSignal): Promise<CanvasComposeResponse> {
+    const deadline = Date.now() + CANVAS_COMPOSE_POLL_TIMEOUT_MS;
+    let consecutiveErrors = 0;
+    while (Date.now() < deadline) {
+        let state: CanvasComposeJobState;
+        try {
+            state = await apiGet<CanvasComposeJobState>(`/api/v1/canvas/compose/jobs/${encodeURIComponent(jobId)}`);
+            consecutiveErrors = 0;
+        } catch (error) {
+            const message = error instanceof Error ? error.message : "";
+            if (message.includes("已取消") || signal?.aborted) throw error;
+            if (message.includes("不存在") || message.includes("已过期") || message.includes("未登录") || message.includes("权限")) throw new CanvasComposeJobError(message || "云端合片任务不可用", true);
+            consecutiveErrors += 1;
+            if (consecutiveErrors >= CANVAS_COMPOSE_MAX_POLL_ERRORS) throw error;
+            await waitCanvasComposePoll(CANVAS_COMPOSE_POLL_INTERVAL_MS, signal);
+            continue;
+        }
+        if (state.status === "success" && state.result) return state.result;
+        if (state.status === "failed") throw new CanvasComposeJobError(state.error || "云端合片失败，请稍后重试", true);
+        await waitCanvasComposePoll(CANVAS_COMPOSE_POLL_INTERVAL_MS, signal);
+    }
+    throw new CanvasComposeJobError("云端合片等待超时，请稍后重试", false);
+}
+
+export async function requestCanvasCompose(spec: CanvasComposeSpec, options?: { signal?: AbortSignal; onJobId?: (jobId: string) => void | Promise<void> }): Promise<CanvasComposeResponse> {
+    const started = await apiPost<CanvasComposeResponse | { status: "running"; jobId: string }>("/api/v1/canvas/compose", spec, undefined, { signal: options?.signal });
+    if ("jobId" in started && started.jobId) {
+        await options?.onJobId?.(started.jobId);
+        return waitCanvasComposeJob(started.jobId, options?.signal);
+    }
+    return started as CanvasComposeResponse;
 }
 
 export function requestCanvasExtractFrame(params: { storageKey: string; position?: "last" | "first" | "seconds"; seconds?: number }) {

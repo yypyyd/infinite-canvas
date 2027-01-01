@@ -34,8 +34,10 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = 
         onConfigChange("audioKind", nextKind);
         const compatible = audioModelsForKind(config.audioModels, providers, nextKind);
         const currentModel = (config.model || config.audioModel || "").trim();
-        if (compatible.length && !compatible.includes(currentModel)) onConfigChange("model", compatible[0]);
+        if (!compatible.includes(currentModel)) onConfigChange("model", compatible[0] || "");
     };
+    const compatibleModels = audioModelsForKind(config.audioModels, providers, audioKind);
+    const kindLabel = audioKind === "music" ? "音乐" : audioKind === "sfx" ? "音效" : "配音";
     const instructionsTitle = audioKind === "music" ? "音乐风格" : audioKind === "sfx" ? "音效描述" : "声音指令";
     const instructionsPlaceholder = audioKind === "music" ? "例如：温暖治愈的钢琴纯音乐，90 BPM，适合产品短片。" : audioKind === "sfx" ? "例如：柔和的金属转场 whoosh，短促、干净、有空间感。" : "例如：自然、温暖、适合旁白。";
 
@@ -52,6 +54,11 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = 
                         ))}
                     </div>
                 </SettingGroup>
+                {!compatibleModels.length ? (
+                    <div className="rounded-xl border px-3 py-2 text-xs leading-5" style={{ borderColor: theme.node.stroke, color: theme.node.muted }}>
+                        暂无可用{kindLabel}模型，请到「个人中心 → 扩展中心」接入对应的模型接口并填写模型名称。
+                    </div>
+                ) : null}
                 {audioKind === "speech" ? (
                     <SettingGroup title="声音" color={theme.node.muted}>
                         <div className="grid grid-cols-3 gap-2.5">

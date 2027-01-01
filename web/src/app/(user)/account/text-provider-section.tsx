@@ -158,7 +158,7 @@ export function TextProviderSection() {
                     <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
                     <div>
                         <div>你的 API Key 仅在服务端使用 AES-256-GCM 加密保存，不写入浏览器本地存储，保存后不再回显明文。</div>
-                        <div className="mt-1">自有模型开放文本、配音（`/audio/speech`）、音乐（`/audio/music`）和音效（`/audio/sfx`）；图片和视频生成固定使用平台内置渠道。</div>
+                        <div className="mt-1">自有模型开放文本、配音（/audio/speech）、音乐（/audio/music）和音效（/audio/sfx）；图片和视频生成固定使用平台内置渠道。</div>
                     </div>
                 </div>
 
@@ -213,8 +213,14 @@ export function TextProviderSection() {
                                             </div>
                                             <div className="flex shrink-0 flex-wrap items-center gap-2">
                                                 <Switch size="small" checked={item.enabled} loading={togglingRowId === item.id} onChange={() => toggleMutation.mutate(item)} />
-                                                <Button size="small" icon={<PlugZap className="size-3.5" />} loading={testingRowId === item.id} onClick={() => void handleQuickTestRow(item)}>
-                                                    测试
+                                                <Button
+                                                    size="small"
+                                                    icon={<PlugZap className="size-3.5" />}
+                                                    loading={testingRowId === item.id}
+                                                    title={modality === "text" ? "测试连接并拉取模型列表" : "发起一次真实试生成，可能产生服务商费用"}
+                                                    onClick={() => void handleQuickTestRow(item)}
+                                                >
+                                                    {modality === "text" ? "测试" : "试生成"}
                                                 </Button>
                                                 <Button size="small" icon={<PencilLine className="size-3.5" />} onClick={() => openEditModal(item)}>
                                                     编辑

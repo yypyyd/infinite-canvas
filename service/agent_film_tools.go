@@ -380,18 +380,13 @@ func executeAgentAudioGenerate(ctx context.Context, user model.AuthUser, run mod
 	modality := map[string]string{"speech": "audio", "music": "music", "sfx": "sfx"}[audioKind]
 	requestPath := map[string]string{"speech": "/audio/speech", "music": "/audio/music", "sfx": "/audio/sfx"}[audioKind]
 	firstPublicAudio := ""
-	if audioKind == "speech" {
-		for _, item := range settings.ModelChannel.Models {
-			if item.Enabled && item.Modality == "audio" {
-				firstPublicAudio = item.ID
-				break
-			}
+	for _, item := range settings.ModelChannel.Models {
+		if item.Enabled && item.Modality == modality {
+			firstPublicAudio = item.ID
+			break
 		}
 	}
-	defaultCanvasAudioModel := ""
-	if audioKind == "speech" {
-		defaultCanvasAudioModel = canvas.Defaults["audioModel"]
-	}
+	defaultCanvasAudioModel := strings.TrimSpace(canvas.Defaults["audioModel"])
 	modelName := resolveAvailableModalityModel(user.ID, settings, modality, input.Model, defaultCanvasAudioModel, firstPublicAudio, FirstEnabledUserProviderModel(user.ID, modality))
 	if modelName == "" {
 		return nil, safeMessageError{message: fmt.Sprintf("当前未配置可用的%s，请在「扩展中心」中接入自有模型或联系管理员启用", userProviderModalityLabel(modality))}

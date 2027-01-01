@@ -20,27 +20,39 @@ export function supportsCloudComposeServer(server: UserMCPServer) {
     if (!server.enabled) return false;
     try {
         const host = new URL(server.endpoint).hostname.toLowerCase();
-        const supported = host === "mcp.json2video.com" || host.endsWith(".json2video.com") || host === "mcp.shotstack.io" || host.endsWith(".shotstack.io");
-        return supported && server.tools.some((tool) => tool.name === "render_video" && !tool.blocked);
+        const isJSON2Video = host === "mcp.json2video.com" || host.endsWith(".json2video.com");
+        const isShotstack = host === "mcp.shotstack.io" || host.endsWith(".shotstack.io");
+        if (!isJSON2Video && !isShotstack) return false;
+        const statusTool = isJSON2Video ? "check_status" : "get_render_status";
+        const available = (name: string) => server.tools.some((tool) => tool.name === name && tool.enabled && !tool.blocked);
+        return available("render_video") && available(statusTool);
     } catch {
         return false;
     }
 }
 
+const emptyComposeDraft = (): CanvasComposeSpec => ({ clips: [], aspectRatio: "9:16", resolution: "720p", transition: "cut", bgmVolume: 0.18 });
+
 export function CanvasComposeModal({ open, targetNode, nodes, onClose, onConfirm }: { open: boolean; targetNode: CanvasNodeData | null; nodes: CanvasNodeData[]; onClose: () => void; onConfirm: (spec: CanvasComposeSpec) => void }) {
-    const [draft, setDraft] = useState<CanvasComposeSpec>({ clips: [], aspectRatio: "9:16", resolution: "720p", transition: "cut", bgmVolume: 0.18 });
+    const [draft, setDraft] = useState<CanvasComposeSpec>(emptyComposeDraft);
     const [addNodeId, setAddNodeId] = useState<string | undefined>();
     const [cloudServers, setCloudServers] = useState<UserMCPServer[]>([]);
+    const [cloudServersLoaded, setCloudServersLoaded] = useState(false);
 
     useEffect(() => {
         if (!open) return;
         let cancelled = false;
+        setCloudServersLoaded(false);
         fetchUserMCPServers()
             .then((items) => {
-                if (!cancelled) setCloudServers(items.filter(supportsCloudComposeServer));
+                if (cancelled) return;
+                setCloudServers(items.filter(supportsCloudComposeServer));
+                setCloudServersLoaded(true);
             })
             .catch(() => {
-                if (!cancelled) setCloudServers([]);
+                if (cancelled) return;
+                setCloudServers([]);
+                setCloudServersLoaded(true);
             });
         return () => {
             cancelled = true;
@@ -48,8 +60,13 @@ export function CanvasComposeModal({ open, targetNode, nodes, onClose, onConfirm
     }, [open]);
 
     useEffect(() => {
-        if (!open || !targetNode?.metadata?.composeSpec) return;
-        const spec = targetNode.metadata.composeSpec;
+        if (!open) return;
+        setAddNodeId(undefined);
+        const spec = targetNode?.metadata?.composeSpec;
+        if (!spec) {
+            setDraft(emptyComposeDraft());
+            return;
+        }
         setDraft({
             ...spec,
             aspectRatio: spec.aspectRatio || "9:16",
@@ -58,12 +75,17 @@ export function CanvasComposeModal({ open, targetNode, nodes, onClose, onConfirm
             bgmVolume: spec.bgmVolume ?? 0.18,
             clips: spec.clips.map((clip) => ({ ...clip })),
         });
-        setAddNodeId(undefined);
     }, [open, targetNode]);
 
     const mediaNodes = nodes.filter((node) => node.id !== targetNode?.id && (node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Image) && node.metadata?.storageKey);
     const audioNodes = nodes.filter((node) => node.type === CanvasNodeType.Audio && node.metadata?.storageKey);
     const byId = new Map(nodes.map((node) => [node.id, node]));
+    const cloudServerAvailable = !draft.cloudServerId || cloudServers.some((server) => server.id === draft.cloudServerId);
+    const footerHint = draft.cloudServerId
+        ? cloudServersLoaded && !cloudServerAvailable
+            ? "已保存的云端服务当前不可用，请到扩展中心启用服务、render_video 与状态查询工具，或改回平台内置渲染"
+            : "使用已启用的远程 MCP 服务云端合成 · 费用由对应服务商结算"
+        : `共 ${draft.clips.length} 段 · 零额外上游费用，仅重新渲染合成 MP4`;
 
     const updateClip = (index: number, patch: Partial<CanvasComposeClip>) => {
         setDraft((prev) => ({
@@ -109,10 +131,10 @@ export function CanvasComposeModal({ open, targetNode, nodes, onClose, onConfirm
             destroyOnHidden
             footer={
                 <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs opacity-60">{draft.cloudServerId ? "使用已启用的远程 MCP 服务云端合成 · 费用由对应服务商结算" : `共 ${draft.clips.length} 段 · 零额外上游费用，仅重新渲染合成 MP4`}</span>
+                    <span className="text-xs opacity-60">{footerHint}</span>
                     <div className="flex items-center gap-2">
                         <Button onClick={onClose}>取消</Button>
-                        <Button type="primary" disabled={!draft.clips.length} onClick={() => onConfirm(draft)}>
+                        <Button type="primary" disabled={!draft.clips.length || (Boolean(draft.cloudServerId) && (!cloudServersLoaded || !cloudServerAvailable))} onClick={() => onConfirm(draft)}>
                             重新合成成片
                         </Button>
                     </div>
@@ -166,10 +188,19 @@ export function CanvasComposeModal({ open, targetNode, nodes, onClose, onConfirm
                                     const provider = host.endsWith("json2video.com") ? "JSON2Video" : "Shotstack";
                                     return { label: `${provider} 云端 · ${server.name}`, value: server.id };
                                 }),
+                                ...(cloudServersLoaded && draft.cloudServerId && !cloudServers.some((server) => server.id === draft.cloudServerId)
+                                    ? [{ label: "已保存的云端服务当前不可用（请到扩展中心启用服务、render_video 与状态查询工具）", value: draft.cloudServerId }]
+                                    : []),
                             ]}
                         />
                     </label>
-                    <div className="text-[11px] leading-5 opacity-60">云端合片通过「扩展中心」已启用的 JSON2Video / Shotstack 远程 MCP 服务出片，成片会自动下载并归档回当前画布节点。</div>
+                    <div className="text-[11px] leading-5 opacity-60">
+                        {!cloudServersLoaded
+                            ? "正在读取扩展中心已启用的云端合片服务…"
+                            : cloudServers.length
+                              ? "云端合片通过「扩展中心」已启用且已授权工具的 JSON2Video / Shotstack 远程 MCP 服务出片，成片会自动下载并归档回当前画布节点；渲染费用由对应服务商结算。"
+                              : "尚未启用可用的云端合片服务。可在 个人中心 → 扩展中心 接入 JSON2Video / Shotstack，并在服务工具中开启 render_video 与状态查询工具。"}
+                    </div>
                 </div>
 
                 <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_220px]">
@@ -210,9 +241,9 @@ export function CanvasComposeModal({ open, targetNode, nodes, onClose, onConfirm
                                         <span className="shrink-0 opacity-50">{isImage ? "图片" : "视频"}</span>
                                     </div>
                                     <div className="flex items-center gap-1">
-                                        <Button size="small" type="text" disabled={index === 0} icon={<ArrowUp className="size-3.5" />} onClick={() => moveClip(index, -1)} />
-                                        <Button size="small" type="text" disabled={index === draft.clips.length - 1} icon={<ArrowDown className="size-3.5" />} onClick={() => moveClip(index, 1)} />
-                                        <Button size="small" type="text" danger icon={<Trash2 className="size-3.5" />} onClick={() => setDraft((p) => ({ ...p, clips: p.clips.filter((_, i) => i !== index) }))} />
+                                        <Button size="small" type="text" aria-label="上移片段" title="上移片段" disabled={index === 0} icon={<ArrowUp className="size-3.5" />} onClick={() => moveClip(index, -1)} />
+                                        <Button size="small" type="text" aria-label="下移片段" title="下移片段" disabled={index === draft.clips.length - 1} icon={<ArrowDown className="size-3.5" />} onClick={() => moveClip(index, 1)} />
+                                        <Button size="small" type="text" danger aria-label="移除片段" title="移除片段" icon={<Trash2 className="size-3.5" />} onClick={() => setDraft((p) => ({ ...p, clips: p.clips.filter((_, i) => i !== index) }))} />
                                     </div>
                                 </div>
                                 <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -260,7 +291,14 @@ export function CanvasComposeModal({ open, targetNode, nodes, onClose, onConfirm
                                         </label>
                                     ) : null}
                                 </div>
-                                <Input size="small" placeholder="字幕文案（留空不烧录字幕）" value={clip.subtitle || ""} maxLength={200} onChange={(e) => updateClip(index, { subtitle: e.target.value })} />
+                                {clip.subtitles?.length ? <div className="text-[11px] leading-4 opacity-60">该片段含 {clip.subtitles.length} 条分时字幕；在下方修改文案会替换为单条字幕。</div> : null}
+                                <Input
+                                    size="small"
+                                    placeholder={clip.subtitles?.length ? `原分时字幕：${clip.subtitles.map((cue) => cue.text).join(" / ")}` : "字幕文案（留空不烧录字幕）"}
+                                    value={clip.subtitle || ""}
+                                    maxLength={200}
+                                    onChange={(e) => updateClip(index, { subtitle: e.target.value, subtitles: undefined })}
+                                />
                             </div>
                         );
                     })}

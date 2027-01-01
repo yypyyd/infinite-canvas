@@ -18,10 +18,11 @@ type MCPServerFormValues = {
 };
 
 const MCP_PRESETS = [
-    { label: "JSON2Video", name: "JSON2Video", endpoint: "https://mcp.json2video.com/mcp" },
-    { label: "Shotstack", name: "Shotstack", endpoint: "https://mcp.shotstack.io/" },
-    { label: "Creatomate", name: "Creatomate", endpoint: "https://api.creatomate.com/mcp" },
+    { label: "JSON2Video", name: "JSON2Video", endpoint: "https://mcp.json2video.com/mcp", authType: "bearer" as const, authHeader: "" },
+    { label: "Shotstack", name: "Shotstack", endpoint: "https://mcp.shotstack.io/", authType: "header" as const, authHeader: "X-API-Key" },
 ];
+
+const normalizeEndpoint = (value?: string) => (value || "").trim().replace(/\/+$/, "");
 
 const authOptions = [
     { value: "none", label: "无需鉴权" },
@@ -34,6 +35,8 @@ export function UserMCPServerEditorModal({ open, editing = null, onClose, onSave
     const token = useUserStore((state) => state.token);
     const [form] = Form.useForm<MCPServerFormValues>();
     const authType = normalizeMcpAuthType(Form.useWatch("authType", form));
+    const endpointValue = Form.useWatch("endpoint", form);
+    const endpointChanged = Boolean(editing && normalizeEndpoint(endpointValue) !== normalizeEndpoint(editing.endpoint));
     const [testResult, setTestResult] = useState<TestUserMCPServerResult | null>(null);
 
     useEffect(() => {
@@ -77,8 +80,10 @@ export function UserMCPServerEditorModal({ open, editing = null, onClose, onSave
         }
         const currentAuthType = normalizeMcpAuthType(values.authType);
         const credential = (values.credential || "").trim();
-        if (currentAuthType !== "none" && !credential && (!editing || normalizeMcpAuthType(editing.authType) !== currentAuthType)) {
-            message.warning("请先填写鉴权凭据");
+        const authHeaderChanged = currentAuthType === "header" && Boolean(editing) && (values.authHeader || "").trim().toLowerCase() !== (editing?.authHeader || "").trim().toLowerCase();
+        const nextEndpointChanged = Boolean(editing && normalizeEndpoint(values.endpoint) !== normalizeEndpoint(editing.endpoint));
+        if (currentAuthType !== "none" && !credential && (!editing || nextEndpointChanged || authHeaderChanged || normalizeMcpAuthType(editing.authType) !== currentAuthType)) {
+            message.warning(nextEndpointChanged ? "修改服务地址后请重新填写鉴权凭据" : "请先填写鉴权凭据");
             return;
         }
         if (currentAuthType === "header" && !(values.authHeader || "").trim()) {
@@ -98,8 +103,10 @@ export function UserMCPServerEditorModal({ open, editing = null, onClose, onSave
     const handleSubmit = (values: MCPServerFormValues) => {
         const currentAuthType = normalizeMcpAuthType(values.authType);
         const credential = (values.credential || "").trim();
-        if (currentAuthType !== "none" && !credential && (!editing || normalizeMcpAuthType(editing.authType) !== currentAuthType)) {
-            message.warning("请先填写鉴权凭据");
+        const authHeaderChanged = currentAuthType === "header" && Boolean(editing) && (values.authHeader || "").trim().toLowerCase() !== (editing?.authHeader || "").trim().toLowerCase();
+        const nextEndpointChanged = Boolean(editing && normalizeEndpoint(values.endpoint) !== normalizeEndpoint(editing.endpoint));
+        if (currentAuthType !== "none" && !credential && (!editing || nextEndpointChanged || authHeaderChanged || normalizeMcpAuthType(editing.authType) !== currentAuthType)) {
+            message.warning(nextEndpointChanged ? "修改服务地址后请重新填写鉴权凭据" : "请先填写鉴权凭据");
             return;
         }
         saveMutation.mutate({
@@ -114,7 +121,7 @@ export function UserMCPServerEditorModal({ open, editing = null, onClose, onSave
     };
 
     const applyPreset = (preset: (typeof MCP_PRESETS)[number]) => {
-        form.setFieldsValue({ name: preset.name, endpoint: preset.endpoint });
+        form.setFieldsValue({ name: preset.name, endpoint: preset.endpoint, authType: preset.authType, authHeader: preset.authHeader });
         setTestResult(null);
     };
 
@@ -135,13 +142,13 @@ export function UserMCPServerEditorModal({ open, editing = null, onClose, onSave
                     取消
                 </Button>,
                 <Button key="save" type="primary" loading={saveMutation.isPending} onClick={() => form.submit()}>
-                    保存并连接
+                    {editing ? "保存修改" : "保存并连接"}
                 </Button>,
             ]}
         >
             {!editing ? (
                 <div className="mb-4">
-                    <div className="mb-1.5 text-xs text-muted-foreground">常用服务快速填入（鉴权方式与凭据请按服务商文档填写）：</div>
+                    <div className="mb-1.5 text-xs text-muted-foreground">常用服务快速填入（已按官方文档预填鉴权方式，填入 API Key 即可）：</div>
                     <div className="flex flex-wrap gap-1.5">
                         {MCP_PRESETS.map((preset) => (
                             <Button key={preset.label} size="small" onClick={() => applyPreset(preset)}>
@@ -156,7 +163,7 @@ export function UserMCPServerEditorModal({ open, editing = null, onClose, onSave
                 <Form.Item label="服务名称" name="name" rules={[{ required: true, message: "请填写服务名称" }]} className="mb-3">
                     <Input placeholder="例如：Shotstack 云端剪辑" maxLength={50} />
                 </Form.Item>
-                <Form.Item label="MCP 服务地址" name="endpoint" rules={[{ required: true, message: "请填写 MCP 服务地址" }]} extra="仅支持 HTTPS 公网地址，并需支持 Streamable HTTP 协议。" className="mb-3">
+                <Form.Item label="MCP 服务地址" name="endpoint" rules={[{ required: true, message: "请填写 MCP 服务地址" }]} extra="仅支持 HTTPS 公网地址，并需支持 Streamable HTTP 协议；修改服务地址后需重新填写鉴权凭据。" className="mb-3">
                     <Input placeholder="https://example.com/mcp" maxLength={1024} />
                 </Form.Item>
                 <Form.Item label="鉴权方式" name="authType" className="mb-3">
@@ -171,11 +178,15 @@ export function UserMCPServerEditorModal({ open, editing = null, onClose, onSave
                     <Form.Item
                         label={authType === "bearer" ? "API Key" : "请求头值"}
                         name="credential"
-                        rules={editing && normalizeMcpAuthType(editing.authType) === authType ? [] : [{ required: true, message: "请填写鉴权凭据" }]}
-                        extra={editing?.credentialHint ? `当前已加密保存（${editing.credentialHint}），留空表示不修改；修改鉴权方式时需重新填写。` : "仅在服务端 AES-256-GCM 加密保存，不写入浏览器本地存储，保存后不再回显明文。"}
+                        rules={editing && normalizeMcpAuthType(editing.authType) === authType && !endpointChanged ? [] : [{ required: true, message: "请填写鉴权凭据" }]}
+                        extra={
+                            editing?.credentialHint
+                                ? `当前已加密保存（${editing.credentialHint}）；修改服务地址、鉴权方式或请求头后需重新填写${endpointChanged ? "" : "，留空表示保持不变"}。`
+                                : "仅在服务端 AES-256-GCM 加密保存，不写入浏览器本地存储，保存后不再回显明文。"
+                        }
                         className="mb-3"
                     >
-                        <Input.Password placeholder={editing?.credentialHint ? "留空则保持原凭据不变" : "填写你的 API Key 或 Token"} autoComplete="new-password" maxLength={2048} />
+                        <Input.Password placeholder={editing?.credentialHint && !endpointChanged ? "留空则保持原凭据不变" : "填写你的 API Key 或 Token"} autoComplete="new-password" maxLength={2048} />
                     </Form.Item>
                 ) : null}
                 <Form.Item label="启用状态" name="enabled" valuePropName="checked" className="mb-2">
@@ -185,7 +196,7 @@ export function UserMCPServerEditorModal({ open, editing = null, onClose, onSave
 
             <div className="mt-3 flex items-start gap-2 rounded-xl border border-border bg-muted/40 px-3.5 py-3 text-xs leading-5 text-muted-foreground">
                 <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
-                <span>发现的工具默认全部关闭，保存后在服务列表中逐项开启。图片、视频生成类工具会被强制禁止，扩展中心不会绕过平台内置生成渠道。</span>
+                <span>发现的工具默认全部关闭，保存后在服务列表中逐项开启。当前仅支持无需鉴权、Bearer 或自定义请求头等静态凭据，OAuth 登录型服务暂不支持。图片、视频生成类工具会被强制禁止，扩展中心不会绕过平台内置生成渠道。</span>
             </div>
 
             {testMutation.isPending ? <div className="mt-3 text-xs text-muted-foreground">正在连接远程 MCP 服务并读取工具列表…</div> : null}

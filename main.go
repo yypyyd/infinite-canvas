@@ -53,6 +53,7 @@ func main() {
 	service.StartUserFileMaintenanceWorker()
 	service.StartGenerationTaskMaintenanceWorker()
 	service.StartAgentBackgroundToolWorker()
+	service.StartCanvasComposeJobRecovery()
 	service.StartDramaPipelineWorker()
 	log.Fatal(engine.Run(":" + config.Cfg.Port))
 }

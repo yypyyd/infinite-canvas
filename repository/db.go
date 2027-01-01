@@ -182,6 +182,7 @@ func DB() (*gorm.DB, error) {
 			&model.UserPreference{},
 			&model.UserTextProvider{},
 			&model.UserMCPServer{},
+			&model.CanvasComposeJob{},
 			&model.Prompt{},
 			&model.Asset{},
 			&model.Setting{},

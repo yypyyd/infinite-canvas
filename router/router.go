@@ -210,6 +210,9 @@ func New() *gin.Engine {
 	v1.POST("/audio/sfx", gin.WrapF(handler.AIAudioSFX))
 	v1.POST("/videos", gin.WrapF(handler.AIVideos))
 	v1.POST("/canvas/compose", gin.WrapF(handler.ComposeCanvasVideo))
+	v1.GET("/canvas/compose/jobs/:id", func(c *gin.Context) {
+		handler.GetCanvasComposeJob(c.Writer, c.Request, c.Param("id"))
+	})
 	v1.POST("/canvas/extract-frame", gin.WrapF(handler.ExtractCanvasVideoFrame))
 	v1.POST("/media/references", gin.WrapF(handler.UploadReferenceMedia))
 	v1.POST("/agent/sessions", gin.WrapF(handler.CreateAgentSession))

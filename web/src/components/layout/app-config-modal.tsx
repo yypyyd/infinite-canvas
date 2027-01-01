@@ -196,7 +196,7 @@ export function AppConfigModal() {
                                             className="cursor-pointer border-0 bg-transparent p-0 text-muted-foreground hover:text-primary hover:underline"
                                             onClick={() => {
                                                 setConfigDialogOpen(false);
-                                                router.push("/account?tab=text-models");
+                                                router.push("/account?tab=extensions");
                                             }}
                                         >
                                             <span className="text-xs leading-4">完整管理</span>

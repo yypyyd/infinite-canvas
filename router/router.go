@@ -58,6 +58,18 @@ func New() *gin.Engine {
 	api.POST("/user/text-providers", middleware.UserAuth, gin.WrapF(handler.SaveUserTextProvider))
 	api.DELETE("/user/text-providers/:id", middleware.UserAuth, func(c *gin.Context) { handler.DeleteUserTextProvider(c.Writer, c.Request, c.Param("id")) })
 	api.POST("/user/text-providers/test", middleware.UserAuth, gin.WrapF(handler.TestUserTextProvider))
+	api.GET("/user/mcp-servers", middleware.UserAuth, gin.WrapF(handler.UserMCPServers))
+	api.POST("/user/mcp-servers", middleware.UserAuth, gin.WrapF(handler.SaveUserMCPServer))
+	api.POST("/user/mcp-servers/test", middleware.UserAuth, gin.WrapF(handler.TestUserMCPServer))
+	api.DELETE("/user/mcp-servers/:id", middleware.UserAuth, func(c *gin.Context) {
+		handler.DeleteUserMCPServer(c.Writer, c.Request, c.Param("id"))
+	})
+	api.POST("/user/mcp-servers/:id/refresh", middleware.UserAuth, func(c *gin.Context) {
+		handler.RefreshUserMCPServer(c.Writer, c.Request, c.Param("id"))
+	})
+	api.POST("/user/mcp-servers/:id/tools", middleware.UserAuth, func(c *gin.Context) {
+		handler.UpdateUserMCPTools(c.Writer, c.Request, c.Param("id"))
+	})
 	api.GET("/api-keys", middleware.UserAuth, middleware.OrganizationAuth, gin.WrapF(handler.UserAPIKeys))
 	api.POST("/api-keys", middleware.UserAuth, middleware.OrganizationAuth, gin.WrapF(handler.CreateUserAPIKey))
 	api.DELETE("/api-keys/:id", middleware.UserAuth, middleware.OrganizationAuth, func(c *gin.Context) { handler.DeleteUserAPIKey(c.Writer, c.Request, c.Param("id")) })

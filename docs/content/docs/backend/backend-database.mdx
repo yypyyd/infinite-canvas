@@ -23,6 +23,7 @@ description: 当前后端主要数据表与字段说明
 - `user_pricing_discounts`
 - `user_api_keys`
 - `user_text_providers`
+- `user_mcp_servers`
 - `organizations`
 - `organization_members`
 - `organization_invitations`
@@ -117,7 +118,31 @@ description: 当前后端主要数据表与字段说明
 | `created_at` | string | 创建时间 |
 | `updated_at` | string | 最近更新时间 |
 
-密钥加密密钥优先取环境变量 `USER_PROVIDER_ENCRYPTION_KEY`，未配置时由服务端持久化 `JWT_SECRET` 经域分离 SHA-256 派生；文本类型仅用于 `/api/v1/chat/completions` 与画布 Agent，音频类型仅用于 `/api/v1/audio/speech` 与画布 Agent `audio_generate`（统一 `byok:<providerId>:<model>`），均消耗 0 平台算力且全程经过公网 IP 校验客户端转发。删除用户时会同步删除其配置记录。
+密钥加密密钥优先取环境变量 `USER_PROVIDER_ENCRYPTION_KEY`，未配置时由服务端持久化 `JWT_SECRET` 经域分离 SHA-256 派生；文本类型仅用于 `/api/v1/chat/completions` 与画布 Agent，音频类型仅用于 `/api/v1/audio/speech` 与画布 Agent `audio_generate`（统一 `byok:<providerId>:<model>`），均消耗 0 平台算力且全程经过公网 IP 校验客户端转发。删除用户时会同步删除其配置记录。图片和视频生成属于平台独占能力，不提供用户自定义接口配置。
+
+### user_mcp_servers
+
+用户自行接入的远程 MCP 服务配置表，按 `user_id` 隔离，每个用户最多保留 10 个服务；单个服务最多保存 200 个发现到的工具及本账号的授权状态。当前阶段用于扩展中心的连接管理、工具发现和权限配置，画布 Agent 的 MCP 工具调用与云端剪辑适配器尚未接入。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | string | 主键（`mcps-` 前缀 UUID） |
+| `user_id` | string | 所属用户 ID（索引） |
+| `name` | string | 服务名称，最多 50 个字符 |
+| `endpoint` | string | 经过 HTTPS 与公网 SSRF 校验、去除末尾斜杠的 MCP 服务地址 |
+| `auth_type` | string | 鉴权方式：`none`、`bearer` 或 `header` |
+| `auth_header` | string | `header` 模式下的自定义请求头名称，禁止使用系统保留请求头 |
+| `credential_encrypted` | text | 使用 AES-256-GCM 加密后的 API Key/Token（绑定 `user_id` 作为 AAD，不通过接口返回） |
+| `credential_hint` | string | 脱敏展示提示 |
+| `tools` | text (JSON) | 发现到的工具列表：名称、标题、说明、只读/破坏性提示、是否启用、是否被平台策略禁止及原因 |
+| `enabled` | bool | 是否启用该 MCP 服务 |
+| `server_name` / `server_version` / `protocol_version` | string | 最近一次成功连接返回的服务信息 |
+| `last_status` | string | 最近一次连接状态：`connected` 或 `error` |
+| `last_error` | string | 最近一次刷新失败的安全错误文案，不保存上游原始响应或凭据 |
+| `last_tested_at` | string | 最近一次连接测试或刷新时间 |
+| `created_at` / `updated_at` | string | 创建与更新时间 |
+
+保存和测试接口仅允许 `https://` 公网地址，拒绝本地域名、内网/回环/保留 IP、查询参数、锚点和重定向；连接使用带公网 IP 校验的 HTTP 客户端。工具名称或标题命中图片、视频生成语义时强制标记为禁止启用，权限接口拒绝开启该工具；其余新发现工具默认关闭，由用户逐项授权。删除用户时会同步删除其 MCP 配置记录。
 
 ### agent_sessions / agent_messages / agent_runs / agent_steps / agent_events / agent_run_snapshots / agent_plan_steps
 

@@ -5,6 +5,17 @@ description: 当前版本已实现但仍需人工或自动化验证的变更项
 
 # 待测试
 
+## 扩展中心与远程 MCP 第一阶段
+
+- **后端已通过定向自动化测试（`TestNormalizeAndValidateUserMCPEndpoint`、`TestValidateUserMCPAuthAndHeaders`、`TestMCPToolBlockedReasonAllowsEditingAndScriptTools`、`TestMergeDiscoveredMCPToolsPreservesSafePermissions`、`TestDiscoverMCPToolsWithOfficialStreamableServer`、`TestDiscoverMCPToolsSendsConfiguredAuthHeader`、`TestUserMCPToolPermissionsPersistThroughRepository`、`TestSaveUserMCPServerRejectsUnsafeEndpointBeforeConnecting`、`TestUserMCPServerRoutesKeepCredentialsPrivateAndEnforceToolPolicy`，前端 `tsc --noEmit` 与 `next build` 通过）**：已实现个人中心「扩展中心」、远程 MCP 服务配置/删除/启停、服务端 AES-256-GCM 加密凭据、HTTPS 与公网 SSRF 校验、Streamable HTTP 连接测试与工具发现、工具列表刷新及逐项授权。工具名称/标题命中图片或视频生成语义时强制禁止启用并返回明确原因；其余新工具默认关闭。图片/视频生成不提供自定义模型接口，也不允许通过 MCP 绕过。
+- **待人工/线上验收**：
+  - 登录后进入「个人中心 → 扩展中心」，确认旧「自有模型接口」入口已统一为「扩展中心」，文本与音频 TTS 自定义接口仍可正常新增、测试和设为默认模型。
+  - 使用真实远程 MCP 服务（如 JSON2Video 或 Shotstack，按服务商要求填写端点、鉴权方式和凭据）点击「测试连接 / 发现工具」，确认能返回服务名称、版本和工具列表；保存后确认工具默认全部关闭、凭据仅显示脱敏提示且接口响应不返回明文。
+  - 在服务列表中开启一个剪辑/时间线类工具，刷新页面后授权状态保留；确认图片/视频生成类工具显示「禁止启用」且无法勾选；点击「刷新工具」后已有安全工具授权保留；停用、启用和删除服务均生效。
+  - 校验异常路径：`http://`、内网/回环地址、带查询参数地址、错误凭据或超时服务均返回安全中文提示且不落库；编辑时仅修改名称或启停不应重新触发远程连接，修改地址或鉴权后保存应重新发现工具。
+  - 检查服务端接口响应和浏览器网络/存储，确认 `credentialEncrypted` 从不返回、明文凭据不进入浏览器持久化，MCP 配置与会话一样按账号隔离。
+- **当前未覆盖（后续阶段）**：画布 Agent 尚未接入 MCP `tools/call`，远程工具还不能实际执行云端剪辑或生成任务；尚未完成 JSON2Video/Shotstack 真实账号端到端出片，也未接入自定义音乐/音效模型。本阶段工具策略基于工具名称/标题与授权开关，后续执行适配器必须继续做服务端能力映射和参数级校验，禁止把任意 MCP 工具直接暴露给模型。
+
 ## 账号池产物单份存储与副本自动释放
 
 - **图片归档后释放账号池副本（`TestReleaseImageArtifact*` / `TestArchivePoolImageReleasesGatewayCopyOnlyAfterSuccess` / `TestPruneMediaUsesShortRetentionForBuiltinCopies` 已通过，待线上生成一次图片核对 `pool-objects/api-credhuantubuiltin` 不再长期增长）**：主站成功归档账号池图片后立即调用网关释放该请求在 `pool-objects/api-credhuantubuiltin` 下的原图与缩略图，并清空日志行的 `file` 引用（避免悬空预览），同时停止为内置调用异步生成账号池侧缩略图（避免写入竞态残留孤儿缩略图），事件行仍保留模型、状态、耗时等统计字段；归档失败或非账号池渠道不会触发释放，后续重试仍可读取池内副本。网关兜底保留窗口：内置凭据图片与 `cache/vid`、`cache/img` 对象超过 **6 小时**自动清理（覆盖主站 40 分钟任务最晚归档窗口与 2 小时延迟送达补扣，且不等待全局 30 天产物保留期）；部署后首次维护巡检会自动清掉现有 `api-credhuantubuiltin` 中超过 6 小时的存量副本，可在线上核对 `pool-objects` 体积明显回落，且账号池后台日志不再展示已释放图片的缩略图（以幻图归档的「生成记录」为准）。

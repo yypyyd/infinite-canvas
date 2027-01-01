@@ -62,9 +62,9 @@ import { workspaceOwnerId } from "@/services/workspace-changes";
 import { useUserStore } from "@/stores/use-user-store";
 import { useWorkspaceStatusStore } from "@/stores/use-workspace-status-store";
 import { PaymentCheckoutModal } from "./payment-checkout-modal";
-import { TextProviderSection } from "./text-provider-section";
+import { ExtensionCenterSection } from "./extension-center-section";
 
-type AccountTab = "profile" | "balance" | "tasks" | "history" | "credits" | "referrals" | "text-models" | "api";
+type AccountTab = "profile" | "balance" | "tasks" | "history" | "credits" | "referrals" | "extensions" | "api";
 type ProfileFormValues = { displayName: string; avatarUrl: string };
 type PasswordFormValues = { currentPassword: string; newPassword: string; confirmPassword: string };
 type APIKeyFormValues = { name: string };
@@ -127,11 +127,11 @@ const accountTabs = [
         ),
     },
     {
-        key: "text-models",
+        key: "extensions",
         label: (
             <span className="inline-flex items-center gap-2">
                 <Cpu className="size-4" />
-                自有模型接口
+                扩展中心
             </span>
         ),
     },
@@ -179,7 +179,7 @@ function AccountContent() {
     const handledPaymentResult = useRef("");
     const requestedTab = searchParams.get("tab");
     const activeTab: AccountTab =
-        requestedTab === "balance" || requestedTab === "tasks" || requestedTab === "history" || requestedTab === "credits" || requestedTab === "referrals" || requestedTab === "text-models" || requestedTab === "api" ? requestedTab : "profile";
+        requestedTab === "balance" || requestedTab === "tasks" || requestedTab === "history" || requestedTab === "credits" || requestedTab === "referrals" || requestedTab === "extensions" || requestedTab === "api" ? requestedTab : "profile";
     const accountHref = activeTab === "profile" ? "/account" : `/account?tab=${activeTab}`;
     const historyOwnerId = workspaceOwnerId(user?.id || "", user?.organizationId || "");
     const historyCountQuery = useQuery({
@@ -277,8 +277,8 @@ function AccountContent() {
                         <CreditsSection />
                     ) : activeTab === "referrals" ? (
                         <ReferralSection />
-                    ) : activeTab === "text-models" ? (
-                        <TextProviderSection />
+                    ) : activeTab === "extensions" ? (
+                        <ExtensionCenterSection />
                     ) : (
                         <APIKeySection key={user.organizationId} />
                     )}

@@ -181,6 +181,7 @@ func DB() (*gorm.DB, error) {
 			&model.UserWorkspaceState{},
 			&model.UserPreference{},
 			&model.UserTextProvider{},
+			&model.UserMCPServer{},
 			&model.Prompt{},
 			&model.Asset{},
 			&model.Setting{},

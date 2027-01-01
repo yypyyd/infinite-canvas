@@ -124,8 +124,8 @@ export function TextProviderSection() {
             <Card>
                 <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
                     <div>
-                        <h2 className="text-lg font-semibold">自有模型接口 (BYOK)</h2>
-                        <p className="mt-1 text-sm text-muted-foreground">接入你自己的 OpenAI 兼容文本与音频（TTS）接口，可用于画布 Agent、文本节点与配音合成，调用不消耗平台算力。</p>
+                        <h2 className="text-lg font-semibold">自有模型接口（文本 / 音频 TTS）</h2>
+                        <p className="mt-1 text-sm text-muted-foreground">接入你自己的 OpenAI 兼容文本与音频（TTS）接口，可用于画布 Agent、文本节点与配音合成，调用不消耗平台算力。图片和视频生成仅支持平台内置渠道。</p>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
                         <Button type="primary" icon={<Plus className="size-4" />} disabled={items.length >= 20} onClick={() => openCreateModal("text")}>
@@ -139,7 +139,7 @@ export function TextProviderSection() {
 
                 <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-border bg-muted/40 px-4 py-3 text-xs leading-5 text-muted-foreground">
                     <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
-                    <div>你的 API Key 仅在服务端使用 AES-256-GCM 加密保存，不写入浏览器本地存储，保存后不再回显明文。自有模型仅限当前账号使用，文本模型支持画布 Agent 与文本节点，音频模型支持 OpenAI 兼容 `/audio/speech` 语音配音。</div>
+                    <div>你的 API Key 仅在服务端使用 AES-256-GCM 加密保存，不写入浏览器本地存储，保存后不再回显明文。自有模型仅开放文本与音频 TTS，仅限当前账号使用；文本模型支持画布 Agent 与文本节点，音频模型支持 OpenAI 兼容 `/audio/speech` 语音配音。图片、视频生成固定使用平台内置渠道。</div>
                 </div>
 
                 <div className="mt-5">

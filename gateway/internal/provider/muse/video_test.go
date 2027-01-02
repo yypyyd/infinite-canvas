@@ -227,6 +227,39 @@ func TestMuseUpstreamFailureReasonCapture(t *testing.T) {
 			t.Fatalf("expected ErrQuotaExhausted, got %v", err)
 		}
 	})
+
+	t.Run("chinese safety check block classifies as ErrContentPolicy", func(t *testing.T) {
+		_, err := replayMedia(t.Context(), "video",
+			userMessage,
+			chatEvent{"delta.text_append", []byte(`{"session_id":"s","text":"这次没能生成出视频——内置视频生成工具的安全检查拦截了请求，所以没有可播放的 MP4 文件，我也没有用 ffmpeg 裁剪或拼接替代。如果你愿意，我可以保留 4:3、15 秒、红白撞色棚拍、踩点推拉和 House 音乐，只把服装与身体表现改成更偏时尚秀场的版本再重新生成；或者你直接给我一份修改后的 brief，我按新版再试。"}`)},
+			messageDone,
+		)
+		if !errors.Is(err, ErrContentPolicy) || errors.Is(err, ErrTaskFailed) {
+			t.Fatalf("expected ErrContentPolicy only, got %v", err)
+		}
+	})
+
+	t.Run("english safety check block classifies as ErrContentPolicy", func(t *testing.T) {
+		_, err := replayMedia(t.Context(), "video",
+			userMessage,
+			chatEvent{"delta.text_append", []byte(`{"session_id":"s","text":"The built-in video tool's safety check blocked the request."}`)},
+			messageDone,
+		)
+		if !errors.Is(err, ErrContentPolicy) || errors.Is(err, ErrTaskFailed) {
+			t.Fatalf("expected ErrContentPolicy only, got %v", err)
+		}
+	})
+
+	t.Run("non-refusal mention of safety check stays ErrTaskFailed", func(t *testing.T) {
+		_, err := replayMedia(t.Context(), "video",
+			userMessage,
+			chatEvent{"delta.text_append", []byte(`{"session_id":"s","text":"这条关于机场安全检查的简报引用了 3 张图片，但没有附带图片。"}`)},
+			messageDone,
+		)
+		if !errors.Is(err, ErrTaskFailed) || errors.Is(err, ErrContentPolicy) {
+			t.Fatalf("expected ErrTaskFailed only, got %v", err)
+		}
+	})
 }
 
 func TestMuseStageErrorsAndFailureSummary(t *testing.T) {

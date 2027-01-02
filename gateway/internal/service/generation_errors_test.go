@@ -51,6 +51,30 @@ func TestMuseAndGrokUpstreamErrorsSurviveStorage(t *testing.T) {
 			contains: "内容安全审核未通过：无法生成该视频，触发内容安全限制",
 		},
 		{
+			name:     "muse safety check reply strips ffmpeg leak and conversational followup",
+			err:      &muse.TaskError{Cause: muse.ErrContentPolicy, Kind: "video", Stage: "no_artifact", Reason: "这次没能生成出视频——内置视频生成工具的安全检查拦截了请求，所以没有可播放的 MP4 文件，我也没有用 ffmpeg 裁剪或拼接替代。如果你愿意，我可以保留 4:3、15 秒、红白撞色棚拍、踩点推拉和 House 音乐，只把服装与身体表现改成更偏时尚秀场的版本再重新生成；或者你直接给我一份修改后的 brief，我按新版再试。"},
+			contains: "内容安全审核未通过：这次没能生成出视频——内置视频生成工具的安全检查拦截了请求，所以没有可播放的 MP4 文件（请修改提示词或参考素材后重试）",
+			forbids:  "ffmpeg",
+		},
+		{
+			name:     "muse english refusal strips ffmpeg clause and followup offer",
+			err:      &muse.TaskError{Cause: muse.ErrContentPolicy, Kind: "video", Stage: "no_artifact", Reason: "I cannot generate this video because the safety check blocked the request, and I did not use ffmpeg to stitch a substitute. If you'd like, I can revise the prompt and try again."},
+			contains: "内容安全审核未通过：I cannot generate this video because the safety check blocked the request（请修改提示词或参考素材后重试）",
+			forbids:  "If you'd like",
+		},
+		{
+			name:     "muse content policy with only followup offer falls back to ErrContentRejected",
+			err:      &muse.TaskError{Cause: muse.ErrContentPolicy, Kind: "video", Stage: "no_artifact", Reason: "如果你愿意，我可以调整提示词再试。"},
+			contains: "内容安全审核未通过，请修改提示词或参考素材后重试",
+			forbids:  "如果你愿意",
+		},
+		{
+			name:     "muse policy reply that already advises modifying does not duplicate hint",
+			err:      &muse.TaskError{Cause: muse.ErrContentPolicy, Kind: "video", Stage: "no_artifact", Reason: "安全检查拦截了请求，请修改提示词后重试"},
+			contains: "内容安全审核未通过：安全检查拦截了请求，请修改提示词后重试",
+			forbids:  "（请修改提示词或参考素材后重试）",
+		},
+		{
 			name:     "muse silent failure does not fabricate",
 			err:      &muse.TaskError{Cause: muse.ErrTaskFailed, Kind: "video", Stage: "task_failed", Reason: ""},
 			contains: "上游视频任务执行失败（未返回具体说明）",
@@ -85,6 +109,30 @@ func TestMuseAndGrokUpstreamErrorsSurviveStorage(t *testing.T) {
 	}
 	if noRouteFailover(museQuotaErr) || !routeFailoverSafe(museQuotaErr) {
 		t.Fatalf("muse quota must allow failover: noRoute=%t safe=%t", noRouteFailover(museQuotaErr), routeFailoverSafe(museQuotaErr))
+	}
+
+	musePolicyErr := &muse.TaskError{
+		Cause:  muse.ErrContentPolicy,
+		Kind:   "video",
+		Stage:  "no_artifact",
+		Reason: "这次没能生成出视频——内置视频生成工具的安全检查拦截了请求，所以没有可播放的 MP4 文件，我也没有用 ffmpeg 裁剪或拼接替代。如果你愿意，我可以保留 4:3、15 秒再重新生成；或者你直接给我一份修改后的 brief，我按新版再试。",
+	}
+	if got := PublicGenerationMessage(musePolicyErr); strings.Contains(got, "如果你愿意") || strings.Contains(got, "brief") || strings.Contains(got, "ffmpeg") {
+		t.Fatalf("muse policy reply leaked internal/chat text: %q", got)
+	}
+	var failure *errtext.Failure
+	if !errors.As(publicGenerationError(musePolicyErr), &failure) || failure.Status != 400 {
+		t.Fatalf("muse policy public error = %v, want HTTP 400 *errtext.Failure", publicGenerationError(musePolicyErr))
+	}
+	if state, class := dispatchFailureClass(musePolicyErr); state != "failed" || class != "content" {
+		t.Fatalf("dispatchFailureClass(musePolicyErr) = (%q,%q), want (failed,content)", state, class)
+	}
+	if !noRouteFailover(musePolicyErr) || routeFailoverSafe(musePolicyErr) {
+		t.Fatalf("muse policy must not failover: noRoute=%t safe=%t", noRouteFailover(musePolicyErr), routeFailoverSafe(musePolicyErr))
+	}
+	pAuth, pQuota, pTemp, pDead := museErrClass(musePolicyErr)
+	if pAuth || pQuota || pTemp || pDead {
+		t.Fatalf("museErrClass(musePolicyErr) = (%t,%t,%t,%t), want all false", pAuth, pQuota, pTemp, pDead)
 	}
 }
 

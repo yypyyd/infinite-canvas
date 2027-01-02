@@ -591,6 +591,10 @@ var museContentPolicyMarkers = []string{
 	"safety policy",
 	"safety guidelines",
 	"safety filter",
+	"safety system",
+	"safety review",
+	"safety block",
+	"content filter",
 	"usage policy",
 	"community standards",
 	"community guidelines",
@@ -613,16 +617,29 @@ var museContentPolicyMarkers = []string{
 	"unable to generate this image",
 	"内容安全",
 	"安全审核",
+	"安全过滤",
+	"安全风控",
 	"内容政策",
 	"安全政策",
 	"安全限制",
 	"合规限制",
+	"合规审核",
+	"合规检查",
+	"审核拦截",
+	"审核未通过",
+	"风控拦截",
 	"社区准则",
 	"敏感内容",
 	"不当内容",
+	"违规内容",
 	"违反了政策",
 	"违反内容政策",
 	"不符合安全",
+}
+
+var museSafetyCheckRefusalActions = []string{
+	"拦截", "拦下", "拒绝", "阻止", "未通过", "没通过", "没有通过", "未能通过", "不通过", "无法通过", "触发", "限制",
+	"block", "reject", "flag", "prevent", "fail", "trigger", "denied",
 }
 
 func detectMuseContentPolicy(text string) bool {
@@ -633,6 +650,13 @@ func detectMuseContentPolicy(text string) bool {
 	for _, marker := range museContentPolicyMarkers {
 		if strings.Contains(text, marker) || strings.Contains(lower, marker) {
 			return true
+		}
+	}
+	if strings.Contains(text, "安全检查") || strings.Contains(lower, "safety check") {
+		for _, action := range museSafetyCheckRefusalActions {
+			if strings.Contains(text, action) || strings.Contains(lower, action) {
+				return true
+			}
 		}
 	}
 	return false

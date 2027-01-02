@@ -24,6 +24,8 @@ var (
 	upstreamBrandRE         = regexp.MustCompile(`(?i)\b(?:muse\.ai|meta\s+muse|meta\s+ai|metaaivm|hatch[-_ ]?vm|grok|xai|chatgpt|openai|adobe\s+firefly|firefly|byteplus|lumina)\b`)
 	upstreamWidgetTagRE     = regexp.MustCompile(`(?i)\[\[\s*hatch_[a-z0-9_]+:[^\]]+\]\]`)
 	upstreamWhitespaceRE    = regexp.MustCompile(`\s+`)
+	museFFmpegClauseRE      = regexp.MustCompile(`(?i)[,，;；、]?\s*[^。！？.!?\n,，;；:：—]*\bffmpeg\b[^。！？.!?\n,，;；:：—]*`)
+	museFollowupOfferRE     = regexp.MustCompile(`(?i)(?:^|[。！？.!?；;，,]\s*)(?:如果你(?:愿意|想|希望|需要)|要是你(?:愿意|想)|需要的话|或者你(?:直接|可以)?(?:给我|发给我|提供)|你也可以(?:直接)?(?:给我|发给我|提供)|if you(?:'d|’d| would)? like|if you want|would you like|let me know if|feel free to|or (?:you can )?send me)[\s\S]*$`)
 )
 
 var ErrAdobeUpstreamBusy = fmt.Errorf("%w: Adobe 上游服务暂时繁忙，请稍后重试", ErrProviderTemporary)
@@ -144,7 +146,7 @@ func publicGenerationError(cause error) error {
 	}
 }
 
-func sanitizeUpstreamReason(raw string) string {
+func normalizeUpstreamReason(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
@@ -157,11 +159,40 @@ func sanitizeUpstreamReason(raw string) string {
 	raw = strings.ReplaceAll(raw, "**", "")
 	raw = strings.ReplaceAll(raw, "`", "")
 	raw = upstreamWhitespaceRE.ReplaceAllString(raw, " ")
-	raw = strings.Trim(raw, " \t\r\n:：-—")
+	return strings.Trim(raw, " \t\r\n:：-—")
+}
+
+func sanitizeUpstreamReason(raw string) string {
+	raw = normalizeUpstreamReason(raw)
 	if raw == "" {
 		return ""
 	}
 	return errtext.Text(raw)
+}
+
+func sanitizeMuseReason(raw string) string {
+	raw = normalizeUpstreamReason(raw)
+	if raw == "" {
+		return ""
+	}
+	raw = museFFmpegClauseRE.ReplaceAllString(raw, "")
+	raw = museFollowupOfferRE.ReplaceAllString(raw, "")
+	raw = upstreamWhitespaceRE.ReplaceAllString(raw, " ")
+	raw = strings.Trim(raw, " \t\r\n:：-—，,;；。.")
+	if raw == "" {
+		return ""
+	}
+	return errtext.Text(raw)
+}
+
+func hasModifyRetryHint(reason string) bool {
+	lower := strings.ToLower(reason)
+	for _, token := range []string{"请修改", "请调整", "请更换", "修改提示词", "调整提示词", "更换参考", "revise", "modify the prompt", "adjust the prompt", "try a different"} {
+		if strings.Contains(reason, token) || strings.Contains(lower, token) {
+			return true
+		}
+	}
+	return false
 }
 
 func musePublicError(err *muse.TaskError) error {
@@ -175,10 +206,14 @@ func musePublicError(err *muse.TaskError) error {
 	case "image":
 		mediaLabel = "图片"
 	}
-	reason := sanitizeUpstreamReason(err.Reason)
+	reason := sanitizeMuseReason(err.Reason)
 	if errors.Is(err, muse.ErrContentPolicy) {
 		if reason != "" {
-			return &errtext.Failure{Status: http.StatusBadRequest, Detail: "内容安全审核未通过：" + reason}
+			detail := "内容安全审核未通过：" + reason
+			if !hasModifyRetryHint(reason) {
+				detail += "（请修改提示词或参考素材后重试）"
+			}
+			return &errtext.Failure{Status: http.StatusBadRequest, Detail: detail}
 		}
 		return ErrContentRejected
 	}
